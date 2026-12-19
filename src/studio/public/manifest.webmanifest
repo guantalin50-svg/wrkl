@@ -1,0 +1,9 @@
+{
+  "name": "Workloom Studio",
+  "short_name": "WL Studio",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F5F5F7",
+  "theme_color": "#4450BE",
+  "description": "Founder + Lead control plane for Workloom Foundry"
+}

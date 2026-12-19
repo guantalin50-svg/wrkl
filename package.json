@@ -1,0 +1,49 @@
+{
+  "name": "@useworkloom/wrkl",
+  "version": "1.0.0",
+  "description": "The Anti-Slop Monorepo Software Factory — deterministic MCP control plane, merge train (Refinery), diff integrity audit, 3-layer memory, and Visual Polish Critic for multi-agent engineering.",
+  "type": "module",
+  "license": "MIT",
+  "homepage": "https://useworkloom.com",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/useworkloom/wrkl.git"
+  },
+  "bugs": {
+    "url": "https://github.com/useworkloom/wrkl/issues"
+  },
+  "keywords": [
+    "mcp",
+    "ai-agents",
+    "coding-agents",
+    "orchestrator",
+    "monorepo",
+    "merge-queue",
+    "playwright",
+    "claude-code",
+    "codex",
+    "opencode",
+    "workloom"
+  ],
+  "bin": {
+    "wrkl": "./bin/wrkl.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "scripts/public-audit.sh",
+    "README.md",
+    "LICENSE",
+    ".env.example"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "start": "node bin/wrkl.mjs up",
+    "demo": "node bin/wrkl.mjs demo",
+    "test": "node --test test/*.test.mjs",
+    "audit:public": "bash scripts/public-audit.sh",
+    "verify": "npm run audit:public && npm test"
+  }
+}

@@ -1,0 +1,249 @@
+#!/usr/bin/env node
+/**
+ * wrkl — The Anti-Slop Monorepo Software Factory CLI
+ * Usage:
+ *   wrkl init     Scaffold wrkl.config.json, .wrkl/registry/, and .env.example
+ *   wrkl demo     Launch Studio Control Room in zero-key interactive demo mode
+ *   wrkl up       Start wrkl MCP control plane + Studio UI for the current repo
+ *   wrkl status   Check health and memory summary of a running wrkl server
+ */
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { buildDefaultConfig, loadConfig } from '../src/config.mjs';
+import { startStudioServer } from '../src/studio/server.mjs';
+
+const args = process.argv.slice(2);
+const cmd = args[0] || '--help';
+
+function printHelp() {
+  console.log(`wrkl — The Anti-Slop Monorepo Software Factory (https://useworkloom.com)
+
+Usage:
+  wrkl init [--dir <path>]     Scaffold wrkl.config.json + .wrkl/registry/ + .env.example
+  wrkl demo [--port <4310>]    Launch Studio UI with seeded demo wave (zero API keys needed)
+  wrkl up   [--dir <path>]     Start wrkl MCP control plane (/mcp) + Studio UI
+  wrkl status [--port <4310>]  Inspect running wrkl server health & 3-layer memory
+`);
+}
+
+function getFlag(name, fallback = null) {
+  const idx = args.indexOf(name);
+  return idx !== -1 && args[idx + 1] ? args[idx + 1] : fallback;
+}
+
+function checkPrereqs(dir) {
+  const checks = [];
+  const nodeMajor = Number(process.versions.node.split('.')[0]);
+  checks.push({ name: 'node >= 22', ok: nodeMajor >= 22, detail: `v${process.versions.node}` });
+  let gitVer = 'missing';
+  try {
+    gitVer = execFileSync('git', ['--version'], { encoding: 'utf8', timeout: 3000 }).trim();
+  } catch { /* ignore */ }
+  checks.push({ name: 'git', ok: gitVer !== 'missing', detail: gitVer });
+  const isGitRepo = existsSync(join(dir, '.git'));
+  checks.push({ name: 'git repository', ok: isGitRepo, detail: isGitRepo ? 'detected' : 'not initialized (run git init)' });
+  return checks;
+}
+
+function scaffoldRegistry(regDir, projectName) {
+  mkdirSync(regDir, { recursive: true });
+  const prodPath = join(regDir, 'product.json');
+  if (!existsSync(prodPath)) {
+    writeFileSync(prodPath, JSON.stringify({
+      schemaVersion: 1,
+      product: projectName,
+      updatedAt: new Date().toISOString().slice(0, 10),
+      architecture: {
+        invariants: [
+          'Every change is verified by targeted tests and typechecks before Proof-of-Work submission.',
+          'Independent non-author review is mandatory before Refinery merges to integration.',
+        ],
+      },
+      testingPolicy: {
+        duringFeatureDev: 'Run ONLY tests and typechecks for touched packages.',
+        mergeGate: 'Refinery runs affected-only verification before finalizing --no-ff merge.',
+      },
+      modules: {},
+    }, null, 2) + '\n');
+  }
+  const decPath = join(regDir, 'decisions.json');
+  if (!existsSync(decPath)) {
+    writeFileSync(decPath, JSON.stringify({
+      schemaVersion: 1,
+      decisions: [
+        {
+          id: 'dec-001',
+          scope: 'global',
+          title: 'Fix bugs at the root, never skip tests',
+          decision: 'Never add .skip, .only, @ts-ignore, or eslint-disable to pass CI; fix the root cause.',
+          rationale: 'Enforced deterministically by wrkl Diff Integrity Audit.',
+          neverReverse: true,
+          decidedBy: 'owner',
+          decidedAt: new Date().toISOString(),
+        },
+      ],
+    }, null, 2) + '\n');
+  }
+  const pitPath = join(regDir, 'pitfalls.json');
+  if (!existsSync(pitPath)) {
+    writeFileSync(pitPath, JSON.stringify({ schemaVersion: 1, pitfalls: [] }, null, 2) + '\n');
+  }
+}
+
+async function cmdInit() {
+  const dir = resolve(getFlag('--dir', process.cwd()));
+  const checks = checkPrereqs(dir);
+  console.log('Checking prerequisites:');
+  for (const c of checks) {
+    console.log(`  ${c.ok ? '[OK]' : '[WARN]'} ${c.name} (${c.detail})`);
+  }
+  const cfg = buildDefaultConfig(dir);
+  const cfgPath = join(dir, 'wrkl.config.json');
+  if (!existsSync(cfgPath)) {
+    writeFileSync(cfgPath, JSON.stringify(cfg, null, 2) + '\n');
+    console.log(`Created ${cfgPath}`);
+  } else {
+    console.log(`Kept existing ${cfgPath}`);
+  }
+
+  const envExPath = join(dir, '.env.example');
+  if (!existsSync(envExPath)) {
+    writeFileSync(envExPath, [
+      '# Cloud API backends (primary parallel engine — zero consumer account pooling)',
+      'WRKL_AZURE_FOUNDRY_ENDPOINT=https://<your-foundry-resource>.services.ai.azure.com/openai/v1',
+      '# Leave API key blank on Azure VMs using Managed Identity / Entra ID (recommended)',
+      'WRKL_AZURE_FOUNDRY_API_KEY=',
+      'OPENAI_API_KEY=',
+      'ANTHROPIC_API_KEY=',
+      'GEMINI_API_KEY=',
+      '',
+      '# Optional owner phone alerts',
+      'WRKL_NTFY_URL=https://ntfy.sh',
+      'WRKL_NTFY_TOPIC=',
+      'WRKL_BETTERSTACK_URL=',
+      '',
+    ].join('\n'));
+    console.log(`Created ${envExPath}`);
+  }
+
+  scaffoldRegistry(join(dir, '.wrkl', 'registry'), cfg.project.name);
+  console.log(`Initialized .wrkl/registry/ (product.json, decisions.json, pitfalls.json)`);
+  console.log(`Detected verify command: ${cfg.refinery.verifyCommand}`);
+  console.log(`\nNext step: run \`wrkl up\` (or \`wrkl demo\` to preview Studio immediately).`);
+}
+
+async function cmdDemo() {
+  const port = Number(getFlag('--port', '4310')) || 4310;
+  const demoDir = mkdtempSync(join(tmpdir(), 'wrkl-demo-'));
+  const cfg = buildDefaultConfig(demoDir);
+  cfg.project = { id: 'demo-app', name: 'Demo Monorepo (wrkl)', integrationBranch: 'wrkl/integration' };
+  cfg.studio.port = port;
+  const validated = loadConfig(demoDir);
+  validated.port = port;
+  validated.project = cfg.project;
+  scaffoldRegistry(validated.registryDir, cfg.project.name);
+
+  const running = await startStudioServer({ config: validated, demoMode: true });
+  const cp = running.mcpPlane;
+  cp.createProject({ id: 'demo-app', name: 'Demo Monorepo (wrkl)', allowedPaths: ['*'] });
+  const sc = cp.callTool('wl_story_create', {
+    title: 'Wave 1: Checkout Reliability & Mobile Polish',
+    projectId: 'demo-app',
+    wave: 1,
+    tasks: [
+      {
+        title: 'Idempotent checkout submit (prevent double-charge on rapid double-click)',
+        paths: ['apps/web/src/checkout/SubmitButton.tsx'],
+        acceptanceCriteria: ['Rapid double-click fires exactly 1 payment request', 'Button shows working state and holds layout still'],
+        customerJourney: ['Click Pay twice within 200ms, verify single POST /api/checkout'],
+      },
+      {
+        title: 'Invoice list empty state & keyboard Escape exit on drawer',
+        paths: ['apps/web/src/billing/InvoiceDrawer.tsx'],
+        acceptanceCriteria: ['Pressing Escape closes drawer cleanly', 'Empty state shows clear next action with zero raw IDs'],
+      },
+      {
+        title: 'API query index on workspace_events(workspace_id, created_at)',
+        paths: ['apps/api/src/events/store.ts'],
+        acceptanceCriteria: ['p95 query latency < 40ms under 50k rows', 'Zero breaking schema changes'],
+      },
+    ],
+  });
+  cp.mutate((st) => {
+    const t0 = st.tasks.find((t) => t.id === sc.tasks[0].id);
+    if (t0) {
+      t0.status = 'closed';
+      t0.owner = 'cloud-builder-1';
+      t0.mergeStatus = 'merged';
+      t0.mergedSha = 'a1b2c3d';
+      t0.mergedAt = new Date().toISOString();
+      t0.pow = {
+        author: 'cloud-builder-1',
+        summary: 'Added request-idempotency guard + disabled spinner state on SubmitButton.',
+        beforeAfter: {
+          route: '/checkout',
+          beforeNote: 'Double-clicking Pay fired two concurrent POSTs and shifted button width.',
+          afterNote: 'Single idempotent POST with locked width and clear "Processing..." label.',
+          capturedAt: new Date().toISOString(),
+        },
+      };
+    }
+    const t1 = st.tasks.find((t) => t.id === sc.tasks[1].id);
+    if (t1) {
+      t1.status = 'awaiting_review';
+      t1.owner = 'local-claude';
+      t1.reviewingBy = 'cloud-reviewer-1';
+    }
+    st.mail = st.mail || [];
+    st.mail.push({
+      id: 'msg-demo-1',
+      projectId: 'demo-app',
+      threadId: 'thr-demo-welcome',
+      subject: 'Welcome to wrkl Studio (Interactive Demo)',
+      type: 'OWNER_NOTE',
+      from: 'cto',
+      to: 'owner',
+      body: 'This is a zero-key interactive demo of wrkl. Explore Mission Control, the owner-locked Inbox, Stories & Crew (with Visual PoW filter), and /api/memory (Decision Ledger + Timing Baselines).',
+      at: new Date().toISOString(),
+      acked: false,
+    });
+  });
+
+  console.log(`\nwrkl Studio Demo running at ${running.url}`);
+  console.log(`MCP endpoint: ${running.url}/mcp`);
+  console.log(`Press Ctrl+C to stop.\n`);
+}
+
+async function cmdUp() {
+  const dir = resolve(getFlag('--dir', process.cwd()));
+  const cfg = loadConfig(dir);
+  const portOverride = getFlag('--port', null);
+  if (portOverride) cfg.port = Number(portOverride) || cfg.port;
+  scaffoldRegistry(cfg.registryDir, cfg.project?.name || 'workspace');
+  const running = await startStudioServer({ config: cfg, demoMode: false });
+  console.log(`wrkl Studio running at ${running.url}`);
+  console.log(`MCP endpoint: ${running.url}/mcp`);
+  console.log(`Repo: ${cfg.repoDir}`);
+}
+
+async function cmdStatus() {
+  const port = Number(getFlag('--port', '4310')) || 4310;
+  try {
+    const [h, m] = await Promise.all([
+      fetch(`http://127.0.0.1:${port}/api/health`).then((r) => r.json()),
+      fetch(`http://127.0.0.1:${port}/api/memory`).then((r) => r.json()),
+    ]);
+    console.log(JSON.stringify({ health: h, decisions: m.decisions?.length ?? 0, baselineBuckets: Object.keys(m.baselines || {}).length }, null, 2));
+  } catch {
+    console.error(`wrkl is not running on http://127.0.0.1:${port}`);
+    process.exit(1);
+  }
+}
+
+if (cmd === 'init') await cmdInit();
+else if (cmd === 'demo') await cmdDemo();
+else if (cmd === 'up') await cmdUp();
+else if (cmd === 'status') await cmdStatus();
+else printHelp();

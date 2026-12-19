@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#181A20" media="(prefers-color-scheme: dark)" />
+  <title>wrkl · by Workloom</title>
+  <link rel="icon" type="image/svg+xml" href="/brand/workloom-mark-color.svg" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/obsidian.css" />
+  <script defer src="/formatters.js"></script>
+  <script defer src="/app.js"></script>
+  <script defer src="/mission-control.js"></script>
+  <script defer src="/inbox.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="wl-mark-wrap" aria-hidden="true"><img src="/brand/workloom-mark-color.svg" alt="Workloom" width="24" height="24" class="wl-mark-svg" /></span>
+      <div>
+        <div class="brand-name">wrkl <span style="font-size:11px;font-weight:500;color:var(--muted);margin-left:4px">by Workloom</span></div>
+        <div class="brand-sub" id="pulse-sub">Connecting…</div>
+      </div>
+    </div>
+
+    <nav class="tabs" aria-label="Primary">
+      <button class="tab active" data-view="briefing">Mission Control</button>
+      <button class="tab" data-view="inbox">Inbox <span id="inbox-tab-badge" class="mc-unread-badge" style="display:none;margin-left:4px"></span></button>
+      <button class="tab" data-view="stories">Stories &amp; Crew</button>
+      <button class="tab" data-view="health">Shipped &amp; Health</button>
+    </nav>
+
+    <div class="top-actions">
+      <select id="project-select" class="select-pill" aria-label="Active Project">
+        <option value="all">All Projects</option>
+        <option value="default">Default Project</option>
+      </select>
+      <button id="new-project-btn" class="btn-secondary" type="button" style="padding:6px 10px;font-size:12px" title="Create isolated project with its own VP">+ Project</button>
+      <button id="theme-btn" class="icon-btn" type="button" aria-label="Toggle theme">◐</button>
+    </div>
+  </header>
+
+  <main class="stage">
+    <!-- VIEW 0: MISSION CONTROL (HUMAN BRIEFING) -->
+    <section id="view-briefing" class="view active">
+      <div class="mc-stack">
+        <div id="mc-pulse"></div>
+        <div id="mc-charter"></div>
+        <div id="mc-flow"></div>
+        <div id="mc-stuck"></div>
+        <div id="mc-team"></div>
+        <div id="mc-timeline-mail"></div>
+        <div id="mc-stories"></div>
+      </div>
+    </section>
+
+    <!-- VIEW 0.5: OWNER'S INBOX & THREADS -->
+    <section id="view-inbox" class="view">
+      <div class="mc-stack">
+        <div id="inbox-root"></div>
+      </div>
+    </section>
+
+<!-- VIEW 2: STORIES & CREW -->
+    <section id="view-stories" class="view">
+      <div id="needs-you" class="attention-bar"></div>
+      <div class="section-head" style="margin-bottom:12px">
+        <div>
+          <h2>Crew Auto-Pickup (wl-mcp)</h2>
+          <span id="workers-meta" class="muted">Turn agents on to automatically review and claim queued tasks.</span>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button id="workers-start-all" class="btn-primary" type="button">Turn All On</button>
+          <button id="workers-stop-all" class="btn-secondary" type="button">Turn All Off</button>
+        </div>
+      </div>
+      <div id="workers-list" class="card-grid" style="margin-bottom:16px"></div>
+      <div id="worker-log-drawer" style="display:none;margin-bottom:22px;padding:14px;border:1px solid #d4d4d8;border-radius:10px;background:#0f172a;color:#e2e8f0">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px">
+          <strong id="worker-log-title" style="color:#f8fafc;font-size:13px">Worker Log</strong>
+          <div style="display:flex;gap:6px">
+            <button id="worker-log-refresh" class="btn-secondary" type="button" style="padding:3px 9px;font-size:12px">Refresh</button>
+            <button id="worker-log-close" class="btn-secondary" type="button" style="padding:3px 9px;font-size:12px">Close</button>
+          </div>
+        </div>
+        <pre id="worker-log-body" style="margin:0;max-height:280px;overflow:auto;font-size:11px;line-height:1.45;white-space:pre-wrap;word-break:break-word"></pre>
+      </div>
+
+      <div id="refinery-bar" class="mini-card" style="margin-bottom:20px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+        <div>
+          <strong style="font-size:13px">Refinery Merge Queue</strong>
+          <span id="refinery-meta" class="muted" style="font-size:12px;margin-left:8px">Loading…</span>
+          <div id="refinery-msg" class="muted" style="font-size:12px;margin-top:3px"></div>
+        </div>
+        <button id="refinery-run-btn" class="btn-secondary" type="button" style="padding:5px 11px;font-size:12px">Run Merge Pass</button>
+      </div>
+
+      <div class="section-head" style="margin-bottom:10px">
+        <h2>Code Control Room (wl-mcp)</h2>
+        <span id="mcp-tasks-meta" class="muted"></span>
+      </div>
+      <div id="mcp-filter-bar" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px"></div>
+      <div id="mcp-tasks-list" class="beads-grid" style="margin-bottom:24px"></div>
+
+      <div class="section-head" style="margin-bottom:10px">
+        <h2>Agent Mail Feed</h2>
+        <span id="mcp-mail-meta" class="muted">Structured coaching, review feedback, blockers, and merge conflicts.</span>
+      </div>
+      <div id="mcp-mail-list" style="display:flex;flex-direction:column;gap:8px;margin-bottom:28px"></div>
+
+      <div class="section-head">
+        <h2>Feature Stories</h2>
+        <span id="stories-meta" class="muted"></span>
+      </div>
+      <div id="stories-list" class="card-grid"></div>
+    </section>
+
+    <!-- VIEW 3: SHIPPED & HEALTH -->
+    <section id="view-health" class="view">
+      <div class="health-grid">
+        <div class="panel">
+          <span class="eyebrow">Sovereign Portability</span>
+          <h2>Backup &amp; Cloud Survival</h2>
+          <div id="backup-card" class="backup-box"></div>
+        </div>
+        <div class="panel">
+          <span class="eyebrow">Coding Force Capacity</span>
+          <h2>Provider &amp; Budget Capacity</h2>
+          <div id="usage-list" class="usage-list"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <nav class="mobile-nav" aria-label="Mobile navigation">
+    <button class="m-tab active" data-view="briefing">Briefing</button>
+    <button class="m-tab" data-view="inbox">Inbox</button>
+    <button class="m-tab" data-view="stories">Stories</button>
+    <button class="m-tab" data-view="health">Health</button>
+  </nav>
+  <div id="mc-drawer-backdrop" class="mc-drawer-backdrop" style="display:none">
+    <aside id="mc-drawer-panel" class="mc-drawer-panel" role="dialog" aria-modal="true"></aside>
+  </div>
+</body>
+</html>

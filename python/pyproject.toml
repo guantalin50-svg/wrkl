@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wrkl"
+version = "1.0.0"
+description = "The Anti-Slop Monorepo Software Factory — deterministic MCP control plane, Refinery merge train, diff integrity audit, 3-layer memory, and Visual Polish Critic by Workloom."
+readme = "../README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [{ name = "Workloom", email = "engineering@useworkloom.com" }]
+keywords = ["mcp", "ai-agents", "coding-agents", "monorepo", "orchestrator", "workloom"]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Topic :: Software Development :: Build Tools",
+]
+
+[project.urls]
+Homepage = "https://useworkloom.com"
+Repository = "https://github.com/useworkloom/wrkl"
+Issues = "https://github.com/useworkloom/wrkl/issues"
+
+[project.scripts]
+wrkl = "wrkl.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["wrkl*"]

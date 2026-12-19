@@ -1,0 +1,342 @@
+/**
+ * The Deacon — External Self-Healing Watchdog & Hygiene Patrol for Workloom Studio.
+ * Implements all 7 overnight resilience defenses outside the LLM loop:
+ *  1. Wedged child subprocess surgical killer (>12m log silence + stuck child -> kill child only, agent pivots)
+ *  2. Cgroup MemoryHigh/MemoryMax alignment (paired with wl-dispatch)
+ *  3. Hard per-run wall-clock ceiling (25m Codex / 35m VP) to break semantic doom loops with fresh context
+ *  4. 15m total-silence kill (catches dead AI provider streams / half-open TCP sockets)
+ *  5. Whole-scope cleanup (systemctl --user stop <scope>) so zero orphan Postgres/Redis/Vite daemons survive
+ *  6. 30m hygiene patrol (disk monitor, rotate logs >10MB, prune orphaned /tmp/wl-* >4h old)
+ *  7. 2-strike auto-escalation to CTO (antigravity) with exact ps/RSS/command diagnostics
+ */
+import { execFile } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+
+const PATROL_MS = 60_000;
+const HYGIENE_MS = 30 * 60_000;
+const CHILD_SILENCE_MS = 12 * 60_000;
+const TOTAL_SILENCE_MS = 15 * 60_000;
+const CODEX_MAX_RUN_MS = 25 * 60_000;
+const VP_MAX_RUN_MS = 35 * 60_000;
+const MAX_LOG_BYTES = 10 * 1024 * 1024;
+const KEEP_LOG_BYTES = 2 * 1024 * 1024;
+
+function runCmd(cmd, args, timeout = 8_000) {
+  return new Promise((resolve) => {
+    execFile(cmd, args, { timeout, maxBuffer: 2 * 1024 * 1024 }, (err, stdout, stderr) => {
+      resolve({ ok: !err, stdout: String(stdout || ''), stderr: String(stderr || '') });
+    });
+  });
+}
+
+function getScopeForPid(pid) {
+  try {
+    const raw = readFileSync(`/proc/${pid}/cgroup`, 'utf8');
+    const m = raw.match(/(run-[a-z0-9]+\.scope)/i);
+    return m ? m[1] : null;
+  } catch {
+    return null;
+  }
+}
+
+export function createDeacon({ mcpPlane, workerSupervisor, home = process.env.HOME || '$HOME' }) {
+  const studioDir = join(home, '.wl', 'studio');
+  const logDir = join(studioDir, 'workers');
+  const stateFile = join(studioDir, 'deacon-state.json');
+  mkdirSync(studioDir, { recursive: true });
+
+  let persisted = {
+    strikesByTask: {}, // { [taskId]: count }
+    events: [],        // last 25 heal/alert events
+    diskPct: null,
+    lastPatrolAt: null,
+    lastHygieneAt: null,
+  };
+  try {
+    if (existsSync(stateFile)) {
+      persisted = { ...persisted, ...JSON.parse(readFileSync(stateFile, 'utf8')) };
+    }
+  } catch { /* ignore */ }
+
+  function saveState() {
+    persisted.events = (persisted.events || []).slice(-25);
+    const tmp = stateFile + '.tmp';
+    writeFileSync(tmp, JSON.stringify(persisted, null, 2) + '\n');
+    renameSync(tmp, stateFile);
+  }
+
+  function recordEvent({ severity = 'heal', workerId, recipientAgentId = null, taskId = null, summary }) {
+    const ev = { at: new Date().toISOString(), severity, workerId, taskId, summary };
+    persisted.events = persisted.events || [];
+    persisted.events.push(ev);
+    saveState();
+
+    // Send structured mail to VP (strike 1) or CTO (strike 2+)
+    try {
+      const state = mcpPlane.load();
+      state.mail = state.mail || [];
+      let strikes = 1;
+      if (taskId) {
+        persisted.strikesByTask[taskId] = (persisted.strikesByTask[taskId] || 0) + 1;
+        strikes = persisted.strikesByTask[taskId];
+        // Defense 8: Orphaned vitest/tinypool reaper (reparented to systemd --user or PID 1 for >= 10m)
+      const orphanVitest = procs.filter((p) =>
+        (p.ppid === 1 || p.ppid === process.ppid)
+        && p.etimesSec >= 600
+        && /node \(vitest|tinypool|vitest.*forks/i.test(p.args)
+      );
+      if (orphanVitest.length) {
+        const reaped = [];
+        for (const p of orphanVitest) {
+          try { process.kill(p.pid, 'SIGKILL'); reaped.push(p.pid); } catch { /* ignore */ }
+        }
+        if (reaped.length) {
+          recordEvent({
+            severity: 'heal',
+            workerId: 'host',
+            summary: 'Reaped ' + reaped.length + ' orphaned vitest process(es) stuck >=10m under PPID ' + orphanVitest[0].ppid + ': PIDs ' + reaped.slice(0, 12).join(', '),
+          });
+        }
+      }
+
+      saveState();
+      }
+      const escalateToCto = strikes >= 2 || severity === 'alert';
+      state.mail.push({
+        id: 'msg-' + randomBytes(4).toString('hex'),
+        type: escalateToCto ? 'WATCHDOG_ALERT' : 'WATCHDOG_HEAL',
+        from: 'deacon',
+        to: escalateToCto ? 'antigravity' : (recipientAgentId || 'agy-vp'),
+        taskId,
+        body: `[${escalateToCto ? 'WATCHDOG_ALERT' : 'WATCHDOG_HEAL'} · strike ${strikes}] ${summary}`.slice(0, 2000),
+        at: ev.at,
+        acked: false,
+      });
+      mcpPlane.save(state);
+    } catch { /* ignore */ }
+  }
+
+  async function stopScopeOrPid(pid) {
+    const scope = getScopeForPid(pid);
+    if (scope) {
+      await runCmd('systemctl', ['--user', 'stop', scope], 10_000);
+      return `scope ${scope}`;
+    }
+    try { process.kill(pid, 'SIGTERM'); } catch { /* ignore */ }
+    setTimeout(() => { try { process.kill(pid, 'SIGKILL'); } catch { /* ignore */ } }, 5_000).unref?.();
+    return `PID ${pid}`;
+  }
+
+  async function listProcesses() {
+    const res = await runCmd('ps', ['-eo', 'pid=,ppid=,rss=,etimes=,args=']);
+    if (!res.ok) return [];
+    const procs = [];
+    for (const line of res.stdout.split(/\r?\n/)) {
+      const m = line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/);
+      if (m) {
+        procs.push({
+          pid: Number(m[1]),
+          ppid: Number(m[2]),
+          rssMb: Math.round(Number(m[3]) / 1024),
+          etimesSec: Number(m[4]),
+          args: m[5],
+        });
+      }
+    }
+    return procs;
+  }
+
+  function findDescendants(procs, rootPid) {
+    const children = [];
+    const queue = [rootPid];
+    const seen = new Set([rootPid]);
+    while (queue.length) {
+      const cur = queue.shift();
+      for (const p of procs) {
+        if (p.ppid === cur && !seen.has(p.pid)) {
+          seen.add(p.pid);
+          children.push(p);
+          queue.push(p.pid);
+        }
+      }
+    }
+    return children;
+  }
+
+  async function patrol() {
+    try {
+      const nowMs = Date.now();
+      persisted.lastPatrolAt = new Date(nowMs).toISOString();
+      const procs = await listProcesses();
+      const snap = workerSupervisor.snapshot();
+      const tasks = snap.mcp?.tasks || [];
+
+      for (const w of snap.workers || []) {
+        if (!w.enabled) continue;
+        const needle = w.isLead ? `agentId="${w.agentId}"` : `.wrkl/worktrees/worker-${w.id}`;
+        const rootProc = (w.pid ? procs.find((p) => p.pid === w.pid) : null) || procs.find((p) => p.args.includes(needle));
+        if (!rootProc) continue;
+
+        const activeTask = tasks.find((t) => t.status === 'in_progress' && (t.owner === w.agentId || t.owner === w.id));
+        const taskId = activeTask?.id || null;
+        const logPath = join(logDir, `${w.id}.log`);
+        let silentMs = 0;
+        if (existsSync(logPath)) {
+          try { silentMs = Math.max(0, nowMs - statSync(logPath).mtimeMs); } catch { /* ignore */ }
+        }
+
+        // Defense 1: Wedged child subprocess surgical kill (log silent > 12m + heavy/old child)
+        if (silentMs >= CHILD_SILENCE_MS) {
+          const desc = findDescendants(procs, rootProc.pid);
+          const wedged = desc
+            .filter((p) => /(tsc|vitest|eslint|turbo|pnpm|node)/.test(p.args) && (p.etimesSec >= 600 || p.rssMb >= 4500))
+            .sort((a, b) => b.rssMb - a.rssMb || b.etimesSec - a.etimesSec)[0];
+
+          if (wedged) {
+            try { process.kill(wedged.pid, 'SIGTERM'); } catch { /* ignore */ }
+            setTimeout(() => { try { process.kill(wedged.pid, 'SIGKILL'); } catch { /* ignore */ } }, 5_000).unref?.();
+            const isFullRepo = /pnpm\s+(typecheck|test|verify|build)\b/.test(wedged.args) && !/--filter/.test(wedged.args);
+            const isMemWedged = wedged.rssMb >= 4500;
+            const coachHint = isFullRepo
+              ? 'Optimization hint: switch to targeted package checks (corepack pnpm --filter <touched-pkg> typecheck / test) instead of full 103-package workspace runs — Refinery runs the full workspace gate.'
+              : isMemWedged
+                ? `Optimization hint: process hit ${wedged.rssMb} MB RAM; scope typecheck/tests to a single touched package instead of large multi-package graphs.`
+                : 'Optimization hint: narrow the command scope or add a timeout so verification finishes in <5m.';
+            recordEvent({
+              severity: 'heal',
+              workerId: w.id,
+              recipientAgentId: w.agentId,
+              taskId,
+              summary: `Killed slow/wedged child PID ${wedged.pid} (${wedged.rssMb} MB RAM, ${Math.round(wedged.etimesSec / 60)}m elapsed) under ${w.label} after ${Math.round(silentMs / 60_000)}m silence: ${wedged.args.slice(0, 100)}. ${coachHint}`,
+            });
+            continue;
+          }
+        }
+
+        // Defense 2b: Proactive Baseline Anomaly Detection (elapsed > max(1.8*p50, p90+120s, 8m))
+        if (activeTask && typeof mcpPlane.getTimingBaselines === 'function') {
+          const baselines = mcpPlane.getTimingBaselines();
+          const bScope = (String(activeTask.paths?.[0] || '').match(/^((?:apps|packages|app-packages|capabilities)\/[^/]+)/)?.[1]) || 'general';
+          const bucket = baselines[`build:${bScope.toLowerCase()}`] || baselines['build:general'] || null;
+          if (bucket && bucket.count >= 3 && bucket.p50Sec >= 60) {
+            const anomalyThresholdSec = Math.max(Math.round(bucket.p50Sec * 1.8), (bucket.p90Sec || bucket.p50Sec) + 120, 480);
+            const alertKey = `anomaly:${activeTask.id}`;
+            persisted.anomalyCooldowns = persisted.anomalyCooldowns || {};
+            const lastAlertMs = Number(persisted.anomalyCooldowns[alertKey] || 0);
+            if (rootProc.etimesSec >= anomalyThresholdSec && (nowMs - lastAlertMs) > 15 * 60_000) {
+              const desc = findDescendants(procs, rootProc.pid);
+              const heavy = desc.filter((p) => /(tsc|vitest|turbo|node|playwright)/.test(p.args)).sort((a, b) => b.rssMb - a.rssMb)[0];
+              persisted.anomalyCooldowns[alertKey] = nowMs;
+              recordEvent({
+                severity: 'alert',
+                workerId: w.id,
+                recipientAgentId: snap.mcp?.fleet?.roles?.ctoAgentId || 'antigravity',
+                taskId,
+                summary: `[BASELINE ANOMALY] ${w.label} on ${activeTask.id} (${bScope}) has run ${Math.round(rootProc.etimesSec / 60)}m vs ${Math.round(bucket.p50Sec / 60)}m median / ${Math.round(bucket.p90Sec / 60)}m p90. ${heavy ? `Top child: PID ${heavy.pid} (${heavy.rssMb} MB, ${Math.round(heavy.etimesSec / 60)}m) ${heavy.args.slice(0, 80)}` : 'No heavy child process detected — check for stalled prompt/stream.'}`,
+              });
+            }
+          }
+        }
+
+        // Defense 4: Total silence > 15m (dead provider stream / half-open socket)
+        if (silentMs >= TOTAL_SILENCE_MS) {
+          const target = await stopScopeOrPid(rootProc.pid);
+          recordEvent({
+            severity: 'heal',
+            workerId: w.id,
+            taskId,
+            summary: `Restarted silent ${w.label} (${target}) after ${Math.round(silentMs / 60_000)}m with zero output; worktree preserved for auto-resume.`,
+          });
+          continue;
+        }
+
+        // Defense 3: Hard per-run wall-clock ceiling (doom-loop context reset)
+        const maxRunMs = w.isLead ? VP_MAX_RUN_MS : CODEX_MAX_RUN_MS;
+        if (rootProc.etimesSec * 1000 >= maxRunMs) {
+          const target = await stopScopeOrPid(rootProc.pid);
+          recordEvent({
+            severity: 'heal',
+            workerId: w.id,
+            taskId,
+            summary: `Context-reset ${w.label} (${target}) after ${Math.round(rootProc.etimesSec / 60)}m run ceiling to prevent doom loops; git worktree preserved for fresh auto-resume.`,
+          });
+        }
+      }
+      saveState();
+    } catch { /* keep patrol resilient */ }
+  }
+
+  async function hygiene() {
+    try {
+      const nowMs = Date.now();
+      persisted.lastHygieneAt = new Date(nowMs).toISOString();
+
+      // 1. Check root disk usage
+      const df = await runCmd('df', ['-P', '/']);
+      if (df.ok) {
+        const lines = df.stdout.trim().split(/\r?\n/);
+        const m = (lines[1] || '').match(/(\d+)%/);
+        if (m) {
+          persisted.diskPct = Number(m[1]);
+          if (persisted.diskPct >= 82) {
+            recordEvent({
+              severity: 'alert',
+              workerId: 'host',
+              summary: `Disk usage on foundry-dev reached ${persisted.diskPct}%. Please review /tmp and build caches.`,
+            });
+          }
+        }
+      }
+
+      // 2. Rotate worker logs > 10 MB (keep last 2 MB)
+      if (existsSync(logDir)) {
+        for (const name of readdirSync(logDir)) {
+          if (!name.endsWith('.log')) continue;
+          const p = join(logDir, name);
+          try {
+            const st = statSync(p);
+            if (st.size > MAX_LOG_BYTES) {
+              const buf = readFileSync(p);
+              writeFileSync(p, buf.subarray(buf.length - KEEP_LOG_BYTES));
+            }
+          } catch { /* ignore */ }
+        }
+      }
+
+      // 3. Prune stale /tmp/wl-* dirs older than 4 hours
+      try {
+        for (const name of readdirSync('/tmp')) {
+          if (!name.startsWith('wl-')) continue;
+          const p = join('/tmp', name);
+          const st = statSync(p);
+          if ((nowMs - st.mtimeMs) > 4 * 3600_000) {
+            rmSync(p, { recursive: true, force: true });
+          }
+        }
+      } catch { /* ignore */ }
+
+      saveState();
+    } catch { /* ignore */ }
+  }
+
+  const patrolTimer = setInterval(() => { patrol().catch(() => {}); }, PATROL_MS);
+  patrolTimer.unref?.();
+  const hygieneTimer = setInterval(() => { hygiene().catch(() => {}); }, HYGIENE_MS);
+  hygieneTimer.unref?.();
+  setTimeout(() => { hygiene().catch(() => {}); patrol().catch(() => {}); }, 8_000).unref?.();
+
+  function status() {
+    return {
+      active: true,
+      diskPct: persisted.diskPct,
+      lastPatrolAt: persisted.lastPatrolAt,
+      lastHygieneAt: persisted.lastHygieneAt,
+      recentEvents: (persisted.events || []).slice(-10).reverse(),
+      totalHeals: (persisted.events || []).length,
+    };
+  }
+
+  return { patrol, hygiene, status };
+}
