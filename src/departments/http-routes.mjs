@@ -9,6 +9,7 @@ import { runCompetitorCapture } from './researcher.mjs';
 import { createDesignProvider } from './design-provider.mjs';
 import { createLiveProvider } from './live-provider.mjs';
 import { runLoopBProductQa } from './product-qa.mjs';
+import { buildOrgGraph, readOrgFile } from './org-graph.mjs';
 
 const MEDIA_MIME = {
   '.png': 'image/png',
@@ -26,7 +27,7 @@ function sendJson(res, status, data) {
   return true;
 }
 
-export function createDepartmentRoutes({ config, mcpPlane, repoDir, artifactsDir } = {}) {
+export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = null, repoDir, artifactsDir, skillsDirs = [] } = {}) {
   const effectiveArtifactsDir = artifactsDir || config?.artifactsDir || resolveArtifactsDir(mcpPlane);
   const effectiveRepoDir = repoDir || config?.repoDir || mcpPlane.repoDir || process.cwd();
   const designProvider = createDesignProvider({ config, repoDir: effectiveRepoDir, artifactsDir: effectiveArtifactsDir });
@@ -37,6 +38,39 @@ export function createDepartmentRoutes({ config, mcpPlane, repoDir, artifactsDir
     liveProvider,
 
     async handle(req, res, pathname, url, readJsonBody) {
+      // 0. Org Chart, Knowledge Graph & File System Explorer
+      if (req.method === 'GET' && pathname === '/api/org/graph') {
+        const defaultSkillsDirs = [
+          ...skillsDirs,
+          join(effectiveRepoDir, 'skills'),
+          join(process.env.HOME || '/tmp', '.agents', 'skills'),
+        ];
+        const graph = buildOrgGraph({
+          mcpPlane,
+          workerSupervisor,
+          designProvider,
+          liveProvider,
+          repoDir: effectiveRepoDir,
+          skillsDirs: defaultSkillsDirs,
+        });
+        return sendJson(res, 200, graph);
+      }
+
+      if (req.method === 'GET' && pathname === '/api/org/file') {
+        const ref = url.searchParams.get('ref') || '';
+        const defaultSkillsDirs = [
+          ...skillsDirs,
+          join(effectiveRepoDir, 'skills'),
+          join(process.env.HOME || '/tmp', '.agents', 'skills'),
+        ];
+        try {
+          const out = readOrgFile({ ref, mcpPlane, repoDir: effectiveRepoDir, skillsDirs: defaultSkillsDirs });
+          return sendJson(res, 200, out);
+        } catch (err) {
+          return sendJson(res, 404, { error: err?.message || 'File not found' });
+        }
+      }
+
       // 1. Department Overview & Founding Contracts Status
       if (req.method === 'GET' && pathname === '/api/departments/status') {
         const state = mcpPlane.load();

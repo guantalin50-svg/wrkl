@@ -350,6 +350,14 @@ test('Multi-Department HTTP Routes: DesignProvider (Stitch fallback + SVG saniti
     }).then((r) => r.json());
     assert.equal(tc.ok, true);
     assert.equal(tc.result.ok, true);
+
+    // 5. Org Chart & Virtual File System Explorer
+    const og = await fetch(`${srv.url}/api/org/graph`).then((r) => r.json());
+    assert.equal(og.ok, true);
+    assert.equal(og.departments.length, 5);
+    assert.ok(og.folders.length >= 6);
+    const of = await fetch(`${srv.url}/api/org/file?ref=ledger:decisions`).then((r) => r.json());
+    assert.equal(of.ok, true);
   } finally {
     await srv.close();
     fs.rmSync(tmp, { recursive: true, force: true });
