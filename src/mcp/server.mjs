@@ -14,6 +14,7 @@ import { join, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { DEPARTMENT_TOOLS, getUpstreamContextForTask, handleDepartmentTool } from '../departments/artifacts.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { addDecision, addPitfall, compileContextPack, loadDecisions, loadPitfalls, updateProductRegistry } from '../registry/compile.mjs';
 
@@ -81,6 +82,8 @@ export const MCP_TOOLS = [
               title: { type: 'string' },
               path: { type: 'string' },
               summary: { type: 'string' },
+        lane: { type: 'string', enum: ['full_prd_design', 'fast_track'], description: 'Human-selected routing lane: full_prd_design (PRD + Design Pack) or fast_track (direct to Engineering, even for small/pre-planned features).' },
+        linkedArtifactIds: { type: 'array', items: { type: 'string' }, description: 'Optional approved PRD / Design Pack artifact IDs linked to this story.' },
             },
           },
         },
@@ -130,6 +133,7 @@ export const MCP_TOOLS = [
       required: ['taskId', 'agentId', 'branch'],
       properties: {
         taskId: { type: 'string' },
+        urgent: { type: 'boolean', description: 'Set true for priority-5 owner escalation.' },
         agentId: { type: 'string' },
         branch: { type: 'string' },
       },
@@ -414,18 +418,47 @@ export const MCP_TOOLS = [
         maxConcurrentWorkers: { type: 'number' },
         projectId: { type: 'string' },
         activeWave: { type: ['number', 'null'] },
+        waveWindow: { type: 'number', description: 'Lookahead wave pipeline window (1 = strict single wave, 2 = allow disjoint unblocked Wave N+1 tasks when workers are idle, max 3).' },
         updatedBy: { type: 'string' },
       },
     },
   },
+  {
+    name: 'wl_task_update_deps',
+    description: 'Update dependsOn list on a non-closed task (supports short T1..T99 refs auto-prefixed with storyId).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string' },
+        dependsOn: { type: 'array', items: { type: 'string' } },
+        reason: { type: 'string' },
+      },
+      required: ['taskId', 'dependsOn'],
+    },
+  },
+  {
+    name: 'wl_worker_control',
+    description: 'Start, stop, or list fleet workers via the Studio supervisor hook.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['start', 'stop', 'list'] },
+        workerId: { type: 'string' },
+        reason: { type: 'string' },
+      },
+      required: ['action'],
+    },
+  },
+  ...DEPARTMENT_TOOLS,
 ];
 
 export class ControlPlane {
-  constructor({ dataDir, regDir, registryDir, repoDir = process.cwd(), powMediaDir = null } = {}) {
+  constructor({ dataDir, regDir, registryDir, repoDir = process.cwd(), powMediaDir = null, artifactsDir = null } = {}) {
     this.dataDir = dataDir || join(process.env.HOME || '/tmp', '.wl', 'mcp');
     this.regDir = registryDir || regDir || DEFAULT_REG_DIR;
     this.repoDir = repoDir;
     this.powMediaDir = powMediaDir || join(this.dataDir, "pow-media");
+    this.artifactsDir = artifactsDir || join(this.dataDir, "artifacts");
     this.file = join(this.dataDir, 'control-plane.json');
     this.baselinesFile = join(this.dataDir, 'baselines.json');
     mkdirSync(this.dataDir, { recursive: true });
@@ -530,11 +563,33 @@ export class ControlPlane {
       return false;
     }
     const activeWave = fleet.activeWaveByProject?.[taskProj];
-    if (Number.isInteger(activeWave) && activeWave > 0 && task.wave != null && Number(task.wave) > activeWave) {
-      return false;
+    const waveWindow = Math.max(1, Math.min(3, Number(fleet.waveWindow) || 1));
+    if (Number.isInteger(activeWave) && activeWave > 0 && task.wave != null) {
+      const maxAllowedWave = activeWave + waveWindow - 1;
+      if (Number(task.wave) > maxAllowedWave) return false;
+      if (Number(task.wave) > activeWave) {
+        // Never auto-pull audit-only tasks from lookahead wave (N+1) ahead of an in-flight build wave
+        const tPaths = Array.isArray(task.paths) ? task.paths : [];
+        const isAuditOnly = String(task.taskType || '').toLowerCase() === 'audit'
+          || (tPaths.length > 0 && tPaths.every((fp) => String(fp).startsWith('engineering/audits/')));
+        if (isAuditOnly) return false;
+        if (tPaths.length > 0) {
+          const activePaths = new Set();
+          for (const other of state.tasks || []) {
+            if (other.id !== task.id && other.status === 'in_progress') {
+              for (const fp of other.paths || []) activePaths.add(fp);
+            }
+          }
+          if (tPaths.some((fp) => activePaths.has(fp))) return false;
+        }
+      }
     }
     if (!this.isUnblocked(state, task)) return false;
     if (this.isReservedForOther(state, task, callerAgentId, nowMs)) return false;
+    if (task.avoidAgent && callerAgentId && task.avoidAgent === callerAgentId && task.preferredOwner !== callerAgentId) {
+      const avoidUntilMs = Date.parse(task.avoidUntil || '');
+      if (Number.isFinite(avoidUntilMs) && nowMs < avoidUntilMs) return false;
+    }
     // Task-to-model routing guardrail: keep sweeper/scout workers (oc-deepseek-*) out of fresh flagship UI/feature builds for 3m so primary builders claim first
     if (callerAgentId && /^oc-deepseek-/i.test(callerAgentId) && task.preferredOwner !== callerAgentId) {
       const sweeperTypes = new Set(['sweep', 'playwright', 'spec_enrich', 'test', 'audit']);
@@ -915,6 +970,7 @@ export class ControlPlane {
         const proj = (state.projects || []).find((p) => p.id === pid) || null;
         const compiled = compileContextPack({ scope: args.scope || (task?.paths?.[0] || ''), task, regDir: this.regDir });
         if (proj?.charter) compiled.pack.projectCharter = { projectId: proj.id, name: proj.name, ...proj.charter };
+        compiled.upstreamContext = getUpstreamContextForTask(state, task, this.repoDir);
         return compiled;
       }
       case 'wl_pitfall_add':
@@ -958,10 +1014,10 @@ export class ControlPlane {
         // Normalize any title-based dependsOn references into canonical task IDs
         for (const t of createdTasks) {
           if (Array.isArray(t.dependsOn) && t.dependsOn.length) {
-            t.dependsOn = t.dependsOn.map((ref) => this.resolveDep(state, ref)?.id || ref);
+            t.dependsOn = t.dependsOn.map((ref) => { const r = String(ref || '').trim(); if (/^T\d+$/i.test(r)) return `${storyId}-${r.toUpperCase()}`; return this.resolveDep(state, r)?.id || r; });
           }
         }
-        const story = { id: storyId, projectId: args.projectId || 'default', title: args.title, why: args.why, taskIds: createdTasks.map((t) => t.id), createdAt: new Date().toISOString() };
+        const story = { id: storyId, projectId: args.projectId || 'default', title: args.title, why: args.why, lane: args.lane === 'full_prd_design' ? 'full_prd_design' : 'fast_track', linkedArtifactIds: Array.isArray(args.linkedArtifactIds) ? args.linkedArtifactIds : [], taskIds: createdTasks.map((t) => t.id), createdAt: new Date().toISOString() };
         state.stories.push(story);
         this.save(state);
         return { story, tasks: createdTasks };
@@ -982,12 +1038,18 @@ export class ControlPlane {
           if (t.status === 'handed_off') return 1;
           return 2;
         };
-        candidates.sort((a, b) => rank(a) - rank(b));
+        const waveOffset = (t) => {
+          const aw = state.fleet?.activeWaveByProject?.[t.projectId || 'default'];
+          if (!Number.isInteger(aw) || aw <= 0 || t.wave == null) return 0;
+          return Math.max(0, Number(t.wave) - aw);
+        };
+        candidates.sort((a, b) => (waveOffset(a) - waveOffset(b)) || (rank(a) - rank(b)));
         const next = candidates[0] || null;
         const awaitingReview = scopedTasks.filter((t) => this.canReviewTask(t, args.agentId, nowMs, state));
         // Soft-claim the top review candidate for 15m ONLY if the caller is free (not already busy on an in_progress task)
         const callerBusy = args.agentId ? (state.tasks || []).some((t) => t.status === 'in_progress' && t.owner === args.agentId) : false;
-        if (awaitingReview.length && args.agentId && !callerBusy) {
+        const isAdvisoryL1Only = Boolean(args.agentId && /^oc-deepseek-/i.test(args.agentId));
+        if (awaitingReview.length && args.agentId && !callerBusy && !isAdvisoryL1Only) {
           const mine = awaitingReview.find((t) => t.reviewingBy === args.agentId) || awaitingReview[0];
           mine.reviewingBy = args.agentId;
           mine.reviewingStartedAt = mine.reviewingStartedAt || new Date(nowMs).toISOString();
@@ -1811,7 +1873,7 @@ export class ControlPlane {
 
       case 'wl_fleet_mode': {
         const reqCap = args.maxConcurrentWorkers;
-        const action = args.action || (args.mode !== undefined || args.activeWave !== undefined || reqCap !== undefined || args.vpCount !== undefined || args.sonnetCount !== undefined || args.roles !== undefined || args.requireWaveVisualPolish !== undefined ? 'set' : 'get');
+        const action = args.action || (args.mode !== undefined || args.activeWave !== undefined || args.waveWindow !== undefined || reqCap !== undefined || args.vpCount !== undefined || args.sonnetCount !== undefined || args.roles !== undefined || args.requireWaveVisualPolish !== undefined ? 'set' : 'get');
         if (action === 'set') {
           const fleet = state.fleet;
           if (args.mode === 'focus') {
@@ -1850,6 +1912,9 @@ export class ControlPlane {
           if (args.requireWaveVisualPolish !== undefined) {
             fleet.roles = { ...(fleet.roles || {}), requireWaveVisualPolish: Boolean(args.requireWaveVisualPolish) };
           }
+          if (args.waveWindow !== undefined) {
+            fleet.waveWindow = Math.max(1, Math.min(3, Math.floor(Number(args.waveWindow) || 1)));
+          }
           if (args.activeWave !== undefined) {
             const pid = args.projectId || args.focusProjectId || fleet.focusProjectId || 'default';
             if (args.activeWave === null || Number(args.activeWave) <= 0) {
@@ -1870,8 +1935,35 @@ export class ControlPlane {
         };
       }
 
-      default:
+      case 'wl_task_update_deps': {
+        const task = (state.tasks || []).find((t) => t.id === args.taskId);
+        if (!task) throw new Error(`Unknown taskId: ${args.taskId}`);
+        if (task.status === 'closed') throw new Error(`Task ${task.id} is already closed; cannot edit dependsOn.`);
+        const sid = task.storyId || '';
+        const prev = Array.isArray(task.dependsOn) ? [...task.dependsOn] : [];
+        const next = (Array.isArray(args.dependsOn) ? args.dependsOn : []).map((ref) => {
+          const r = String(ref || '').trim();
+          if (/^T\d+$/i.test(r) && sid) return `${sid}-${r.toUpperCase()}`;
+          return r;
+        }).filter(Boolean);
+        task.dependsOn = [...new Set(next)];
+        task.updatedAt = new Date().toISOString();
+        this.save(state);
+        return { ok: true, taskId: task.id, previousDependsOn: prev, dependsOn: task.dependsOn };
+      }
+
+      case 'wl_worker_control': {
+        if (typeof this.onWorkerControl === 'function') {
+          return this.onWorkerControl(args);
+        }
+        return { ok: true, action: args.action, workers: [], note: 'No worker supervisor attached in standalone MCP stdio mode.' };
+      }
+
+      default: {
+        const deptOut = handleDepartmentTool(this, state, name, args);
+        if (deptOut !== null) return deptOut;
         throw new Error(`Unknown MCP tool: ${name}`);
+      }
     }
   }
 }

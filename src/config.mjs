@@ -1,15 +1,23 @@
 /**
  * Schema-validated configuration loader & auto-detector for wrkl.config.json.
- * Enforces ToS-clean cross-provider routing:
+ * Enforces ToS-clean cross-provider routing AND defines the 80/20 Core + Adapter
+ * contract shared by open-source wrkl and custom enterprise overlays:
  *  - At most ONE unmodified local CLI runner per provider (claude, codex, agy, opencode).
- *  - Unlimited configured Cloud API backends (Azure AI Foundry via Entra ID/OIDC,
- *    OpenAI API, Anthropic API, Gemini API) as the primary parallel engine.
+ *  - Unlimited configured Cloud API backends as the primary parallel engine.
+ *  - Pluggable Department Providers:
+ *      * liveProvider:   openai-realtime (default: gpt-live-1.2) | gemini-live (gemini-live-duplex-1) | custom
+ *      * designProvider: stitch (Google Stitch MCP, v1) | figma (v2) | local-html (zero-key fallback)
+ *      * qaProvider:     openai (default) | gemini | local-heuristic
+ *      * hooks:          verifyCommand, preRefreshCommand, referenceRefreshCommand, e2eGateCommand
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 
 export const ALLOWED_LOCAL_PROVIDERS = new Set(['claude', 'codex', 'agy', 'opencode']);
 export const ALLOWED_CLOUD_PROVIDERS = new Set(['azure-foundry', 'openai-api', 'anthropic-api', 'gemini-api', 'openai-compatible']);
+export const ALLOWED_LIVE_PROVIDERS = new Set(['openai-realtime', 'gemini-live', 'custom']);
+export const ALLOWED_DESIGN_PROVIDERS = new Set(['stitch', 'figma', 'local-html']);
+export const ALLOWED_QA_PROVIDERS = new Set(['openai', 'gemini', 'local-heuristic']);
 
 export function detectVerifyCommand(repoDir) {
   if (existsSync(join(repoDir, 'turbo.json'))) {
@@ -37,7 +45,7 @@ export function buildDefaultConfig(repoDir) {
   const absRepo = resolve(repoDir);
   const name = basename(absRepo) || 'workspace';
   return {
-    $schema: 'https://useworkloom.com/schemas/wrkl.config.v1.json',
+    $schema: 'https://useworkloom.com/schemas/wrkl.config.v2.json',
     project: {
       id: name.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '') || 'main',
       name,
@@ -49,6 +57,67 @@ export function buildDefaultConfig(repoDir) {
       dataDir: '.wrkl/data',
       registryDir: '.wrkl/registry',
       worktreesDir: '.wrkl/worktrees',
+      artifactsDir: '.wrkl/artifacts',
+    },
+    contracts: {
+      productBiblePath: 'PRODUCT_BIBLE.md',
+      designSystemPath: 'DESIGN.md',
+      componentReferencePaths: ['packages/ui/REFERENCE.md', 'packages/blocks/REFERENCE.md'],
+    },
+    departments: {
+      defaultLane: 'human_choice', // Human chooses full_prd_design vs fast_track per initiative
+      maxSkepticCycles: 2,
+      product: { enabled: true, budgetCapUsd: 25, browserCapture: true },
+      design: { enabled: true, budgetCapUsd: 25, provider: 'stitch' },
+      graphics: { enabled: true, budgetCapUsd: 20, svgSanitize: true },
+      productQa: { enabled: true, budgetCapUsd: 25, autoFileP0P1: true, generateReleaseDocs: true },
+    },
+    liveProvider: {
+      provider: 'openai-realtime', // Default: GPT-1.2 Live; switch to "gemini-live" (1 line) whenever desired
+      openaiRealtime: {
+        model: 'gpt-live-1.2',
+        fallbackModel: 'gpt-realtime-2.1',
+        apiKeyEnv: 'OPENAI_API_KEY',
+        endpoint: 'https://api.openai.com/v1/realtime/sessions',
+        voice: 'verse',
+      },
+      geminiLive: {
+        model: 'gemini-live-duplex-1',
+        apiKeyEnv: 'GEMINI_API_KEY',
+        endpoint: 'https://generativelanguage.googleapis.com/v1beta/interactions',
+        voice: 'Aoede',
+      },
+      custom: {
+        endpoint: '',
+        apiKeyEnv: 'WRKL_LIVE_API_KEY',
+        model: '',
+      },
+    },
+    designProvider: {
+      provider: 'stitch', // v1: Google Stitch MCP; v2: figma; zero-key fallback: local-html
+      stitch: {
+        endpoint: 'https://stitch.googleapis.com/mcp',
+        apiKeyEnv: 'STITCH_API_KEY',
+        projectIdEnv: 'STITCH_PROJECT_ID',
+      },
+      figma: {
+        endpoint: 'https://mcp.figma.com/mcp',
+        apiKeyEnv: 'FIGMA_ACCESS_TOKEN',
+      },
+    },
+    qaProvider: {
+      provider: 'openai', // Uses OpenAI multimodal today; switch to "gemini" for native Gemini video
+      openaiModel: 'gpt-4.1',
+      geminiModel: 'gemini-2.5-pro',
+      viewports: [
+        { name: 'desktop', width: 1440, height: 900 },
+        { name: 'mobile', width: 390, height: 844 },
+      ],
+    },
+    hooks: {
+      preRefreshCommand: null,
+      referenceRefreshCommand: null,
+      e2eGateCommand: null,
     },
     refinery: {
       verifyCommand: detectVerifyCommand(absRepo),
@@ -66,9 +135,11 @@ export function buildDefaultConfig(repoDir) {
       ctoAgentId: 'cto',
       vpReviewerAgentId: 'reviewer-vp',
       visualCriticAgentId: 'visual-critic',
+      productLeadAgentId: 'product-lead',
+      designLeadAgentId: 'design-lead',
+      productQaAgentId: 'product-qa',
       reviewPriorityPatterns: ['^reviewer-', '^vp-'],
     },
-    // Cloud APIs are the primary parallel engine (zero consumer account pooling).
     cloudBackends: [
       {
         id: 'cloud-builder-1',
@@ -92,7 +163,6 @@ export function buildDefaultConfig(repoDir) {
         enabled: false,
       },
     ],
-    // Local official CLIs: strictly at most ONE unmodified binary per provider.
     localRunners: [
       { id: 'local-claude', provider: 'claude', binary: 'claude', enabled: false },
       { id: 'local-codex', provider: 'codex', binary: 'codex', enabled: false },
@@ -120,25 +190,76 @@ export function validateConfig(cfg, repoDir) {
     if (!ALLOWED_CLOUD_PROVIDERS.has(prov)) {
       throw new Error(`Unsupported cloudBackend provider '${prov}'. Allowed: ${[...ALLOWED_CLOUD_PROVIDERS].join(', ')}`);
     }
+    if (!cb.id || !cb.model) {
+      throw new Error('Each cloudBackend entry requires id and model.');
+    }
   }
-  const absRepo = resolve(repoDir);
+  const liveProv = String(cfg.liveProvider?.provider || 'openai-realtime').toLowerCase();
+  if (!ALLOWED_LIVE_PROVIDERS.has(liveProv)) {
+    throw new Error(`Unsupported liveProvider '${liveProv}'. Allowed: ${[...ALLOWED_LIVE_PROVIDERS].join(', ')}`);
+  }
+  const designProv = String(cfg.designProvider?.provider || 'stitch').toLowerCase();
+  if (!ALLOWED_DESIGN_PROVIDERS.has(designProv)) {
+    throw new Error(`Unsupported designProvider '${designProv}'. Allowed: ${[...ALLOWED_DESIGN_PROVIDERS].join(', ')}`);
+  }
+  const qaProv = String(cfg.qaProvider?.provider || 'openai').toLowerCase();
+  if (!ALLOWED_QA_PROVIDERS.has(qaProv)) {
+    throw new Error(`Unsupported qaProvider '${qaProv}'. Allowed: ${[...ALLOWED_QA_PROVIDERS].join(', ')}`);
+  }
+  const absRepo = resolve(repoDir || process.cwd());
   const studio = cfg.studio || {};
+  const defaults = buildDefaultConfig(absRepo);
   return {
     ...cfg,
     repoDir: absRepo,
+    host: studio.host || '127.0.0.1',
+    port: (studio.port !== undefined ? Number(studio.port) : (cfg.port !== undefined ? Number(cfg.port) : 4310)),
     dataDir: resolve(absRepo, studio.dataDir || '.wrkl/data'),
     registryDir: resolve(absRepo, studio.registryDir || '.wrkl/registry'),
     worktreesDir: resolve(absRepo, studio.worktreesDir || '.wrkl/worktrees'),
-    host: studio.host || '127.0.0.1',
-    port: studio.port !== undefined && studio.port !== null ? Number(studio.port) : 4310,
+    artifactsDir: resolve(absRepo, studio.artifactsDir || '.wrkl/artifacts'),
+    contracts: {
+      ...defaults.contracts,
+      ...(cfg.contracts || {}),
+    },
+    departments: {
+      ...defaults.departments,
+      ...(cfg.departments || {}),
+      maxSkepticCycles: Math.max(1, Math.min(4, Number(cfg.departments?.maxSkepticCycles || 2))),
+    },
+    liveProvider: {
+      ...defaults.liveProvider,
+      ...(cfg.liveProvider || {}),
+      provider: liveProv,
+      openaiRealtime: { ...defaults.liveProvider.openaiRealtime, ...(cfg.liveProvider?.openaiRealtime || {}) },
+      geminiLive: { ...defaults.liveProvider.geminiLive, ...(cfg.liveProvider?.geminiLive || {}) },
+      custom: { ...defaults.liveProvider.custom, ...(cfg.liveProvider?.custom || {}) },
+    },
+    designProvider: {
+      ...defaults.designProvider,
+      ...(cfg.designProvider || {}),
+      provider: designProv,
+      stitch: { ...defaults.designProvider.stitch, ...(cfg.designProvider?.stitch || {}) },
+      figma: { ...defaults.designProvider.figma, ...(cfg.designProvider?.figma || {}) },
+    },
+    qaProvider: {
+      ...defaults.qaProvider,
+      ...(cfg.qaProvider || {}),
+      provider: qaProv,
+    },
+    hooks: {
+      ...defaults.hooks,
+      ...(cfg.hooks || {}),
+    },
   };
 }
 
-export function loadConfig(repoDir = process.cwd()) {
+export function loadConfig(repoDir = process.cwd(), explicitPath = null) {
   const absRepo = resolve(repoDir);
-  const cfgPath = join(absRepo, 'wrkl.config.json');
-  const raw = existsSync(cfgPath)
-    ? JSON.parse(readFileSync(cfgPath, 'utf8'))
-    : buildDefaultConfig(absRepo);
+  const cfgPath = explicitPath ? resolve(explicitPath) : join(absRepo, 'wrkl.config.json');
+  if (!existsSync(cfgPath)) {
+    return validateConfig(buildDefaultConfig(absRepo), absRepo);
+  }
+  const raw = JSON.parse(readFileSync(cfgPath, 'utf8'));
   return validateConfig(raw, absRepo);
 }

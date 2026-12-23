@@ -1019,6 +1019,9 @@
           class: a.enabled ? 'btn-secondary' : 'btn-primary',
           style: 'margin-top:14px',
           onclick: async () => {
+            const _act = a.enabled ? 'OFF' : 'ON';
+            const _warn = a.enabled && a.state === 'working' ? '\n\nWARNING: This agent is currently in the middle of a task!' : '';
+            if (!window.confirm(`Do you really want to turn ${a.name} ${_act}?${_warn}`)) return;
             ctrlBtn.disabled = true;
             await reqJson(`/api/workers/${encodeURIComponent(a.workerId)}/${a.enabled ? 'stop' : 'start'}`, { method: 'POST' });
             await refreshBrief(true);

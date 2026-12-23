@@ -387,6 +387,8 @@ setInterval(() => refresh().catch(() => {}), 30000);
 const workerBusy = new Set();
 
 async function toggleWorker(id, action, btn) {
+  const _actLabel = enable ? 'ON' : 'OFF';
+  if (!window.confirm(`Do you really want to turn ${id} ${_actLabel}?`)) return;
   if (workerBusy.has(id)) return;
   workerBusy.add(id);
   if (btn) {

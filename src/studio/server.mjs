@@ -12,6 +12,7 @@ import { createWorkerSupervisor } from './workers.mjs';
 import { createOwnerAlerter } from './owner-alert.mjs';
 import { createVirtualKeyProxy } from './vkey-proxy.mjs';
 import { createCommentaryEngine } from './commentary.mjs';
+import { createDepartmentRoutes } from '../departments/http-routes.mjs';
 
 const PUBLIC_DIR = resolve(fileURLToPath(new URL('./public', import.meta.url)));
 
@@ -60,7 +61,9 @@ export function startStudioServer({ config, demoMode = false } = {}) {
     regDir: config.registryDir,
     repoDir: config.repoDir,
     powMediaDir: powMediaRoot,
+    artifactsDir: config.artifactsDir,
   });
+  const deptRoutes = createDepartmentRoutes({ config, mcpPlane, repoDir: config.repoDir, artifactsDir: config.artifactsDir });
 
   const alerter = createOwnerAlerter({ dataDir: config.dataDir });
   mcpPlane.onOwnerAlert = (payload) => alerter.sendOwnerAlert(payload);
@@ -122,6 +125,8 @@ export function startStudioServer({ config, demoMode = false } = {}) {
         const handled = await vkeyProxy.handleRequest(req, res, pathname, readRawBody);
         if (handled) return;
       }
+
+      if (await deptRoutes.handle(req, res, pathname, url, readJsonBody)) return;
 
       if (req.method === 'GET' && pathname === '/api/health') {
         return sendJson(res, 200, { ok: true, service: 'wrkl', demoMode, mcp: '/mcp', port: config.port });
@@ -313,7 +318,7 @@ export function startStudioServer({ config, demoMode = false } = {}) {
         const ext = extname(safePath).toLowerCase();
         res.writeHead(200, {
           'Content-Type': MIME[ext] || 'application/octet-stream',
-          'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:",
+          'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; frame-src 'self'; connect-src 'self' https://api.openai.com https://generativelanguage.googleapis.com",
         });
         res.end(readFileSync(safePath));
         return;
@@ -331,7 +336,7 @@ export function startStudioServer({ config, demoMode = false } = {}) {
         server,
         mcpPlane,
         workerSupervisor,
-        url: `http://${config.host}:${config.port}`,
+        url: `http://${config.host}:${server.address()?.port || config.port}`,
         close: () => {
           clearInterval(pruneTimer);
           workerSupervisor.stopAll();

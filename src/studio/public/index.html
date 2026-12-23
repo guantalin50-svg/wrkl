@@ -14,6 +14,8 @@
   <script defer src="/app.js"></script>
   <script defer src="/mission-control.js"></script>
   <script defer src="/inbox.js"></script>
+  <script defer src="/departments.js"></script>
+  <script defer src="/live-room.js"></script>
 </head>
 <body>
   <header class="topbar">
@@ -28,6 +30,8 @@
     <nav class="tabs" aria-label="Primary">
       <button class="tab active" data-view="briefing">Mission Control</button>
       <button class="tab" data-view="inbox">Inbox <span id="inbox-tab-badge" class="mc-unread-badge" style="display:none;margin-left:4px"></span></button>
+      <button class="tab" data-view="departments">Product &amp; Design</button>
+      <button class="tab" data-view="live">Live Room</button>
       <button class="tab" data-view="stories">Stories &amp; Crew</button>
       <button class="tab" data-view="health">Shipped &amp; Health</button>
     </nav>
@@ -137,6 +141,8 @@
   <nav class="mobile-nav" aria-label="Mobile navigation">
     <button class="m-tab active" data-view="briefing">Briefing</button>
     <button class="m-tab" data-view="inbox">Inbox</button>
+    <button class="m-tab" data-view="departments">Product</button>
+    <button class="m-tab" data-view="live">Live</button>
     <button class="m-tab" data-view="stories">Stories</button>
     <button class="m-tab" data-view="health">Health</button>
   </nav>

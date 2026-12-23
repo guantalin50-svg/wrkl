@@ -252,6 +252,54 @@ export function createDeacon({ mcpPlane, workerSupervisor, home = process.env.HO
           continue;
         }
 
+        // Defense 9: Zero-commit stuck-loop auto-requeue (>25m in_progress from roundStartedAt with 0 commits on worker branch)
+        if (!w.isLead && activeTask) {
+          const roundStartMs = Date.parse(activeTask.roundStartedAt || activeTask.claimedAt || activeTask.updatedAt || '');
+          const roundElapsedMs = Number.isFinite(roundStartMs) ? (nowMs - roundStartMs) : 0;
+          if (roundElapsedMs >= WORKER_MAX_RUN_MS) {
+            const wtBase = config?.worktreesDir || join(home, '.wrkl', 'worktrees');
+            const wtDir = join(wtBase, `worker-${w.id}`);
+            const proj = (snap.mcp?.projects || []).find((p) => p.id === (activeTask.projectId || 'default'));
+            const baseBranch = proj?.integrationBranch || 'wrkl/integration';
+            if (existsSync(wtDir)) {
+              const revRes = await runCmd('git', ['-C', wtDir, 'rev-list', '--count', `${baseBranch}..HEAD`], 6_000);
+              const commitCount = revRes.ok ? parseInt(revRes.stdout.trim(), 10) : -1;
+              if (commitCount === 0) {
+                const target = await stopScopeOrPid(rootProc.pid);
+                let nextStatus = 'handed_off';
+                mcpPlane.mutate((fresh) => {
+                  const t = (fresh.tasks || []).find((x) => x.id === activeTask.id);
+                  if (!t || t.status !== 'in_progress') return false;
+                  t.zeroCommitLoops = Number(t.zeroCommitLoops || 0) + 1;
+                  nextStatus = t.zeroCommitLoops >= 2 ? 'needs_lead' : 'handed_off';
+                  t.status = nextStatus;
+                  t.owner = null;
+                  t.preferredOwner = null;
+                  t.preferredUntil = null;
+                  t.avoidAgent = w.agentId;
+                  t.avoidUntil = new Date(nowMs + 15 * 60_000).toISOString();
+                  t.handoff = {
+                    ...(t.handoff || {}),
+                    fromAgent: 'deacon',
+                    branch: t.branch,
+                    reason: 'zero-commit-stuck-loop',
+                    nextStep: `Previous worker (${w.agentId}) ran ${Math.round(roundElapsedMs / 60_000)}m with 0 commits on ${baseBranch}..HEAD. Start fresh on a clean implementation.`,
+                    at: new Date(nowMs).toISOString(),
+                  };
+                  t.updatedAt = new Date(nowMs).toISOString();
+                });
+                recordEvent({
+                  severity: nextStatus === 'needs_lead' ? 'alert' : 'heal',
+                  workerId: w.id,
+                  taskId,
+                  summary: `Zero-commit stuck-loop on ${activeTask.id}: killed ${w.label} (${target}) after ${Math.round(roundElapsedMs / 60_000)}m with 0 commits -> ${nextStatus} (15m cooldown on ${w.agentId}).`,
+                });
+                continue;
+              }
+            }
+          }
+        }
+
         // Defense 3: Hard per-run wall-clock ceiling (doom-loop context reset)
         const maxRunMs = w.isLead ? VP_MAX_RUN_MS : CODEX_MAX_RUN_MS;
         if (rootProc.etimesSec * 1000 >= maxRunMs) {

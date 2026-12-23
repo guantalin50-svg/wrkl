@@ -34,7 +34,8 @@
     "scripts/public-audit.sh",
     "README.md",
     "LICENSE",
-    ".env.example"
+    ".env.example",
+    "skills/"
   ],
   "engines": {
     "node": ">=22.0.0"
