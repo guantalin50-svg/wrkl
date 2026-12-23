@@ -216,6 +216,12 @@ export function createDepartmentRoutes({ config, mcpPlane, repoDir, artifactsDir
         return sendJson(res, 200, minted);
       }
 
+      if (req.method === 'POST' && pathname === '/api/live/webrtc-offer') {
+        const body = await readJsonBody(req, 524288);
+        const out = await liveProvider.proxyWebRtcOffer(body);
+        return sendJson(res, out.ok ? 200 : (out.httpStatus || 502), out);
+      }
+
       if (req.method === 'POST' && pathname === '/api/live/tool-call') {
         const body = await readJsonBody(req, 524288);
         const result = liveProvider.executeToolCall({ name: body.name, args: body.args || {} });

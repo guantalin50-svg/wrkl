@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { readRepoContracts } from './artifacts.mjs';
+import { getAzureEntraToken } from './live-provider.mjs';
 
 const NIELSEN_10 = [
   '1. Visibility of system status',
@@ -157,6 +158,37 @@ async function runMultimodalCritic({ config, repoDir, targetUrl, keyframes, tele
     contracts.designSystem?.excerpt ? `\nDESIGN.md excerpt:\n${contracts.designSystem.excerpt.slice(0, 1200)}` : '',
     `\nTelemetry:\n${JSON.stringify(telemetry)}`,
   ].join('\n');
+
+  if (qaProv === 'azure-foundry' && process.env.AZURE_FOUNDRY_ENDPOINT && keyframes.length) {
+    try {
+      const entra = await getAzureEntraToken();
+      const apiKey = process.env.AZURE_FOUNDRY_API_KEY || '';
+      if (entra || apiKey) {
+        const content = [{ type: 'text', text: prompt }];
+        for (const kf of keyframes.slice(0, 2)) {
+          const b64 = readFileSync(kf.path).toString('base64');
+          content.push({ type: 'image_url', image_url: { url: `data:image/png;base64,${b64}` } });
+        }
+        const endpoint = process.env.AZURE_FOUNDRY_ENDPOINT.replace(/\/+$/, '');
+        const headers = { 'Content-Type': 'application/json' };
+        if (entra) headers.Authorization = `Bearer ${entra}`;
+        else headers['api-key'] = apiKey;
+        const res = await fetch(`${endpoint}/openai/v1/chat/completions`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            model: process.env.AZURE_FOUNDRY_QA_MODEL || config?.qaProvider?.azureModel || 'gpt-6.2-sol',
+            response_format: { type: 'json_object' },
+            messages: [{ role: 'user', content }],
+            max_tokens: 900,
+          }),
+        });
+        const data = await res.json();
+        const raw = data?.choices?.[0]?.message?.content;
+        if (raw) return { ok: true, provider: 'azure-foundry', parsed: JSON.parse(raw) };
+      }
+    } catch { /* fall back cleanly */ }
+  }
 
   if (qaProv === 'openai' && process.env.OPENAI_API_KEY && keyframes.length) {
     try {

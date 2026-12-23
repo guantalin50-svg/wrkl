@@ -81,7 +81,21 @@
     }
 
     dc = pc.createDataChannel('oai-events');
-    dc.onopen = () => appendLog('WebRTC DataChannel connected — full-duplex audio & live wl-mcp tool calling active!', 'ok');
+    dc.onopen = () => {
+      appendLog('WebRTC DataChannel connected — pushing PRODUCT_BIBLE.md, DESIGN.md & wl-mcp tools…', 'ok');
+      if (minted.instructions || minted.tools) {
+        dc.send(JSON.stringify({
+          type: 'session.update',
+          session: {
+            modalities: ['audio', 'text'],
+            instructions: minted.instructions || '',
+            voice: minted.voice || 'verse',
+            tools: minted.tools || [],
+            turn_detection: { type: 'server_vad' },
+          },
+        }));
+      }
+    };
     dc.onmessage = async (ev) => {
       try {
         const msg = JSON.parse(ev.data);
@@ -112,20 +126,35 @@
 
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
-    const sdpRes = await fetch(minted.webrtcUrl, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${minted.ephemeralToken}`,
-        'Content-Type': 'application/sdp',
-      },
-      body: offer.sdp,
-    });
-    if (!sdpRes.ok) {
-      appendLog(`WebRTC SDP negotiation failed (HTTP ${sdpRes.status}).`, 'err');
-      stopLiveSession();
-      return;
+    let answerSdp = '';
+    if (minted.signalingMode === 'server-sdp-proxy') {
+      const proxyRes = await fetch(minted.sdpProxyUrl || '/api/live/webrtc-offer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sdp: offer.sdp, role, lane, goal, provider }),
+      }).then((r) => r.json());
+      if (!proxyRes.ok || !proxyRes.sdpAnswer) {
+        appendLog(`Azure Foundry WebRTC signaling failed: ${proxyRes.error || 'unknown'}`, 'err');
+        stopLiveSession();
+        return;
+      }
+      answerSdp = proxyRes.sdpAnswer;
+    } else {
+      const sdpRes = await fetch(minted.webrtcUrl, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${minted.ephemeralToken}`,
+          'Content-Type': 'application/sdp',
+        },
+        body: offer.sdp,
+      });
+      if (!sdpRes.ok) {
+        appendLog(`WebRTC SDP negotiation failed (HTTP ${sdpRes.status}).`, 'err');
+        stopLiveSession();
+        return;
+      }
+      answerSdp = await sdpRes.text();
     }
-    const answerSdp = await sdpRes.text();
     await pc.setRemoteDescription({ type: 'answer', sdp: answerSdp });
     appendLog(`Live Room connected to ${minted.provider} (${minted.model}). Start speaking or share your screen!`, 'ok');
   }
@@ -160,7 +189,8 @@
           </label>
           <label style="font-size:12px">Live Provider Adapter
             <select id="live-provider" class="select-pill" style="width:100%;margin-top:4px">
-              <option value="openai-realtime" ${status.defaultProvider === 'openai-realtime' ? 'selected' : ''}>OpenAI GPT-1.2 Live ${provs['openai-realtime']?.configured ? '✓' : '(set OPENAI_API_KEY)'}</option>
+              <option value="azure-foundry" ${status.defaultProvider === 'azure-foundry' ? 'selected' : ''}>Azure AI Foundry · GPT-1.2 Live ${provs['azure-foundry']?.configured ? '✓ (Entra ID)' : '(set AZURE_FOUNDRY_ENDPOINT)'}</option>
+              <option value="openai-realtime" ${status.defaultProvider === 'openai-realtime' ? 'selected' : ''}>OpenAI Direct · GPT-1.2 Live ${provs['openai-realtime']?.configured ? '✓' : '(set OPENAI_API_KEY)'}</option>
               <option value="gemini-live" ${status.defaultProvider === 'gemini-live' ? 'selected' : ''}>Gemini Live Duplex ${provs['gemini-live']?.configured ? '✓' : '(set GEMINI_API_KEY)'}</option>
               <option value="custom" ${status.defaultProvider === 'custom' ? 'selected' : ''}>Custom Realtime Endpoint</option>
             </select>

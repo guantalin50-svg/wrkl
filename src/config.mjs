@@ -15,9 +15,9 @@ import { basename, join, resolve } from 'node:path';
 
 export const ALLOWED_LOCAL_PROVIDERS = new Set(['claude', 'codex', 'agy', 'opencode']);
 export const ALLOWED_CLOUD_PROVIDERS = new Set(['azure-foundry', 'openai-api', 'anthropic-api', 'gemini-api', 'openai-compatible']);
-export const ALLOWED_LIVE_PROVIDERS = new Set(['openai-realtime', 'gemini-live', 'custom']);
+export const ALLOWED_LIVE_PROVIDERS = new Set(['azure-foundry', 'openai-realtime', 'gemini-live', 'custom']);
 export const ALLOWED_DESIGN_PROVIDERS = new Set(['stitch', 'figma', 'local-html']);
-export const ALLOWED_QA_PROVIDERS = new Set(['openai', 'gemini', 'local-heuristic']);
+export const ALLOWED_QA_PROVIDERS = new Set(['azure-foundry', 'openai', 'gemini', 'local-heuristic']);
 
 export function detectVerifyCommand(repoDir) {
   if (existsSync(join(repoDir, 'turbo.json'))) {
@@ -74,6 +74,14 @@ export function buildDefaultConfig(repoDir) {
     },
     liveProvider: {
       provider: 'openai-realtime', // Default: GPT-1.2 Live; switch to "gemini-live" (1 line) whenever desired
+      azureFoundry: {
+        model: 'gpt-live-1.2',
+        apiVersion: '2026-07-15',
+        authMode: 'entra-id',
+        endpointEnv: 'AZURE_FOUNDRY_ENDPOINT',
+        apiKeyEnv: 'AZURE_FOUNDRY_API_KEY',
+        voice: 'verse',
+      },
       openaiRealtime: {
         model: 'gpt-live-1.2',
         fallbackModel: 'gpt-realtime-2.1',
@@ -231,6 +239,7 @@ export function validateConfig(cfg, repoDir) {
       ...defaults.liveProvider,
       ...(cfg.liveProvider || {}),
       provider: liveProv,
+      azureFoundry: { ...defaults.liveProvider.azureFoundry, ...(cfg.liveProvider?.azureFoundry || {}) },
       openaiRealtime: { ...defaults.liveProvider.openaiRealtime, ...(cfg.liveProvider?.openaiRealtime || {}) },
       geminiLive: { ...defaults.liveProvider.geminiLive, ...(cfg.liveProvider?.geminiLive || {}) },
       custom: { ...defaults.liveProvider.custom, ...(cfg.liveProvider?.custom || {}) },

@@ -2,12 +2,15 @@
  * Phase 3A: Unified Pluggable LiveProvider Adapter (Loop A: Voice + Screen Share + MCP Tool Calls).
  *
  * One clean interface for ANY realtime multimodal provider:
- *  - Default today: `openai-realtime` (GPT-1.2 Live / gpt-realtime-2.1) — preserves Google credits!
- *  - 1-line switch: `gemini-live`     (Gemini Live Duplex / gemini-live-duplex-1 via WebRTC)
- *  - Open OSS hook: `custom`          (any OpenAI-Realtime-compatible / LiveKit / Pipecat endpoint)
+ *  - `azure-foundry`   (Azure AI Foundry Voice Live WebRTC — `gpt-live-1.2`, Entra ID IMDS or API key!)
+ *  - `openai-realtime` (Direct OpenAI Realtime WebRTC — `gpt-live-1.2` / `gpt-realtime-2.1`)
+ *  - `gemini-live`     (Google Gemini Live Duplex WebRTC — `gemini-live-duplex-1`, 1-line switch anytime)
+ *  - `custom`          (Any OpenAI-Realtime-compatible / LiveKit / Pipecat endpoint)
  *
- * Security: Master API keys NEVER touch the browser. The server mints short-lived
- * ephemeral session tokens and proxies DataChannel tool calls cleanly into wl-mcp.
+ * Security: Master keys & Entra ID tokens NEVER touch the browser.
+ *  - For Azure Foundry: backend proxies the browser SDP offer with Entra ID Bearer token directly to
+ *    `/voice-live/realtime/calls?api-version=2026-07-15&model=gpt-live-1.2` and returns only the SDP answer.
+ *  - For OpenAI / Gemini: backend mints short-lived ephemeral tokens.
  */
 import { readRepoContracts } from './artifacts.mjs';
 
@@ -29,6 +32,32 @@ const ROLE_INSTRUCTIONS = {
     'Call wl_artifact_upsert(kind="product_qa_report") to log timestamped P0/P1 UX issues immediately as you spot them.',
   ].join(' '),
 };
+
+let cachedImdsToken = null;
+let cachedImdsExpMs = 0;
+
+export async function getAzureEntraToken() {
+  if (cachedImdsToken && Date.now() < cachedImdsExpMs - 120_000) {
+    return cachedImdsToken;
+  }
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
+    const res = await fetch(
+      'http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https://cognitiveservices.azure.com/',
+      { headers: { Metadata: 'true' }, signal: controller.signal }
+    );
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (data?.access_token) {
+      cachedImdsToken = data.access_token;
+      cachedImdsExpMs = Date.now() + Math.max(300, Number(data.expires_in || 3600)) * 1000;
+      return cachedImdsToken;
+    }
+  } catch { /* not on Azure VM or IMDS unavailable */ }
+  return null;
+}
 
 export function buildLiveMcpTools() {
   return [
@@ -99,10 +128,32 @@ export function buildLiveMcpTools() {
 
 export function createLiveProvider({ config, repoDir, mcpPlane } = {}) {
   const lpCfg = config?.liveProvider || { provider: 'openai-realtime' };
-  const defaultProvider = String(lpCfg.provider || 'openai-realtime').toLowerCase();
+  const defaultProvider = String(
+    process.env.WRKL_LIVE_PROVIDER
+    || lpCfg.provider
+    || (process.env.AZURE_FOUNDRY_ENDPOINT ? 'azure-foundry' : 'openai-realtime')
+  ).toLowerCase();
 
   function getProviderMeta(providerName) {
     const p = String(providerName || defaultProvider).toLowerCase();
+    if (p === 'azure-foundry') {
+      const az = lpCfg.azureFoundry || {};
+      const endpoint = (process.env[az.endpointEnv || 'AZURE_FOUNDRY_ENDPOINT'] || az.endpoint || '').replace(/\/+$/, '');
+      const keyEnv = az.apiKeyEnv || 'AZURE_FOUNDRY_API_KEY';
+      const authMode = az.authMode || 'entra-id';
+      return {
+        provider: 'azure-foundry',
+        label: 'Azure AI Foundry · GPT-1.2 Live (Voice Live WebRTC)',
+        model: process.env.AZURE_FOUNDRY_LIVE_MODEL || az.model || 'gpt-live-1.2',
+        apiVersion: az.apiVersion || '2026-07-15',
+        endpoint,
+        authMode,
+        voice: az.voice || 'verse',
+        apiKeyEnv: keyEnv,
+        signalingMode: 'server-sdp-proxy',
+        configured: Boolean(endpoint && (authMode === 'entra-id' || process.env[keyEnv])),
+      };
+    }
     if (p === 'gemini-live') {
       const g = lpCfg.geminiLive || {};
       const keyEnv = g.apiKeyEnv || 'GEMINI_API_KEY';
@@ -113,6 +164,7 @@ export function createLiveProvider({ config, repoDir, mcpPlane } = {}) {
         endpoint: g.endpoint || 'https://generativelanguage.googleapis.com/v1beta/interactions',
         voice: g.voice || 'Aoede',
         apiKeyEnv: keyEnv,
+        signalingMode: 'ephemeral-token',
         configured: Boolean(process.env[keyEnv]),
       };
     }
@@ -125,6 +177,7 @@ export function createLiveProvider({ config, repoDir, mcpPlane } = {}) {
         model: c.model || 'custom-live',
         endpoint: c.endpoint || '',
         apiKeyEnv: keyEnv,
+        signalingMode: 'ephemeral-token',
         configured: Boolean(c.endpoint && process.env[keyEnv]),
       };
     }
@@ -138,6 +191,7 @@ export function createLiveProvider({ config, repoDir, mcpPlane } = {}) {
       endpoint: o.endpoint || 'https://api.openai.com/v1/realtime/sessions',
       voice: o.voice || 'verse',
       apiKeyEnv: keyEnv,
+      signalingMode: 'ephemeral-token',
       configured: Boolean(process.env[keyEnv]),
     };
   }
@@ -169,6 +223,7 @@ export function createLiveProvider({ config, repoDir, mcpPlane } = {}) {
       return {
         defaultProvider,
         providers: {
+          'azure-foundry': getProviderMeta('azure-foundry'),
           'openai-realtime': getProviderMeta('openai-realtime'),
           'gemini-live': getProviderMeta('gemini-live'),
           custom: getProviderMeta('custom'),
@@ -182,6 +237,44 @@ export function createLiveProvider({ config, repoDir, mcpPlane } = {}) {
       const instructions = buildInstructions({ role, lane, artifactId, goal });
       const tools = buildLiveMcpTools();
 
+      if (meta.provider === 'azure-foundry') {
+        if (!meta.endpoint) {
+          return {
+            ok: true,
+            ready: false,
+            provider: 'azure-foundry',
+            model: meta.model,
+            reason: 'Set AZURE_FOUNDRY_ENDPOINT (e.g. https://<resource>.services.ai.azure.com) to connect Azure AI Foundry GPT-1.2 Live.',
+            tools,
+          };
+        }
+        const entra = meta.authMode === 'entra-id' ? await getAzureEntraToken() : null;
+        const apiKey = process.env[meta.apiKeyEnv] || '';
+        if (!entra && !apiKey) {
+          return {
+            ok: true,
+            ready: false,
+            provider: 'azure-foundry',
+            model: meta.model,
+            reason: 'Azure Managed Identity (IMDS) unavailable and AZURE_FOUNDRY_API_KEY not set.',
+            tools,
+          };
+        }
+        return {
+          ok: true,
+          ready: true,
+          provider: 'azure-foundry',
+          model: meta.model,
+          transport: 'webrtc',
+          signalingMode: 'server-sdp-proxy',
+          sdpProxyUrl: '/api/live/webrtc-offer',
+          authMethod: entra ? 'entra-id-imds' : 'api-key',
+          instructions,
+          voice: meta.voice || 'verse',
+          tools,
+        };
+      }
+
       if (!meta.configured) {
         return {
           ok: true,
@@ -190,7 +283,7 @@ export function createLiveProvider({ config, repoDir, mcpPlane } = {}) {
           model: meta.model,
           label: meta.label,
           apiKeyEnv: meta.apiKeyEnv,
-          reason: `Set ${meta.apiKeyEnv} on the Studio host to mint live WebRTC sessions with ${meta.label}. You can still use Manual/Text Live Notes & Screen Keyframe Capture right now.`,
+          reason: `Set ${meta.apiKeyEnv} on the Studio host to mint live WebRTC sessions with ${meta.label}.`,
           tools,
         };
       }
@@ -225,10 +318,12 @@ export function createLiveProvider({ config, repoDir, mcpPlane } = {}) {
                 provider: meta.provider,
                 model,
                 transport: 'webrtc',
+                signalingMode: 'ephemeral-token',
                 webrtcUrl: `https://api.openai.com/v1/realtime?model=${encodeURIComponent(model)}`,
                 ephemeralToken: data.client_secret.value,
                 expiresAt: data.client_secret.expires_at || null,
                 sessionId: data.id || null,
+                instructions,
                 tools,
               };
             }
@@ -264,9 +359,11 @@ export function createLiveProvider({ config, repoDir, mcpPlane } = {}) {
               provider: 'gemini-live',
               model: meta.model,
               transport: 'webrtc',
+              signalingMode: 'ephemeral-token',
               webrtcUrl: `${meta.endpoint}:webrtc`,
               ephemeralToken: data.name,
               expiresAt: data.expireTime || null,
+              instructions,
               tools,
             };
           }
@@ -277,6 +374,44 @@ export function createLiveProvider({ config, repoDir, mcpPlane } = {}) {
       }
 
       return { ok: false, ready: false, provider: meta.provider, error: 'Unsupported live provider' };
+    },
+
+    async proxyWebRtcOffer({ sdp, role = 'product_manager', lane = 'full_prd_design', artifactId = null, goal = '', provider = null } = {}) {
+      if (!sdp || typeof sdp !== 'string') {
+        throw new Error('SDP offer string is required.');
+      }
+      const meta = getProviderMeta(provider || 'azure-foundry');
+      if (meta.provider !== 'azure-foundry') {
+        throw new Error(`proxyWebRtcOffer is only needed for azure-foundry (got ${meta.provider}).`);
+      }
+      if (!meta.endpoint) {
+        throw new Error('AZURE_FOUNDRY_ENDPOINT is not configured.');
+      }
+      const entra = meta.authMode === 'entra-id' ? await getAzureEntraToken() : null;
+      const apiKey = process.env[meta.apiKeyEnv] || '';
+      const headers = { 'Content-Type': 'application/sdp' };
+      if (entra) {
+        headers.Authorization = `Bearer ${entra}`;
+      } else if (apiKey) {
+        headers['api-key'] = apiKey;
+      } else {
+        throw new Error('No Azure Entra ID token or AZURE_FOUNDRY_API_KEY available.');
+      }
+      const targetUrl = `${meta.endpoint}/voice-live/realtime/calls?api-version=${encodeURIComponent(meta.apiVersion)}&model=${encodeURIComponent(meta.model)}`;
+      const res = await fetch(targetUrl, { method: 'POST', headers, body: sdp });
+      const text = await res.text();
+      if (!res.ok) {
+        return { ok: false, httpStatus: res.status, error: text.slice(0, 500), targetUrl };
+      }
+      return {
+        ok: true,
+        provider: 'azure-foundry',
+        model: meta.model,
+        sdpAnswer: text,
+        instructions: buildInstructions({ role, lane, artifactId, goal }),
+        voice: meta.voice || 'verse',
+        tools: buildLiveMcpTools(),
+      };
     },
 
     executeToolCall({ name, args = {} }) {

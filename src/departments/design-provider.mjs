@@ -149,6 +149,7 @@ export function createDesignProvider({ config, repoDir, artifactsDir } = {}) {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        'Accept': 'application/json, text/event-stream',
         'X-Goog-Api-Key': apiKey,
       },
       body: JSON.stringify(payload),
