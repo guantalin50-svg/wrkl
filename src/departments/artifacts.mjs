@@ -16,6 +16,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { BRAIN_TOOLS } from './brain.mjs';
+import { CALL_TOOLS } from './meet-bridge.mjs';
 
 export const ARTIFACT_KINDS = [
   'competitor_dossier',
@@ -195,6 +197,8 @@ export const DEPARTMENT_TOOLS = [
       required: ['url'],
     },
   },
+  ...BRAIN_TOOLS,
+  ...CALL_TOOLS,
 ];
 
 function kindPrefix(kind) {

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
@@ -10,6 +10,7 @@
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="stylesheet" href="/styles.css" />
   <link rel="stylesheet" href="/obsidian.css" />
+  <link rel="stylesheet" href="/console-v2.css" />
   <script defer src="/formatters.js"></script>
   <script defer src="/app.js"></script>
   <script defer src="/mission-control.js"></script>
@@ -17,6 +18,7 @@
   <script defer src="/departments.js"></script>
   <script defer src="/live-room.js"></script>
   <script defer src="/org-map.js"></script>
+  <script defer src="/console-v2.js"></script>
 </head>
 <body>
   <header class="topbar">
@@ -138,12 +140,14 @@
         </div>
       </div>
     </section>
+      <section class="view" id="view-brain" data-view-panel="brain"><div id="brain-root"></div></section>
   </main>
 
   <nav class="mobile-nav" aria-label="Mobile navigation">
     <button class="m-tab active" data-view="briefing">Briefing</button>
     <button class="m-tab" data-view="inbox">Inbox</button>
     <button class="m-tab" data-view="org">Org</button>
+    <button class="m-tab" data-view="brain">Brain</button>
     <button class="m-tab" data-view="departments">Product</button>
     <button class="m-tab" data-view="live">Live</button>
     <button class="m-tab" data-view="stories">Stories</button>

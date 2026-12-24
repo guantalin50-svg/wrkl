@@ -3,7 +3,7 @@
  * combining the Long-Term Product Registry, matching Anti-Pitfall Memory,
  * and Short-Term Task/Handoff State.
  */
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -27,6 +27,7 @@ export function loadDecisions(regDir = REG_DIR) {
 
 export function addDecision({ scope = 'global', title, decision, rationale = '', neverReverse = true, decidedBy = 'owner' }, regDir = REG_DIR) {
   const data = loadDecisions(regDir);
+  mkdirSync(regDir, { recursive: true });
   const cleanTitle = String(title || '').trim();
   const cleanDecision = String(decision || '').trim().slice(0, 240);
   if (!cleanTitle || !cleanDecision) {

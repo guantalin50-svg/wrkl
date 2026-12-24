@@ -1,6 +1,5 @@
-/* Phase 3A: Loop A Studio Live Room — WebRTC Voice + Screen Share + Live wl-mcp Tool Calling
- * Uses the unified LiveProvider adapter: defaults to OpenAI GPT-1.2 Live today,
- * 1-click switchable to Gemini Live Duplex (or custom provider) anytime!
+/* Executive Call Room — 2-Way Voice + 2-Way Shared Stage + Dual-Brain (GPT-1.2 Live + gpt-6.1-sol)
+ * + Disagree & Commit Anti-Sycophancy + Workloom Meet (LiveKit) Bridge + Proactive Call Summons!
  */
 (() => {
   const esc = (s) => String(s || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -13,12 +12,31 @@
   function appendLog(line, tone = 'info') {
     const box = document.getElementById('live-transcript');
     if (!box) return;
-    const colors = { info: '#cbd5e1', tool: '#93c5fd', ok: '#4ade80', warn: '#fbbf24', err: '#fca5a5' };
+    const colors = { info: 'var(--v2-body,#cbd5e1)', tool: 'var(--v2-accent-ink,#93c5fd)', ok: 'var(--v2-good,#4ade80)', warn: 'var(--v2-warn,#fbbf24)', err: 'var(--v2-bad,#fca5a5)' };
     const row = document.createElement('div');
     row.style.cssText = `font-size:12px;line-height:1.45;margin-bottom:6px;color:${colors[tone] || colors.info}`;
     row.textContent = `[${new Date().toLocaleTimeString()}] ${line}`;
     box.appendChild(row);
     box.scrollTop = box.scrollHeight;
+  }
+
+  async function renderAgentStage(ref, callout = '') {
+    const stage = document.getElementById('live-agent-stage');
+    if (!stage) return;
+    stage.innerHTML = '<div class="muted" style="padding:14px">Loading agent presentation…</div>';
+    try {
+      const f = await fetch(`/api/org/file?ref=${encodeURIComponent(ref)}`).then((r) => r.json());
+      if (!f.ok) throw new Error(f.error || 'Could not load artifact');
+      stage.innerHTML = `
+        ${callout ? `<div style="padding:7px 10px;border-radius:8px;background:var(--v2-accent-soft);color:var(--v2-accent-ink);font-size:12px;font-weight:600;margin-bottom:8px">${esc(callout)}</div>` : ''}
+        <div style="font-size:11px;font-family:monospace;color:var(--v2-muted);margin-bottom:6px">Presenting: ${esc(f.title)}</div>
+        ${f.htmlPreviewUrl
+          ? `<iframe src="${esc(f.htmlPreviewUrl)}" sandbox="allow-same-origin allow-scripts" style="width:100%;height:340px;border:1px solid var(--v2-line);border-radius:8px;background:#fff"></iframe>`
+          : `<pre style="margin:0;max-height:340px;overflow:auto;white-space:pre-wrap;font-size:12px;line-height:1.5;color:var(--v2-body)">${esc((f.content || '').slice(0, 4500))}</pre>`}
+      `;
+    } catch (err) {
+      stage.innerHTML = `<div style="color:var(--v2-bad);font-size:12px">${esc(err.message)}</div>`;
+    }
   }
 
   function stopLiveSession() {
@@ -28,7 +46,7 @@
     if (screenStream) { screenStream.getTracks().forEach((t) => t.stop()); screenStream = null; }
     const vid = document.getElementById('live-screen-preview');
     if (vid) vid.srcObject = null;
-    appendLog('Live session disconnected.', 'warn');
+    appendLog('Executive call disconnected.', 'warn');
   }
 
   async function shareScreen() {
@@ -42,33 +60,31 @@
     const track = screenStream.getVideoTracks()[0];
     if (pc && track) {
       pc.addTrack(track, screenStream);
-      appendLog('Attached live screen share video track to WebRTC session.', 'ok');
+      appendLog('Your screen share track is live in the call.', 'ok');
     } else {
-      appendLog('Screen share preview active (ready to attach or capture keyframes).', 'ok');
+      appendLog('Screen share ready — start the call to stream it to CPO/CTO.', 'ok');
     }
     track.onended = () => appendLog('Screen sharing stopped.', 'warn');
   }
 
   async function startLiveSession() {
     stopLiveSession();
-    const role = document.getElementById('live-role')?.value || 'product_manager';
+    const role = document.getElementById('live-role')?.value || 'cpo';
     const lane = document.getElementById('live-lane')?.value || 'full_prd_design';
-    const provider = document.getElementById('live-provider')?.value || 'openai-realtime';
+    const provider = document.getElementById('live-provider')?.value || 'azure-foundry';
     const goal = document.getElementById('live-goal')?.value || '';
 
-    appendLog(`Requesting ephemeral WebRTC token from Studio (${provider} · ${role})…`);
-    const res = await fetch('/api/live/session', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+    appendLog(`Starting Dual-Brain Executive Call (${role.toUpperCase()} · ${provider})…`);
+    const minted = await fetch('/api/live/session', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ role, lane, provider, goal }),
-    });
-    const minted = await res.json();
+    }).then((r) => r.json());
     if (!minted.ready) {
-      appendLog(minted.reason || minted.error || 'Provider key not configured on host.', 'warn');
+      appendLog(minted.reason || minted.error || 'Provider not configured.', 'warn');
       return;
     }
 
-    appendLog(`Ephemeral token minted (${minted.model}). Negotiating WebRTC peer connection…`, 'ok');
+    appendLog(`Ready (${minted.model} + Backend Brain ${minted.backendBrainModel || 'gpt-6.1-sol'}). Connecting WebRTC…`, 'ok');
     pc = new RTCPeerConnection();
     audioEl = document.createElement('audio');
     audioEl.autoplay = true;
@@ -76,13 +92,11 @@
 
     micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
     micStream.getTracks().forEach((t) => pc.addTrack(t, micStream));
-    if (screenStream) {
-      screenStream.getVideoTracks().forEach((t) => pc.addTrack(t, screenStream));
-    }
+    if (screenStream) screenStream.getVideoTracks().forEach((t) => pc.addTrack(t, screenStream));
 
     dc = pc.createDataChannel('oai-events');
     dc.onopen = () => {
-      appendLog('WebRTC DataChannel connected — pushing PRODUCT_BIBLE.md, DESIGN.md & wl-mcp tools…', 'ok');
+      appendLog('Connected! Disagree & Commit + Active Interrogation + Dual-Brain tools active.', 'ok');
       if (minted.instructions || minted.tools) {
         dc.send(JSON.stringify({
           type: 'session.update',
@@ -104,13 +118,13 @@
           const rawArgs = msg.arguments || msg.functionCall?.args || '{}';
           const args = typeof rawArgs === 'string' ? JSON.parse(rawArgs) : rawArgs;
           const callId = msg.call_id || msg.functionCall?.callId;
-          appendLog(`Live Tool Call -> ${name}(${JSON.stringify(args).slice(0, 120)})`, 'tool');
+          appendLog(`Tool -> ${name}(${JSON.stringify(args).slice(0, 120)})`, 'tool');
+          if (name === 'present_artifact' && args.ref) renderAgentStage(args.ref, args.callout || '');
           const toolRes = await fetch('/api/live/tool-call', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ name, args }),
           }).then((r) => r.json());
-          appendLog(`Tool Result <- ${name}: ${toolRes.ok ? 'OK' : toolRes.error}`, toolRes.ok ? 'ok' : 'err');
+          appendLog(`Result <- ${name}: ${toolRes.ok ? 'OK' : toolRes.error}`, toolRes.ok ? 'ok' : 'err');
           if (dc && dc.readyState === 'open') {
             dc.send(JSON.stringify({
               type: 'conversation.item.create',
@@ -119,9 +133,9 @@
             dc.send(JSON.stringify({ type: 'response.create' }));
           }
         } else if (msg.type === 'response.audio_transcript.done' && msg.transcript) {
-          appendLog(`AI: ${msg.transcript}`, 'info');
+          appendLog(`${role.toUpperCase()}: ${msg.transcript}`, 'info');
         }
-      } catch { /* ignore non-JSON frames */ }
+      } catch { /* ignore */ }
     };
 
     const offer = await pc.createOffer();
@@ -129,8 +143,7 @@
     let answerSdp = '';
     if (minted.signalingMode === 'server-sdp-proxy') {
       const proxyRes = await fetch(minted.sdpProxyUrl || '/api/live/webrtc-offer', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sdp: offer.sdp, role, lane, goal, provider }),
       }).then((r) => r.json());
       if (!proxyRes.ok || !proxyRes.sdpAnswer) {
@@ -142,98 +155,118 @@
     } else {
       const sdpRes = await fetch(minted.webrtcUrl, {
         method: 'POST',
-        headers: {
-          Authorization: `Bearer ${minted.ephemeralToken}`,
-          'Content-Type': 'application/sdp',
-        },
+        headers: { Authorization: `Bearer ${minted.ephemeralToken}`, 'Content-Type': 'application/sdp' },
         body: offer.sdp,
       });
-      if (!sdpRes.ok) {
-        appendLog(`WebRTC SDP negotiation failed (HTTP ${sdpRes.status}).`, 'err');
-        stopLiveSession();
-        return;
-      }
+      if (!sdpRes.ok) { appendLog(`WebRTC SDP failed (HTTP ${sdpRes.status}).`, 'err'); stopLiveSession(); return; }
       answerSdp = await sdpRes.text();
     }
     await pc.setRemoteDescription({ type: 'answer', sdp: answerSdp });
-    appendLog(`Live Room connected to ${minted.provider} (${minted.model}). Start speaking or share your screen!`, 'ok');
+    appendLog(`Live call active with ${role.toUpperCase()} (${minted.model}). Speak naturally or share your screen!`, 'ok');
   }
 
   async function renderLiveRoom() {
     const root = document.getElementById('live-room-root');
     if (!root) return;
-    const status = await fetch('/api/live/status').then((r) => r.json()).catch(() => ({ defaultProvider: 'openai-realtime', providers: {} }));
+    const [status, meet, artsRes] = await Promise.all([
+      fetch('/api/live/status').then((r) => r.json()).catch(() => ({ defaultProvider: 'azure-foundry', providers: {} })),
+      fetch('/api/meet/status').then((r) => r.json()).catch(() => ({ transport: 'studio-live-room', callRequests: [] })),
+      fetch('/api/artifacts').then((r) => r.json()).catch(() => ({ artifacts: [] })),
+    ]);
     const provs = status.providers || {};
+    const calls = meet.callRequests || [];
+    const arts = (artsRes.artifacts || []).slice(0, 12);
 
     root.innerHTML = `
-      <div class="panel" style="margin-bottom:16px">
-        <span class="eyebrow">Loop A · Real-Time Multimodal Co-Design (Pluggable LiveProvider)</span>
-        <h2 style="margin:4px 0 8px">Live Co-Design Room (Voice + Screen Share → wl-mcp)</h2>
-        <p class="muted" style="font-size:12px;margin:0 0 14px">
-          Share your screen and talk through Workloom or a competitor in real time. Master API keys stay strictly on the server (ephemeral WebRTC tokens only).
-          Switch providers anytime with 1 click: default <strong>GPT-1.2 Live</strong> today, or <strong>Gemini Live Duplex</strong> later.
-        </p>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin-bottom:12px">
-          <label style="font-size:12px">Department Partner
-            <select id="live-role" class="select-pill" style="width:100%;margin-top:4px">
-              <option value="product_manager">Product Manager (PRD &amp; Psychology)</option>
-              <option value="ui_ux_designer">UI/UX Designer (Stitch &amp; DESIGN.md)</option>
+      <div class="panel" style="padding:18px;margin-bottom:16px">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
+          <div>
+            <span class="eyebrow">Dual-Brain Executive Call Room · Disagree &amp; Commit · Active Interrogation</span>
+            <h2 style="margin:4px 0 6px">Call Your CPO or CTO (2-Way Voice + 2-Way Screen Stage)</h2>
+            <div class="muted" style="font-size:12.5px">
+              Fast Mouth/Eyes: <strong>GPT-1.2 Live</strong> · Async Deep Brain: <strong>gpt-6.1-sol + 4-Layer AI Brain + Searlo Web</strong> ·
+              Room Bridge: <strong>${esc(meet.livekitConfigured ? 'Workloom Meet (LiveKit Live)' : 'Studio Call Room (LiveKit ready)')}</strong>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn-secondary" id="live-meet-invite" type="button">Workloom Meet Bridge</button>
+          </div>
+        </div>
+
+        ${calls.length ? `
+          <div style="margin-top:12px;padding:10px 12px;border-radius:10px;background:var(--v2-warn-bg);border:1px solid var(--v2-line);font-size:12px">
+            <strong style="color:var(--v2-warn)">Proactive Executive Call Requests (${calls.length}):</strong>
+            ${calls.slice(0, 2).map((c) => `<div style="margin-top:4px"><strong>${esc(c.from.toUpperCase())}</strong>: ${esc(c.topic)} <span class="muted">(${esc(c.transport)})</span></div>`).join('')}
+          </div>` : ''}
+
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin:14px 0">
+          <label class="v2-field" style="margin:0">Executive Partner
+            <select id="live-role" class="v2-select">
+              <option value="cpo">CPO · Chief Product Officer (Disagree &amp; Commit)</option>
+              <option value="cto">CTO · Chief Technology Officer (Feasibility &amp; Arch)</option>
+              <option value="ui_ux_designer">Principal Design Engineer (Stripe × Apple)</option>
               <option value="product_qa">Product QA Critic (Nielsen 10)</option>
             </select>
           </label>
-          <label style="font-size:12px">Routing Lane (Owner Choice)
-            <select id="live-lane" class="select-pill" style="width:100%;margin-top:4px">
+          <label class="v2-field" style="margin:0">Routing Lane
+            <select id="live-lane" class="v2-select">
               <option value="full_prd_design">Full PRD + Design Flow</option>
               <option value="fast_track">Fast-Track Mode</option>
             </select>
           </label>
-          <label style="font-size:12px">Live Provider Adapter
-            <select id="live-provider" class="select-pill" style="width:100%;margin-top:4px">
-              <option value="azure-foundry" ${status.defaultProvider === 'azure-foundry' ? 'selected' : ''}>Azure AI Foundry · GPT-1.2 Live ${provs['azure-foundry']?.configured ? '✓ (Entra ID)' : '(set AZURE_FOUNDRY_ENDPOINT)'}</option>
-              <option value="openai-realtime" ${status.defaultProvider === 'openai-realtime' ? 'selected' : ''}>OpenAI Direct · GPT-1.2 Live ${provs['openai-realtime']?.configured ? '✓' : '(set OPENAI_API_KEY)'}</option>
-              <option value="gemini-live" ${status.defaultProvider === 'gemini-live' ? 'selected' : ''}>Gemini Live Duplex ${provs['gemini-live']?.configured ? '✓' : '(set GEMINI_API_KEY)'}</option>
-              <option value="custom" ${status.defaultProvider === 'custom' ? 'selected' : ''}>Custom Realtime Endpoint</option>
+          <label class="v2-field" style="margin:0">Live Provider
+            <select id="live-provider" class="v2-select">
+              <option value="azure-foundry" ${status.defaultProvider === 'azure-foundry' ? 'selected' : ''}>Azure AI Foundry · GPT-1.2 Live ${provs['azure-foundry']?.configured ? '✓ (Entra ID)' : ''}</option>
+              <option value="openai-realtime" ${status.defaultProvider === 'openai-realtime' ? 'selected' : ''}>OpenAI Direct · GPT-1.2 Live</option>
+              <option value="gemini-live" ${status.defaultProvider === 'gemini-live' ? 'selected' : ''}>Gemini Live Duplex (1-click switch)</option>
             </select>
           </label>
-          <label style="font-size:12px">Session Goal
-            <input id="live-goal" type="text" placeholder="e.g. Audit onboarding & draft PRD" style="width:100%;margin-top:4px;padding:7px 10px;border-radius:8px;border:1px solid #ffffff22;background:#0f172a;color:#fff;font-size:12px" />
+          <label class="v2-field" style="margin:0">Call Goal
+            <input id="live-goal" class="v2-input" placeholder="e.g. Review Google AI Studio &amp; reconcile PRD" />
           </label>
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button class="btn-primary" id="live-start-btn" type="button">Start Live WebRTC Session</button>
-          <button class="btn-secondary" id="live-screen-btn" type="button">Share Screen</button>
-          <button class="btn-secondary" id="live-note-btn" type="button">Log Decision / Artifact Now</button>
-          <button class="btn-secondary" id="live-stop-btn" type="button">Disconnect</button>
+
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <button class="btn-primary" id="live-start-btn" type="button"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="margin-right:6px;vertical-align:-2px"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="22"/></svg>Join Live Voice Call</button>
+          <button class="btn-secondary" id="live-screen-btn" type="button"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="margin-right:6px;vertical-align:-2px"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>Share My Screen</button>
+          <button class="btn-secondary" id="live-stop-btn" type="button">End Call</button>
+          <select id="live-stage-pick" class="v2-select" style="width:auto;min-width:220px;margin-left:auto">
+            <option value="">Present Artifact on Agent Stage…</option>
+            <option value="contract:product-bible">PRODUCT_BIBLE.md</option>
+            <option value="contract:design-md">DESIGN.md</option>
+            ${arts.map((a) => `<option value="artifact:${esc(a.id)}">${esc(a.id)} · ${esc(a.title.slice(0, 44))}</option>`).join('')}
+          </select>
         </div>
       </div>
 
-      <div style="display:grid;grid-template-columns:1.2fr 1fr;gap:16px">
-        <div class="panel">
-          <strong style="font-size:13px">Shared Screen Preview</strong>
-          <video id="live-screen-preview" autoplay muted playsinline style="width:100%;margin-top:10px;min-height:280px;background:#0b0d12;border-radius:8px;border:1px solid #ffffff1a"></video>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px">
+        <div class="panel" style="padding:14px">
+          <strong style="font-size:13px">Your Shared Screen (Seen Live by CPO/CTO)</strong>
+          <video id="live-screen-preview" autoplay muted playsinline style="width:100%;margin-top:10px;min-height:320px;background:#0b0d12;border-radius:8px;border:1px solid var(--v2-line)"></video>
         </div>
-        <div class="panel">
-          <strong style="font-size:13px">Live Transcript &amp; wl-mcp Tool Calls</strong>
-          <div id="live-transcript" style="margin-top:10px;height:280px;overflow:auto;padding:10px;background:#0b0d12;border-radius:8px;border:1px solid #ffffff1a;font-family:monospace"></div>
+        <div class="panel" style="padding:14px">
+          <strong style="font-size:13px">CPO / CTO Shared Stage (Artboards, PRDs &amp; Feasibility)</strong>
+          <div id="live-agent-stage" style="margin-top:10px;min-height:320px;border-radius:8px;border:1px dashed var(--v2-line-strong);padding:10px">
+            <div class="muted" style="font-size:12.5px;padding:18px">When the CPO or CTO calls <code>present_artifact</code> during the call (or you pick one above), the live Artboard, PRD, or Feasibility Report renders right here!</div>
+          </div>
         </div>
+      </div>
+
+      <div class="panel" style="padding:14px">
+        <strong style="font-size:13px">Live Transcript, Deep-Brain Lookups &amp; Disagree/Commit Log</strong>
+        <div id="live-transcript" style="margin-top:10px;height:210px;overflow:auto;padding:10px;background:var(--v2-sunken);border-radius:8px;border:1px solid var(--v2-line);font-family:'IBM Plex Mono',monospace"></div>
       </div>
     `;
 
-    document.getElementById('live-start-btn')?.addEventListener('click', () => startLiveSession().catch((e) => appendLog(`Error: ${e.message}`, 'err')));
-    document.getElementById('live-screen-btn')?.addEventListener('click', () => shareScreen().catch((e) => appendLog(`Error: ${e.message}`, 'err')));
-    document.getElementById('live-stop-btn')?.addEventListener('click', stopLiveSession);
-    document.getElementById('live-note-btn')?.addEventListener('click', async () => {
-      const title = window.prompt('Artifact or Decision title:');
-      if (!title) return;
-      const body = window.prompt('Notes from what you see on screen:') || '';
-      const lane = document.getElementById('live-lane')?.value || 'full_prd_design';
-      const out = await fetch('/api/live/tool-call', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'wl_artifact_upsert', args: { kind: 'prd', title, lane, summary: body.slice(0, 180), body } }),
-      }).then((r) => r.json());
-      appendLog(out.ok ? `Logged artifact ${out.result?.artifact?.id || ''} directly into wl-mcp.` : `Error: ${out.error}`, out.ok ? 'ok' : 'err');
-    });
+    document.getElementById('live-start-btn').onclick = () => startLiveSession().catch((e) => appendLog(`Error: ${e.message}`, 'err'));
+    document.getElementById('live-screen-btn').onclick = () => shareScreen().catch((e) => appendLog(`Error: ${e.message}`, 'err'));
+    document.getElementById('live-stop-btn').onclick = stopLiveSession;
+    document.getElementById('live-stage-pick').onchange = (e) => { if (e.target.value) renderAgentStage(e.target.value, 'Shared on Stage'); };
+    document.getElementById('live-meet-invite').onclick = async () => {
+      const role = document.getElementById('live-role')?.value || 'cpo';
+      const r = await fetch('/api/meet/invite-agent', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role, roomName: `wrkl-${role}-exec` }) }).then((x) => x.json());
+      appendLog(r.livekitReady ? `Workloom Meet room ready: ${r.meetUrl || r.roomName} (LiveKit token minted for ${r.agentIdentity})` : r.reason, r.livekitReady ? 'ok' : 'warn');
+    };
   }
 
   window.renderLiveRoom = renderLiveRoom;

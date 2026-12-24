@@ -16,6 +16,8 @@ import { execFileSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { DEPARTMENT_TOOLS, getUpstreamContextForTask, handleDepartmentTool } from '../departments/artifacts.mjs';
 import { webSearch, webBrowse } from '../departments/web-search.mjs';
+import { createAiBrain } from '../departments/brain.mjs';
+import { createMeetBridge } from '../departments/meet-bridge.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { addDecision, addPitfall, compileContextPack, loadDecisions, loadPitfalls, updateProductRegistry } from '../registry/compile.mjs';
 
@@ -1971,7 +1973,26 @@ export class ControlPlane {
 
 export async function handleJsonRpcAsync(plane, msg) {
   const { id, method, params } = msg || {};
-  if (method === 'tools/call' && (params?.name === 'wl_web_search' || params?.name === 'wl_web_browse')) {
+  const _asyncTools = new Set(['wl_web_search', 'wl_web_browse', 'wl_brain_query', 'wl_brain_supersede', 'wl_brain_link', 'wl_brain_audit', 'wl_request_ceo_call']);
+  if (method === 'tools/call' && _asyncTools.has(params?.name)) {
+    try {
+      const a = params?.arguments || {};
+      const _brain = plane._aiBrain || (plane._aiBrain = createAiBrain({ dataDir: plane.dataDir, mcpPlane: plane, repoDir: plane.repoDir }));
+      const _meet = plane._meetBridge || (plane._meetBridge = createMeetBridge({ mcpPlane: plane }));
+      let out;
+      if (params.name === 'wl_web_search') out = await webSearch({ query: a.query, limit: a.limit, provider: a.provider });
+      else if (params.name === 'wl_web_browse') out = await webBrowse({ url: a.url, screenshot: a.screenshot !== false, artifactsDir: plane.artifactsDir });
+      else if (params.name === 'wl_brain_query') out = await _brain.queryBrain({ query: a.query, scope: a.scope, includeSuperseded: Boolean(a.includeSuperseded), topK: a.topK });
+      else if (params.name === 'wl_brain_supersede') out = _brain.supersedeNode(a);
+      else if (params.name === 'wl_brain_link') out = _brain.linkNodes(a);
+      else if (params.name === 'wl_brain_audit') out = _brain.auditContradictions();
+      else if (params.name === 'wl_request_ceo_call') out = _meet.createCallRequest(a);
+      return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] } };
+    } catch (err) {
+      return { jsonrpc: '2.0', id, result: { isError: true, content: [{ type: 'text', text: err?.message || String(err) }] } };
+    }
+  }
+  if (false && (params?.name === 'wl_web_search' || params?.name === 'wl_web_browse')) {
     try {
       const a = params?.arguments || {};
       const out = params.name === 'wl_web_search'

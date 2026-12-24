@@ -12,6 +12,8 @@ import { runLoopBProductQa } from './product-qa.mjs';
 import { buildOrgGraph, readOrgFile } from './org-graph.mjs';
 import { getWebSearchStatus, webSearch, webBrowse } from './web-search.mjs';
 import { createCpoRunner } from './cpo-runner.mjs';
+import { createAiBrain } from './brain.mjs';
+import { createMeetBridge } from './meet-bridge.mjs';
 
 const MEDIA_MIME = {
   '.png': 'image/png',
@@ -33,7 +35,10 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
   const effectiveArtifactsDir = artifactsDir || config?.artifactsDir || resolveArtifactsDir(mcpPlane);
   const effectiveRepoDir = repoDir || config?.repoDir || mcpPlane.repoDir || process.cwd();
   const designProvider = createDesignProvider({ config, repoDir: effectiveRepoDir, artifactsDir: effectiveArtifactsDir });
-  const liveProvider = createLiveProvider({ config, repoDir: effectiveRepoDir, mcpPlane });
+  const aiBrain = mcpPlane._aiBrain || (mcpPlane._aiBrain = createAiBrain({ dataDir: mcpPlane.dataDir, mcpPlane, repoDir: effectiveRepoDir }));
+  try { aiBrain.syncFromWorkspace(); } catch {}
+  const meetBridge = mcpPlane._meetBridge || (mcpPlane._meetBridge = createMeetBridge({ mcpPlane }));
+  const liveProvider = createLiveProvider({ config, repoDir: effectiveRepoDir, mcpPlane, aiBrain, webSearchFn: webSearch });
   const cpoRunner = createCpoRunner({ mcpPlane, repoDir: effectiveRepoDir, artifactsDir: effectiveArtifactsDir });
 
   return {
@@ -84,6 +89,9 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
           liveProvider: liveProvider.getStatus(),
           qaProvider: config?.qaProvider || { provider: 'openai' },
           webSearch: getWebSearchStatus(),
+          brain: aiBrain.auditContradictions(),
+          meet: meetBridge.getStatus(),
+          callRequests: meetBridge.listCallRequests().slice(0, 5),
           cpoRuns: cpoRunner.listRuns().slice(0, 5),
           counts: {
             artifacts: (state.artifacts || []).length,
@@ -199,6 +207,65 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
         return sendJson(res, 200, out);
       }
 
+      // 2.6 Bi-Temporal AI Brain, Workloom Meet Bridge & CRUD Helpers
+      if (req.method === 'GET' && pathname === '/api/brain/status') {
+        return sendJson(res, 200, aiBrain.auditContradictions());
+      }
+      if (req.method === 'POST' && pathname === '/api/brain/query') {
+        const body = await readJsonBody(req, 65536);
+        const out = await aiBrain.queryBrain(body);
+        return sendJson(res, 200, out);
+      }
+      if (req.method === 'POST' && pathname === '/api/brain/supersede') {
+        const body = await readJsonBody(req, 65536);
+        const out = aiBrain.supersedeNode(body);
+        return sendJson(res, 200, out);
+      }
+      if (req.method === 'POST' && pathname === '/api/brain/link') {
+        const body = await readJsonBody(req, 65536);
+        const out = aiBrain.linkNodes(body);
+        return sendJson(res, 200, out);
+      }
+      if (req.method === 'POST' && pathname === '/api/brain/embed') {
+        const body = await readJsonBody(req, 16384);
+        const out = await aiBrain.backfillEmbeddings(Number(body.limit || 25));
+        return sendJson(res, 200, out);
+      }
+      if (req.method === 'GET' && pathname === '/api/meet/status') {
+        return sendJson(res, 200, { ok: true, ...meetBridge.getStatus(), callRequests: meetBridge.listCallRequests() });
+      }
+      if (req.method === 'GET' && pathname === '/api/calls') {
+        return sendJson(res, 200, { ok: true, calls: meetBridge.listCallRequests() });
+      }
+      if (req.method === 'POST' && pathname === '/api/calls/request') {
+        const body = await readJsonBody(req, 65536);
+        const out = meetBridge.createCallRequest(body);
+        return sendJson(res, 200, out);
+      }
+      if (req.method === 'POST' && pathname === '/api/meet/invite-agent') {
+        const body = await readJsonBody(req, 65536);
+        const out = meetBridge.mintMeetParticipant({ roomName: body.roomName || ('wrkl-' + Date.now()), role: body.role || 'cpo', participantName: body.participantName || null });
+        return sendJson(res, 200, out);
+      }
+      if (req.method === 'POST' && pathname === '/api/memory/decisions') {
+        const body = await readJsonBody(req, 65536);
+        const out = mcpPlane.callTool('wl_decision_add', body);
+        try { aiBrain.syncFromWorkspace(); } catch {}
+        return sendJson(res, 200, { ok: true, ...out });
+      }
+      if (req.method === 'POST' && pathname === '/api/memory/pitfalls') {
+        const body = await readJsonBody(req, 65536);
+        const out = mcpPlane.callTool('wl_pitfall_add', body);
+        try { aiBrain.syncFromWorkspace(); } catch {}
+        return sendJson(res, 200, { ok: true, ...out });
+      }
+      if (req.method === 'POST' && pathname === '/api/mcp/stories') {
+        const body = await readJsonBody(req, 262144);
+        const out = mcpPlane.callTool('wl_story_create', body);
+        try { aiBrain.syncFromWorkspace(); } catch {}
+        return sendJson(res, 200, { ok: true, ...out });
+      }
+
       // 3. Dept 1: Live Competitor Research Capture
       if (req.method === 'POST' && pathname === '/api/research/capture') {
         const body = await readJsonBody(req, 262144);
@@ -307,7 +374,7 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
 
       if (req.method === 'POST' && pathname === '/api/live/tool-call') {
         const body = await readJsonBody(req, 524288);
-        const result = liveProvider.executeToolCall({ name: body.name, args: body.args || {} });
+        const result = await liveProvider.executeToolCall({ name: body.name, args: body.args || {} });
         return sendJson(res, 200, { ok: true, name: body.name, result });
       }
 

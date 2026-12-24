@@ -363,3 +363,129 @@ test('Multi-Department HTTP Routes: DesignProvider (Stitch fallback + SVG saniti
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('Build 1 & 2 & 3: Bi-Temporal AI Brain, Workloom Meet LiveKit Bridge, Dual-Brain Disagree & Commit, and Console v2.0 UI', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wrkl-v2-'));
+  const cfg = validateConfig({
+    ...buildDefaultConfig(tmp),
+    studio: { host: '127.0.0.1', port: 0, dataDir: '.wrkl/data', registryDir: '.wrkl/registry', artifactsDir: '.wrkl/artifacts' },
+  }, tmp);
+  fs.writeFileSync(path.join(tmp, 'PRODUCT_BIBLE.md'), '# PRODUCT_BIBLE\nCustomer-first light-mode executive console.\n');
+  fs.writeFileSync(path.join(tmp, 'DESIGN.md'), '# DESIGN\nGoogle AI Studio x Stripe x Apple light-first design system.\n');
+
+  const srv = await startStudioServer({ config: cfg, demoMode: true });
+  try {
+    // 1. Seed 2 decisions, supersede the first, link graph edge, and verify Bi-Temporal filtering
+    const d1 = await fetch(`${srv.url}/api/memory/decisions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope: 'architecture', title: 'Legacy Monolithic E2E Gate', decision: 'Run all Playwright specs in one monolithic VM process.' }),
+    }).then((r) => r.json());
+    assert.equal(d1.ok, true);
+    const d2 = await fetch(`${srv.url}/api/memory/decisions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope: 'architecture', title: 'Sharded Per-Spec E2E Gate', decision: 'Run Playwright specs sharded with 8 workers and warm stack.' }),
+    }).then((r) => r.json());
+    assert.equal(d2.ok, true);
+
+    const oldNodeId = `decision:${d1.entry.id}`;
+    const newNodeId = `decision:${d2.entry.id}`;
+    const sup = await fetch(`${srv.url}/api/brain/supersede`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ oldId: oldNodeId, newId: newNodeId, reason: 'Replaced by sharded E2E architecture' }),
+    }).then((r) => r.json());
+    assert.equal(sup.ok, true);
+
+    const lnk = await fetch(`${srv.url}/api/brain/link`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fromId: newNodeId, toId: 'bible:design', relation: 'AFFECTS', note: 'Speeds up UI verification' }),
+    }).then((r) => r.json());
+    assert.equal(lnk.ok, true);
+
+    // Active query excludes superseded node by default, includes it when includeSuperseded=true
+    const qActive = await fetch(`${srv.url}/api/brain/query`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: 'Monolithic E2E Gate', topK: 8 }),
+    }).then((r) => r.json());
+    assert.equal(qActive.ok, true);
+    assert.ok(!qActive.hits.some((h) => h.id === oldNodeId), 'Superseded node must be excluded from active Brain query');
+
+    const qAll = await fetch(`${srv.url}/api/brain/query`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: 'Monolithic E2E Gate', includeSuperseded: true, topK: 8 }),
+    }).then((r) => r.json());
+    assert.ok(qAll.hits.some((h) => h.id === oldNodeId), 'Superseded node should be visible when includeSuperseded=true');
+
+    const audit = await fetch(`${srv.url}/api/brain/status`).then((r) => r.json());
+    assert.equal(audit.ok, true);
+    assert.ok(audit.stats.supersededNodes >= 1);
+    assert.ok(audit.stats.totalEdges >= 1);
+
+    // 2. Proactive CEO Call Request + Dual-Brain Live Provider (Disagree & Commit + Active Interrogation)
+    const callReq = await fetch(`${srv.url}/api/calls/request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: 'cpo', topic: 'Reconcile PRD v2 with CTO Feasibility', urgency: 'high', agenda: ['Resolve staged delivery tradeoffs'] }),
+    }).then((r) => r.json());
+    assert.equal(callReq.ok, true);
+    assert.ok(callReq.callRequest.id);
+
+    const liveSt = await fetch(`${srv.url}/api/live/status`).then((r) => r.json());
+    assert.equal(liveSt.ok, true);
+    assert.equal(liveSt.dualBrainEnabled, true);
+    assert.equal(liveSt.antiSycophancyProtocol, 'disagree-and-commit');
+    assert.ok(liveSt.tools.includes('query_ai_brain'));
+    assert.ok(liveSt.tools.includes('consult_deep_brain'));
+    assert.ok(liveSt.tools.includes('log_ceo_override'));
+
+    // DataChannel tool call: query_ai_brain + log_ceo_override
+    const brainTc = await fetch(`${srv.url}/api/live/tool-call`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'query_ai_brain', args: { query: 'Sharded E2E Gate', topK: 5 } }),
+    }).then((r) => r.json());
+    assert.equal(brainTc.ok, true);
+    assert.ok(brainTc.result.count >= 1);
+
+    const ovTc = await fetch(`${srv.url}/api/live/tool-call`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'log_ceo_override',
+        args: {
+          agentRole: 'cpo',
+          topic: 'Ship Console v2.0 in Wave 1',
+          agentObjection: 'Prefer phased rollout over 2 weeks',
+          ceoDecision: 'Ship Light-first Console v2.0 immediately',
+        },
+      }),
+    }).then((r) => r.json());
+    assert.equal(ovTc.ok, true);
+    assert.equal(ovTc.result.ok, true);
+
+    // 3. Workloom Meet LiveKit HS256 JWT minting works cleanly when configured
+    const { mintLiveKitToken } = await import('../src/departments/meet-bridge.mjs');
+    const tok = mintLiveKitToken({ apiKey: 'devkey', apiSecret: 'devsecret1234567890', roomName: 'exec-sync', identity: 'cpo-agent', name: 'CPO' });
+    assert.equal(tok.split('.').length, 3);
+    const payload = JSON.parse(Buffer.from(tok.split('.')[1], 'base64url').toString('utf8'));
+    assert.equal(payload.sub, 'cpo-agent');
+    assert.equal(payload.video.room, 'exec-sync');
+
+    // 4. Console v2.0 Light-first UI assets served cleanly
+    const indexHtml = await fetch(`${srv.url}/`).then((r) => r.text());
+    assert.match(indexHtml, /data-theme="light"/);
+    assert.match(indexHtml, /\/console-v2\.css/);
+    assert.match(indexHtml, /\/console-v2\.js/);
+    assert.match(indexHtml, /id="view-brain"/);
+    assert.equal((await fetch(`${srv.url}/console-v2.css`)).status, 200);
+    assert.equal((await fetch(`${srv.url}/console-v2.js`)).status, 200);
+  } finally {
+    await srv.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
