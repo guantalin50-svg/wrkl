@@ -13,9 +13,10 @@
  *  6. Red-Team Devil's Advocate ("The Bake" — cross-model anti-sycophancy & AI Brain contradiction check)
  *  7. Presentation & Deck Architect (BCG Deckster-style interactive slide deck with Action Titles)
  */
+import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { extname, join, relative } from 'node:path';
+import { extname, join, relative, resolve } from 'node:path';
 import { readRepoContracts } from './artifacts.mjs';
 import { getAzureEntraToken } from './live-provider.mjs';
 import { webSearch, webBrowse } from './web-search.mjs';
@@ -167,28 +168,168 @@ function safeWriteJson(filePath, value) {
   renameSync(tmp, filePath);
 }
 
-/**
- * Strictly Read-Only Codebase Diligence Inspector.
- * Scans top-level architecture, docs/costs, decisions, and targeted source files matching keywords.
- */
-export function inspectCodebaseReadOnly(repoDir, keywords = []) {
-  if (!repoDir || !existsSync(repoDir)) {
-    return { available: false, summary: 'No repository directory attached.', files: [], costDocs: [], matches: [] };
+const DEPTH_BUDGETS = {
+  quick: { maxFiles: 16, maxChars: 16000, perPkgCap: 2, drillMaxReads: 3 },
+  standard: { maxFiles: 28, maxChars: 32000, perPkgCap: 3, drillMaxReads: 6 },
+  deep: { maxFiles: 48, maxChars: 60000, perPkgCap: 5, drillMaxReads: 10 },
+};
+
+const CODE_SCAN_ROOTS = ['app-packages', 'capabilities', 'packages', 'apps', 'src'];
+const IGNORE_DIRS = new Set(['node_modules', '.git', '.next', 'dist', 'build', 'coverage', '.wrkl', '.turbo', 'tmp', '.worktrees']);
+const CODE_EXTS = new Set(['.ts', '.tsx', '.js', '.mjs', '.jsx', '.json', '.md', '.sql', '.css']);
+
+function safeRepoPath(repoDir, relPath) {
+  const clean = String(relPath || '').replace(/^\/+/, '').trim();
+  if (!clean) return null;
+  const full = resolve(repoDir, clean);
+  if (!full.startsWith(resolve(repoDir))) return null;
+  return existsSync(full) ? full : null;
+}
+
+function packageKeyForRel(rel) {
+  const parts = String(rel || '').split('/');
+  if (['app-packages', 'capabilities', 'packages', 'apps'].includes(parts[0]) && parts[1]) {
+    return `${parts[0]}/${parts[1]}`;
   }
-  const IGNORE = new Set(['node_modules', '.git', '.next', 'dist', 'build', 'coverage', '.wrkl', '.turbo', 'tmp']);
-  const CODE_EXT = new Set(['.ts', '.tsx', '.js', '.mjs', '.jsx', '.json', '.md', '.sql', '.css']);
+  return parts[0] || 'root';
+}
+
+function listCandidateRepoFiles(repoDir) {
+  try {
+    const existingRoots = CODE_SCAN_ROOTS.filter((r) => existsSync(join(repoDir, r)));
+    if (existingRoots.length) {
+      const out = execFileSync('git', ['ls-files', '--', ...existingRoots], {
+        cwd: repoDir,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+        maxBuffer: 16 * 1024 * 1024,
+        timeout: 5000,
+      });
+      const list = out.split('\n').map((s) => s.trim()).filter((rel) => {
+        if (!rel || rel.startsWith('.env')) return false;
+        const parts = rel.split('/');
+        if (parts.some((p) => IGNORE_DIRS.has(p))) return false;
+        return CODE_EXTS.has(extname(rel).toLowerCase());
+      });
+      if (list.length) return list;
+    }
+  } catch { /* fall back to filesystem walk for non-git repos */ }
+
+  const out = [];
+  const roots = CODE_SCAN_ROOTS.map((d) => join(repoDir, d)).filter((d) => existsSync(d));
+  if (!roots.length) roots.push(repoDir);
+  const walk = (dir, depth = 0) => {
+    if (depth > 6 || out.length >= 4000) return;
+    let names = [];
+    try { names = readdirSync(dir); } catch { return; }
+    for (const name of names) {
+      if (out.length >= 4000) break;
+      if (IGNORE_DIRS.has(name) || name.startsWith('.')) continue;
+      const full = join(dir, name);
+      let st;
+      try { st = statSync(full); } catch { continue; }
+      if (st.isDirectory()) walk(full, depth + 1);
+      else if (CODE_EXTS.has(extname(name).toLowerCase()) && st.size <= 220_000) {
+        out.push(relative(repoDir, full));
+      }
+    }
+  };
+  for (const r of roots) walk(r, 0);
+  return out;
+}
+
+/**
+ * Layer 2 helper: extract exported symbols, functions, classes, types & line numbers (~150 tokens/file).
+ */
+export function extractCodeOutline(repoDir, relPath) {
+  const full = safeRepoPath(repoDir, relPath);
+  if (!full || !statSync(full).isFile()) return null;
+  const text = readFileSync(full, 'utf8');
+  const lines = text.split('\n');
+  const symbols = [];
+  const symRe = /^\s*(?:export\s+)?(?:async\s+)?(?:function|class|interface|type|const|let|enum)\s+([A-Za-z0-9_$]+)|^\s*(?:app|router)\.(get|post|put|patch|delete)\s*\(\s*['"`]([^'"`]+)/;
+  for (let i = 0; i < lines.length && symbols.length < 40; i++) {
+    const ln = lines[i];
+    if (symRe.test(ln)) {
+      symbols.push(`L${i + 1}: ${ln.trim().slice(0, 120)}`);
+    }
+  }
+  return {
+    path: relative(repoDir, full),
+    totalLines: lines.length,
+    symbols: symbols.length ? symbols : lines.slice(0, 12).map((l, i) => `L${i + 1}: ${l.trim().slice(0, 110)}`),
+  };
+}
+
+/**
+ * Layer 2 helper: read an exact line window from a repository file (strictly read-only, bounded).
+ */
+export function readCodeSlice(repoDir, relPath, startLine = 1, endLine = 90) {
+  const full = safeRepoPath(repoDir, relPath);
+  if (!full || !statSync(full).isFile()) return null;
+  const lines = readFileSync(full, 'utf8').split('\n');
+  const s = Math.max(1, Number(startLine) || 1);
+  const e = Math.min(lines.length, Math.max(s, Math.min(s + 130, Number(endLine) || (s + 90))));
+  const numbered = lines.slice(s - 1, e).map((l, idx) => `${s + idx}: ${l}`).join('\n');
+  return {
+    path: relative(repoDir, full),
+    startLine: s,
+    endLine: e,
+    totalLines: lines.length,
+    content: numbered.slice(0, 4200),
+  };
+}
+
+/**
+ * Layer 2 helper: fast read-only search across the monorepo (compact path:line:preview hits).
+ */
+export function searchRepoLines(repoDir, query, dirPrefix = '', maxHits = 20) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q || !repoDir || !existsSync(repoDir)) return [];
+  const allFiles = listCandidateRepoFiles(repoDir);
+  const cleanPrefix = String(dirPrefix || '').replace(/^\/+|\/+$/g, '');
+  const hits = [];
+  for (const rel of allFiles) {
+    if (hits.length >= maxHits) break;
+    if (cleanPrefix && !rel.startsWith(cleanPrefix)) continue;
+    const full = join(repoDir, rel);
+    let st;
+    try { st = statSync(full); } catch { continue; }
+    if (!st.isFile() || st.size > 220_000) continue;
+    let text = '';
+    try { text = readFileSync(full, 'utf8'); } catch { continue; }
+    if (!text.toLowerCase().includes(q)) continue;
+    const lines = text.split('\n');
+    const idx = lines.findIndex((ln) => ln.toLowerCase().includes(q));
+    if (idx >= 0) {
+      hits.push({ path: rel, line: idx + 1, preview: lines[idx].trim().slice(0, 140) });
+    }
+  }
+  return hits;
+}
+
+/**
+ * Layer 1 — 3-Layer Progressive Read-Only Codebase Diligence Inspector.
+ * Scans ALL monorepo roots (`app-packages/`, `capabilities/`, `packages/`, `apps/`, `src/`),
+ * loads generated CATALOG + PRICE_SHEET references, ranks by multi-keyword + path relevance,
+ * enforces per-package diversity quotas, prioritizes `focusPaths`, and respects token budgets (`depth`).
+ */
+export function inspectCodebaseReadOnly(repoDir, keywords = [], { focusPaths = [], depth = 'standard' } = {}) {
+  if (!repoDir || !existsSync(repoDir)) {
+    return { available: false, summary: 'No repository directory attached.', files: [], costDocs: [], matches: [], outlines: [] };
+  }
+  const budget = DEPTH_BUDGETS[depth] || DEPTH_BUDGETS.standard;
 
   const topEntries = [];
   try {
     for (const name of readdirSync(repoDir).slice(0, 40)) {
-      if (IGNORE.has(name) || name.startsWith('.env')) continue;
+      if (IGNORE_DIRS.has(name) || name.startsWith('.env')) continue;
       const full = join(repoDir, name);
       const st = statSync(full);
       topEntries.push({ name, type: st.isDirectory() ? 'dir' : 'file' });
     }
   } catch { /* ignore */ }
 
-  // Read package.json & key sub-packages
   let pkgSummary = null;
   const pkgPath = join(repoDir, 'package.json');
   if (existsSync(pkgPath)) {
@@ -198,77 +339,121 @@ export function inspectCodebaseReadOnly(repoDir, keywords = []) {
     } catch { /* ignore */ }
   }
 
-  // Read docs/costs/ summaries if present
   const costDocs = [];
+  const genPrice = join(repoDir, 'docs', 'costs', 'PRICE_SHEET.generated.md');
+  if (existsSync(genPrice)) {
+    costDocs.push({ file: 'docs/costs/PRICE_SHEET.generated.md', excerpt: readFileSync(genPrice, 'utf8').slice(0, 3200) });
+  }
   const costsDir = join(repoDir, 'docs', 'costs');
   if (existsSync(costsDir)) {
     try {
-      for (const f of readdirSync(costsDir).slice(0, 8)) {
+      for (const f of readdirSync(costsDir).filter((x) => x.endsWith('.md') && x !== 'PRICE_SHEET.generated.md').slice(0, 6)) {
         const full = join(costsDir, f);
-        if (statSync(full).isFile() && f.endsWith('.md')) {
-          costDocs.push({ file: `docs/costs/${f}`, excerpt: readFileSync(full, 'utf8').slice(0, 1200) });
+        if (statSync(full).isFile()) {
+          costDocs.push({ file: `docs/costs/${f}`, excerpt: readFileSync(full, 'utf8').slice(0, 900) });
         }
       }
     } catch { /* ignore */ }
   }
 
-  // Bounded recursive keyword grep across src/ & apps/ & packages/ (tokenize multi-word phrases so real code symbols always match!)
+  let appCatalogExcerpt = '';
+  const genCat = join(repoDir, 'docs', 'apps', 'CATALOG.generated.md');
+  if (existsSync(genCat)) {
+    appCatalogExcerpt = readFileSync(genCat, 'utf8').slice(0, 3200);
+  }
+
+  const STOP = new Set(['with', 'that', 'this', 'from', 'into', 'your', 'they', 'have', 'about', 'what', 'when', 'where', 'which', 'their', 'there', 'should', 'would', 'could', 'workloom']);
   const cleanKw = [...new Set(
     (keywords || [])
       .flatMap((k) => String(k || '').toLowerCase().split(/[^a-z0-9_-]+/))
       .map((k) => k.trim())
-      .filter((k) => k.length >= 4 && !['with', 'that', 'this', 'from', 'into', 'your', 'they', 'have', 'about', 'what', 'when'].includes(k))
-  )].slice(0, 12);
-  const scanRoots = ['src', 'apps', 'packages'].map((d) => join(repoDir, d)).filter((d) => existsSync(d));
-  if (!scanRoots.length) scanRoots.push(repoDir);
+      .filter((k) => k.length >= 3 && !STOP.has(k))
+  )].slice(0, 18);
 
-  const matches = [];
-  let filesScanned = 0;
-  const MAX_FILES = 240;
+  const allFiles = listCandidateRepoFiles(repoDir);
+  const scored = [];
+  const normalizedFocus = (Array.isArray(focusPaths) ? focusPaths : [])
+    .map((p) => String(p || '').replace(/^\/+|\/+$/g, '').trim())
+    .filter(Boolean);
 
-  function walk(dir, depth = 0) {
-    if (depth > 4 || filesScanned >= MAX_FILES || matches.length >= 16) return;
-    let names = [];
-    try { names = readdirSync(dir); } catch { return; }
-    for (const name of names) {
-      if (filesScanned >= MAX_FILES || matches.length >= 16) break;
-      if (IGNORE.has(name) || name.startsWith('.')) continue;
-      const full = join(dir, name);
-      let st;
-      try { st = statSync(full); } catch { continue; }
-      if (st.isDirectory()) {
-        walk(full, depth + 1);
-      } else if (CODE_EXT.has(extname(name).toLowerCase()) && st.size <= 180_000) {
-        filesScanned++;
-        const rel = relative(repoDir, full);
-        let text = '';
-        try { text = readFileSync(full, 'utf8'); } catch { continue; }
-        const lower = text.toLowerCase();
-        const hitKw = cleanKw.filter((k) => lower.includes(k));
-        if (hitKw.length > 0) {
-          const lines = text.split('\n');
-          const firstIdx = lines.findIndex((ln) => hitKw.some((k) => ln.toLowerCase().includes(k)));
-          const snippet = lines.slice(Math.max(0, firstIdx - 2), Math.min(lines.length, firstIdx + 12)).join('\n');
-          matches.push({
-            path: rel,
-            matchedKeywords: hitKw,
-            line: Math.max(1, firstIdx + 1),
-            snippet: snippet.slice(0, 650),
-          });
-        }
-      }
-    }
+  for (const rel of allFiles) {
+    const full = join(repoDir, rel);
+    let st;
+    try { st = statSync(full); } catch { continue; }
+    if (!st.isFile() || st.size > 220_000) continue;
+
+    const relLower = rel.toLowerCase();
+    const isFocus = normalizedFocus.some((fp) => rel === fp || rel.startsWith(`${fp}/`) || relLower.includes(fp.toLowerCase()));
+    const isTestOrDoc = /(^|\/)(test|tests|__tests__|fixtures|eval|load)\/|\.(test|spec)\.[a-z]+$|\.md$/i.test(rel);
+    const pathHits = cleanKw.filter((k) => relLower.includes(k));
+
+    if (!isFocus && pathHits.length === 0 && (isTestOrDoc || relLower.endsWith('.json') || relLower.endsWith('.css'))) continue;
+
+    let text = '';
+    try { text = readFileSync(full, 'utf8'); } catch { continue; }
+    const lower = text.toLowerCase();
+    const contentHits = cleanKw.filter((k) => lower.includes(k));
+    if (!isFocus && pathHits.length === 0 && contentHits.length === 0) continue;
+
+    const uniqueHits = [...new Set([...pathHits, ...contentHits])];
+    let score = (isFocus ? 50 : 0) + pathHits.length * 4 + contentHits.length * 1.5;
+    if (isTestOrDoc && !isFocus) score -= 4;
+    if (/\/src\//.test(rel)) score += 1.5;
+
+    const lines = text.split('\n');
+    const firstIdx = Math.max(0, lines.findIndex((ln) => uniqueHits.some((k) => ln.toLowerCase().includes(k))));
+    const snippet = lines.slice(Math.max(0, firstIdx - 2), Math.min(lines.length, firstIdx + 14)).join('\n');
+
+    scored.push({
+      path: rel,
+      pkgKey: packageKeyForRel(rel),
+      score,
+      isFocus,
+      matchedKeywords: uniqueHits,
+      line: firstIdx + 1,
+      snippet: snippet.slice(0, isFocus ? 1400 : 750),
+    });
   }
-  for (const r of scanRoots) walk(r, 0);
+
+  scored.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path));
+  const pkgCounts = new Map();
+  const matches = [];
+  let usedChars = 0;
+
+  for (const item of scored) {
+    if (!item.isFocus) continue;
+    if (matches.length >= budget.maxFiles || usedChars >= budget.maxChars) break;
+    matches.push({ path: item.path, pkg: item.pkgKey, matchedKeywords: item.matchedKeywords, line: item.line, snippet: item.snippet, pinned: true });
+    usedChars += item.snippet.length + item.path.length + 40;
+    pkgCounts.set(item.pkgKey, (pkgCounts.get(item.pkgKey) || 0) + 1);
+  }
+
+  for (const item of scored) {
+    if (item.isFocus) continue;
+    if (matches.length >= budget.maxFiles || usedChars >= budget.maxChars) break;
+    const cur = pkgCounts.get(item.pkgKey) || 0;
+    if (cur >= budget.perPkgCap) continue;
+    matches.push({ path: item.path, pkg: item.pkgKey, matchedKeywords: item.matchedKeywords, line: item.line, snippet: item.snippet });
+    usedChars += item.snippet.length + item.path.length + 40;
+    pkgCounts.set(item.pkgKey, cur + 1);
+  }
+
+  const outlines = matches.slice(0, 10).map((m) => extractCodeOutline(repoDir, m.path)).filter(Boolean);
 
   return {
     available: true,
+    depth,
+    budgetChars: budget.maxChars,
+    usedChars,
     repoName: pkgSummary?.name || repoDir.split('/').pop(),
     topEntries,
     pkgSummary,
+    appCatalogExcerpt,
     costDocs,
-    filesScanned,
+    filesIndexed: allFiles.length,
+    packagesCovered: [...new Set(matches.map((m) => m.pkg))],
     matches,
+    outlines,
   };
 }
 
@@ -677,8 +862,51 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
       const boundedCitations = citations.slice(0, 18);
 
       const codeDiligence = activeIds.has('consultant_cto')
-        ? inspectCodebaseReadOnly(repoDir, framing.codeKeywords || [])
-        : { available: false, matches: [], costDocs: [] };
+        ? inspectCodebaseReadOnly(repoDir, [...(framing.codeKeywords || []), eng.problem, eng.contextHint], {
+          focusPaths: eng.focusPaths || [],
+          depth: eng.depth || 'standard',
+        })
+        : { available: false, matches: [], costDocs: [], outlines: [] };
+
+      // Layer 2: Bounded Read-Only Drill-Down for Consultant CTO (Map -> Search/Outline/Slice within token budget!)
+      const drillSlices = [];
+      if (activeIds.has('consultant_cto') && codeDiligence.available) {
+        const ctoAssign = cfg.consultant_cto || { provider: 'azure-foundry', model: 'gpt-6.3-astra' };
+        const budget = DEPTH_BUDGETS[eng.depth || 'standard'] || DEPTH_BUDGETS.standard;
+        try {
+          const planRes = await callConsultantModel({
+            provider: ctoAssign.provider,
+            model: ctoAssign.model,
+            system: `You are Consultant CTO planning a strictly read-only deep code drill-down. Return ONLY valid JSON: {"searches":[{"query":"symbol","dir":"app-packages/channels"}],"reads":[{"path":"capabilities/mailbox/src/account.ts","startLine":1,"endLine":100}]}. Pick up to ${budget.drillMaxReads} highest-leverage files or searches missing from the initial map.`,
+            user: JSON.stringify({
+              problem: eng.problem,
+              scqa: framing.scqa,
+              appCatalog: (codeDiligence.appCatalogExcerpt || '').slice(0, 1800),
+              packagesCovered: codeDiligence.packagesCovered,
+              initialFiles: (codeDiligence.matches || []).map((m) => ({ path: m.path, line: m.line })),
+              outlines: (codeDiligence.outlines || []).slice(0, 6),
+            }),
+            maxTokens: 1500,
+          });
+          const drillPlan = extractJsonBlock(planRes.text) || {};
+          const seenPaths = new Set((codeDiligence.matches || []).map((m) => m.path));
+          for (const sr of (drillPlan.searches || []).slice(0, 4)) {
+            const hits = searchRepoLines(repoDir, sr.query, sr.dir || '', 6);
+            for (const h of hits.slice(0, 2)) {
+              if (drillSlices.length >= budget.drillMaxReads) break;
+              const sl = readCodeSlice(repoDir, h.path, Math.max(1, h.line - 10), h.line + 60);
+              if (sl) { drillSlices.push(sl); seenPaths.add(sl.path); }
+            }
+          }
+          for (const rd of (drillPlan.reads || []).slice(0, budget.drillMaxReads)) {
+            if (drillSlices.length >= budget.drillMaxReads) break;
+            const sl = readCodeSlice(repoDir, rd.path, rd.startLine || 1, rd.endLine || 100);
+            if (sl) { drillSlices.push(sl); seenPaths.add(sl.path); }
+          }
+          codeDiligence.drillSlices = drillSlices;
+          codeDiligence.allInspectedPaths = [...seenPaths];
+        } catch { /* non-fatal: proceed with Layer 1 map */ }
+      }
 
       // Run enabled workstream consultants in parallel!
       const workstreamTasks = [];
@@ -740,13 +968,16 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
       }
 
       const workstreams = await Promise.all(workstreamTasks);
+      const inspectedPaths = codeDiligence.allInspectedPaths?.length
+        ? codeDiligence.allInspectedPaths
+        : (codeDiligence.matches || []).map((m) => m.path);
       updateEngagement(engId, (e) => {
         e.citations = boundedCitations;
         e.deepPagesReadCount = deepWebPages.length;
-        e.codeFilesInspected = (codeDiligence.matches || []).map((m) => m.path);
+        e.codeFilesInspected = inspectedPaths;
         e.workstreams = workstreams;
       });
-      logStep('stage_2_workstreams', '2. Deep Fact-Finding Workstreams', 'done', `${workstreams.length} workstreams · ${boundedCitations.length} citations (${deepWebPages.length} full pages read) · ${(codeDiligence.matches || []).length} code files`);
+      logStep('stage_2_workstreams', '2. Deep Fact-Finding Workstreams', 'done', `${workstreams.length} workstreams · ${boundedCitations.length} citations (${deepWebPages.length} full pages read) · ${inspectedPaths.length} code files (${(codeDiligence.packagesCovered || []).length} packages)`);
 
       // ─── STAGE 3: "The Bake" — Internal Red-Team Devil's Advocate Challenge ───
       let redTeamCritique = null;
@@ -852,7 +1083,7 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
     }
   }
 
-  function startEngagement({ problem, contextHint = '', selectedPersonas = null, modelOverrides = null, projectId = null, kickoffTranscript = '', kickoffNotes = [] } = {}) {
+  function startEngagement({ problem, contextHint = '', selectedPersonas = null, modelOverrides = null, projectId = null, focusPaths = [], depth = 'standard', kickoffTranscript = '', kickoffNotes = [] } = {}) {
     const cleanProblem = String(problem || '').trim();
     if (!cleanProblem) throw new Error('Problem statement is required to start a consulting engagement.');
     const id = `CASE-${randomBytes(3).toString('hex')}`;
@@ -867,6 +1098,9 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
       ? [...new Set(['managing_partner', ...selectedPersonas])]
       : CONSULTANT_PERSONAS.filter((p) => modelSnapshot[p.id]?.enabled !== false).map((p) => p.id);
 
+    const cleanFocus = Array.isArray(focusPaths) ? focusPaths.map((p) => String(p || '').trim()).filter(Boolean).slice(0, 20) : [];
+    const cleanDepth = ['quick', 'standard', 'deep'].includes(String(depth)) ? String(depth) : 'standard';
+
     const eng = {
       id,
       projectId: projectId && projectId !== 'all' ? projectId : 'default',
@@ -874,6 +1108,8 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
       title: cleanProblem.slice(0, 96),
       problem: cleanProblem,
       contextHint: String(contextHint || ''),
+      focusPaths: cleanFocus,
+      depth: cleanDepth,
       kickoffTranscript: String(kickoffTranscript || '').slice(-12000),
       kickoffNotes: Array.isArray(kickoffNotes) ? kickoffNotes : [],
       selectedPersonas: chosen,
@@ -941,11 +1177,30 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
     if (target === 'cpo_full_flow' && cpoRunner?.startFullFlow) {
       result = cpoRunner.startFullFlow({ goal: brief, contextHint: `Promoted from MBB Consulting Case ${eng.id}`, projectId: eng.projectId });
     } else if (target === 'fast_track_story' && mcpPlane) {
+      const state = mcpPlane.load?.() || {};
+      const resolvedProjectId = (eng.projectId && eng.projectId !== 'default')
+        ? eng.projectId
+        : (state.fleet?.focusProjectId || 'default');
+      const allAudited = Array.isArray(eng.codeFilesInspected) ? eng.codeFilesInspected : [];
+      const codePaths = allAudited.filter((p) => !/(^|\/)(AGENTS|README)\.md$/i.test(p) && !/\.md$/i.test(p)).slice(0, 12);
+      const taskPaths = codePaths.length ? codePaths : (eng.focusPaths?.length ? eng.focusPaths.slice(0, 12) : ['src/']);
+      const chosenOption = selectedOption || eng.approvedOption || eng.framing?.scqa?.day1Hypothesis || eng.problem.slice(0, 200);
+      const acceptance = [
+        `Implement approved strategic option: ${chosenOption}`,
+        ...(eng.framing?.meceBranches || []).slice(0, 3).map((b) => `Address ${b.branch}: ${b.keyQuestion}`),
+        `Pass scoped typecheck, unit tests, and verification checks for all touched paths.`,
+      ];
       result = mcpPlane.callTool('wl_story_create', {
+        projectId: resolvedProjectId,
         title: eng.title,
-        why: `Promoted from Private Consulting Case ${eng.id}: ${selectedOption || eng.problem.slice(0, 200)}`,
+        why: `Promoted from Private Consulting Case ${eng.id}: ${chosenOption}`,
         lane: 'fast_track',
-        tasks: [{ title: `Execute recommendation: ${eng.title}`, paths: eng.codeFilesInspected?.slice(0, 5)?.length ? eng.codeFilesInspected.slice(0, 5) : ['src/'] }],
+        tasks: [{
+          title: `Execute recommendation: ${eng.title}`,
+          description: brief.slice(0, 2800),
+          acceptanceCriteria: acceptance,
+          paths: taskPaths,
+        }],
       });
       if (aiBrain) aiBrain.syncFromWorkspace();
     } else if (target === 'lock_decision' && mcpPlane) {

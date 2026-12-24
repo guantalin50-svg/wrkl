@@ -41,6 +41,16 @@ export const CXO_TOOLS = [
           items: { type: 'string', enum: ['managing_partner', 'market_associate', 'consultant_cpo', 'consultant_cto', 'economics_analyst', 'red_team_critic', 'deck_architect'] },
           description: 'Optional subset of consultants (defaults to all enabled personas).',
         },
+        focusPaths: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional priority files or directories for Consultant CTO to inspect first (e.g. ["capabilities/mailbox/src/account.ts", "app-packages/channels"]).',
+        },
+        depth: {
+          type: 'string',
+          enum: ['quick', 'standard', 'deep'],
+          description: 'Codebase diligence token budget: quick (~4k tokens), standard (~8k tokens, default), or deep (~15k tokens whole-monorepo audit).',
+        },
         projectId: { type: 'string' },
       },
       required: ['problem'],
@@ -260,6 +270,8 @@ export async function handleCxoToolCall({ name, args = {}, plane }) {
       problem: args.problem,
       contextHint: args.contextHint || '',
       selectedPersonas: args.selectedPersonas || null,
+      focusPaths: args.focusPaths || [],
+      depth: args.depth || 'standard',
       projectId: args.projectId || null,
     });
     return {

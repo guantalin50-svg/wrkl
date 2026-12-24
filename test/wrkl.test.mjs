@@ -842,3 +842,45 @@ test('Workloom Meet Multi-Agent Orchestrator: room parsing, floor mutex intent c
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('3-Layer Progressive Codebase Diligence: covers app-packages & capabilities with diversity, focusPaths, outlines & slices', async () => {
+  const { inspectCodebaseReadOnly, extractCodeOutline, readCodeSlice, searchRepoLines } = await import('../src/departments/consultancy.mjs');
+  const tmp = makeTmpDir('wrkl-diligence-');
+  try {
+    // Seed 8 noisy files in apps/api/ PLUS deep target files in capabilities/ and app-packages/
+    fs.mkdirSync(path.join(tmp, 'apps', 'api', 'src'), { recursive: true });
+    for (let i = 1; i <= 8; i++) {
+      fs.writeFileSync(path.join(tmp, 'apps', 'api', 'src', `route${i}.ts`), `export function route${i}() { return "channel mailbox workflow"; }\n`);
+    }
+    fs.mkdirSync(path.join(tmp, 'capabilities', 'mailbox', 'src'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'capabilities', 'mailbox', 'src', 'account.ts'), 'export async function connectMailboxAccount(id: string) {\n  return { ok: true, id };\n}\n');
+    fs.mkdirSync(path.join(tmp, 'app-packages', 'channels', 'src'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'app-packages', 'channels', 'src', 'buy.ts'), 'export async function buyPhoneNumber(country: string) {\n  return { country, credits: 0 };\n}\n');
+    fs.mkdirSync(path.join(tmp, 'app-packages', 'frontdesk', 'src'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'app-packages', 'frontdesk', 'src', 'flow.ts'), 'export function runFrontdeskFlow() { return "channel routing"; }\n');
+
+    const res = inspectCodebaseReadOnly(tmp, ['mailbox', 'channel', 'buyPhoneNumber', 'frontdesk'], {
+      focusPaths: ['capabilities/mailbox/src/account.ts'],
+      depth: 'standard',
+    });
+    assert.equal(res.available, true);
+    const paths = res.matches.map((m) => m.path);
+    assert.ok(paths.includes('capabilities/mailbox/src/account.ts'), 'Must include pinned focusPath inside capabilities/');
+    assert.ok(paths.includes('app-packages/channels/src/buy.ts'), 'Must discover app-packages/channels/src/buy.ts');
+    assert.ok(paths.includes('app-packages/frontdesk/src/flow.ts'), 'Must discover app-packages/frontdesk/src/flow.ts');
+    // Per-package diversity cap prevents apps/api from eating all slots
+    const apiCount = paths.filter((p) => p.startsWith('apps/api/')).length;
+    assert.ok(apiCount <= 3, `Expected per-package diversity cap <= 3 for apps/api, got ${apiCount}`);
+
+    // Outline & Slice & Search helpers work cleanly
+    const out = extractCodeOutline(tmp, 'app-packages/channels/src/buy.ts');
+    assert.ok(out.symbols.some((s) => s.includes('buyPhoneNumber')));
+    const sl = readCodeSlice(tmp, 'capabilities/mailbox/src/account.ts', 1, 3);
+    assert.match(sl.content, /connectMailboxAccount/);
+    const hits = searchRepoLines(tmp, 'buyPhoneNumber', 'app-packages/channels');
+    assert.equal(hits.length, 1);
+    assert.equal(hits[0].path, 'app-packages/channels/src/buy.ts');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
