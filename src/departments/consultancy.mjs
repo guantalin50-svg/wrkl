@@ -212,8 +212,13 @@ export function inspectCodebaseReadOnly(repoDir, keywords = []) {
     } catch { /* ignore */ }
   }
 
-  // Bounded recursive keyword grep across src/ & apps/ & packages/
-  const cleanKw = [...new Set((keywords || []).map((k) => String(k || '').toLowerCase().trim()).filter((k) => k.length >= 3))].slice(0, 8);
+  // Bounded recursive keyword grep across src/ & apps/ & packages/ (tokenize multi-word phrases so real code symbols always match!)
+  const cleanKw = [...new Set(
+    (keywords || [])
+      .flatMap((k) => String(k || '').toLowerCase().split(/[^a-z0-9_-]+/))
+      .map((k) => k.trim())
+      .filter((k) => k.length >= 4 && !['with', 'that', 'this', 'from', 'into', 'your', 'they', 'have', 'about', 'what', 'when'].includes(k))
+  )].slice(0, 12);
   const scanRoots = ['src', 'apps', 'packages'].map((d) => join(repoDir, d)).filter((d) => existsSync(d));
   if (!scanRoots.length) scanRoots.push(repoDir);
 

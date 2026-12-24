@@ -29,6 +29,8 @@
   let callMode = 'consult'; // 'consult' (private sandbox) | 'team' (active team)
   let callFormat = 'roundtable'; // 'roundtable' | 'partner' | 'cpo' | 'cto'
   let attachedCaseId = null;
+  let kickoffContextHint = '';
+  let kickoffSelectedPersonas = null;
   let activeFloorRole = null;
   let sessions = {}; // role -> { pc, dc, audioEl, role, voice, sandbox, speaking }
   let localMicStream = null;
@@ -543,7 +545,8 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             problem: goal || 'Deep consulting research from live CEO kickoff call',
-            contextHint: `Initiated from live Kickoff Call (${roles.join(', ')}).`,
+            contextHint: [kickoffContextHint, `Initiated from live Kickoff Call (${roles.join(', ')}).`].filter(Boolean).join('\n'),
+            selectedPersonas: kickoffSelectedPersonas,
             projectId: pid,
             kickoffTranscript: savedTranscript,
             kickoffNotes: savedNotes,
@@ -929,11 +932,17 @@
   }
 
   window.renderLiveRoom = renderLiveRoom;
-  window.startConsultantCall = ({ mode = 'consult', format = 'roundtable', goal = '', caseId = null } = {}) => {
+  window.startConsultantCall = ({ mode = 'consult', format = 'roundtable', goal = '', caseId = null, contextHint = '', selectedPersonas = null } = {}) => {
     callMode = mode;
     callFormat = format;
     attachedCaseId = caseId;
+    kickoffContextHint = contextHint || '';
+    kickoffSelectedPersonas = Array.isArray(selectedPersonas) && selectedPersonas.length ? selectedPersonas : null;
     window.wrklSwitchView?.('live');
-    if (goal) setTimeout(() => { const g = document.getElementById('live-goal'); if (g) g.value = goal; }, 40);
+    setTimeout(() => {
+      renderLiveRoom({ mode, format, goal, caseId });
+      const g = document.getElementById('live-goal');
+      if (g && goal) g.value = goal;
+    }, 30);
   };
 })();

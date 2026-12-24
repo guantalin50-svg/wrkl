@@ -373,8 +373,9 @@
           }).join('')}
         </div>
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-          <button class="btn-primary" id="case-launch-btn" type="submit" style="padding:9px 18px">Launch Consulting Engagement →</button>
-          <span id="case-launch-msg" class="muted" style="font-size:12px"></span>
+          <button class="btn-primary" id="case-kickoff-call-btn" type="button" style="padding:10px 18px">Start Live Kickoff Call First →</button>
+          <button class="btn-secondary" id="case-launch-btn" type="submit" style="padding:10px 16px">Skip Call · Run Deep Research Now</button>
+          <span id="case-launch-msg" class="muted" style="font-size:12px">Start with a voice + screen-share call so consultants interrogate you first, or launch autonomous research directly.</span>
         </div>
       </form>
 
@@ -400,6 +401,25 @@
     `;
 
     document.getElementById('goto-model-matrix').onclick = () => renderConsultancyHub('models');
+    document.getElementById('case-kickoff-call-btn').onclick = () => {
+      const problem = document.getElementById('case-problem').value.trim();
+      const contextHint = document.getElementById('case-context').value.trim();
+      const msg = document.getElementById('case-launch-msg');
+      if (!problem) {
+        msg.textContent = 'Write your problem statement above first, then click Start Live Kickoff Call.';
+        document.getElementById('case-problem').focus();
+        return;
+      }
+      const selectedPersonas = [...container.querySelectorAll('.case-persona-cb:checked')].map((el) => el.value);
+      window.startConsultantCall?.({
+        mode: 'consult',
+        format: 'roundtable',
+        goal: problem,
+        contextHint,
+        selectedPersonas,
+        autoStartHint: true,
+      });
+    };
     document.getElementById('case-launch-form').onsubmit = async (ev) => {
       ev.preventDefault();
       const problem = document.getElementById('case-problem').value.trim();
