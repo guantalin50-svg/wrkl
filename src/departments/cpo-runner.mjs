@@ -29,7 +29,7 @@ async function callLlmJson({ system, user, maxTokens = 4096, temperature = 0.4 }
     if (entra || apiKey) {
       const endpoint = process.env.AZURE_FOUNDRY_ENDPOINT.replace(/\/+$/, '');
       const primary = process.env.AZURE_FOUNDRY_CPO_MODEL || process.env.AZURE_FOUNDRY_QA_MODEL || 'gpt-6.2-sol';
-      const candidates = [...new Set([primary, 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6.1-terra', 'gpt-6-luna', 'kimi-k3.1-pro'])];
+      const candidates = [...new Set(['gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-luna', primary, 'gpt-6.1-terra', 'kimi-k3.1-pro'])];
       const headers = { 'Content-Type': 'application/json' };
       if (entra) headers.Authorization = `Bearer ${entra}`;
       else headers['api-key'] = apiKey;
@@ -41,11 +41,12 @@ async function callLlmJson({ system, user, maxTokens = 4096, temperature = 0.4 }
           body: JSON.stringify({
             model,
             response_format: { type: 'json_object' },
+            ...(/^gpt-6|^gpt-5/i.test(model) ? { reasoning_effort: 'low' } : {}),
             messages: [
               { role: 'system', content: system },
               { role: 'user', content: user },
             ],
-            max_completion_tokens: maxTokens,
+            max_completion_tokens: Math.max(maxTokens, 16000),
           }),
         });
         const data = await res.json().catch(() => ({}));
@@ -54,7 +55,7 @@ async function callLlmJson({ system, user, maxTokens = 4096, temperature = 0.4 }
           return { ok: true, model: `azure-foundry/${model}`, data: JSON.parse(raw) };
         }
         lastErr = `Azure Foundry LLM error (${model} HTTP ${res.status}): ${JSON.stringify(data?.error || data).slice(0, 220)}`;
-        if (res.status !== 429 && res.status !== 404 && res.status < 500) break;
+        if (res.status !== 200 && res.status !== 429 && res.status !== 404 && res.status < 500) break;
       }
       throw new Error(lastErr || 'Azure Foundry LLM failed across all deployments');
     }
