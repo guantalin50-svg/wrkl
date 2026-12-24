@@ -39,7 +39,7 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
   const designProvider = createDesignProvider({ config, repoDir: effectiveRepoDir, artifactsDir: effectiveArtifactsDir });
   const aiBrain = mcpPlane._aiBrain || (mcpPlane._aiBrain = createAiBrain({ dataDir: mcpPlane.dataDir, mcpPlane, repoDir: effectiveRepoDir }));
   try { aiBrain.syncFromWorkspace(); } catch {}
-  const cpoRunner = createCpoRunner({ mcpPlane, repoDir: effectiveRepoDir, artifactsDir: effectiveArtifactsDir });
+  const cpoRunner = mcpPlane._cpoRunner || (mcpPlane._cpoRunner = createCpoRunner({ mcpPlane, repoDir: effectiveRepoDir, artifactsDir: effectiveArtifactsDir }));
   const meetBridge = mcpPlane._meetBridge || (mcpPlane._meetBridge = createMeetBridge({ mcpPlane, dataDir: mcpPlane.dataDir, aiBrain, cpoRunner }));
   const consultancy = mcpPlane._consultancy || (mcpPlane._consultancy = createConsultancyEngine({ mcpPlane, dataDir: mcpPlane.dataDir, repoDir: effectiveRepoDir, aiBrain, cpoRunner }));
   const liveProvider = createLiveProvider({ config, repoDir: effectiveRepoDir, mcpPlane, aiBrain, webSearchFn: webSearch });

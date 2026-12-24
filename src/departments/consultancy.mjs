@@ -800,10 +800,29 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
         logStep('stage_5_deck', '5. Interactive Consulting Slide Deck', 'done', `${slides.length}-slide interactive deck ready`, `${deckRes.provider}/${deckRes.model}`);
       }
 
-      updateEngagement(engId, (e) => {
+      const finished = updateEngagement(engId, (e) => {
         e.status = 'completed';
         e.completedAt = new Date().toISOString();
       });
+      // Drop a clean executive receipt into the CEO inbox (NEVER wakes up CTO/dev team!)
+      if (mcpPlane?.mutate && finished) {
+        try {
+          mcpPlane.mutate((st) => {
+            st.mail = Array.isArray(st.mail) ? st.mail : [];
+            st.mail.push({
+              id: `msg-${randomBytes(4).toString('hex')}`,
+              projectId: finished.projectId || 'default',
+              threadId: `case-${finished.id}`,
+              subject: `[MBB CASE READY] ${finished.id} · ${finished.title}`,
+              from: 'managing_partner',
+              to: 'ceo',
+              body: `Private Consulting Case ${finished.id} is complete (active dev team was NOT notified).\nCitations: ${(finished.citations || []).length} live web sources · Codebase files audited: ${(finished.codeFilesInspected || []).length} · Slides: ${(finished.slides || []).length}\nCall wl_consult_get(caseId="${finished.id}") to read the full Board Memo or open the Slide Deck at ${finished.deckUrl || '/#live'}.`,
+              at: new Date().toISOString(),
+              acked: false,
+            });
+          });
+        } catch { /* non-fatal */ }
+      }
     } catch (err) {
       updateEngagement(engId, (e) => {
         e.status = 'failed';

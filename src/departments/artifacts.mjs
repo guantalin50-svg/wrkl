@@ -18,6 +18,7 @@ import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { BRAIN_TOOLS } from './brain.mjs';
 import { CALL_TOOLS } from './meet-bridge.mjs';
+import { CXO_TOOLS } from './cxo-tools.mjs';
 
 export const ARTIFACT_KINDS = [
   'competitor_dossier',
@@ -199,6 +200,7 @@ export const DEPARTMENT_TOOLS = [
   },
   ...BRAIN_TOOLS,
   ...CALL_TOOLS,
+  ...CXO_TOOLS,
 ];
 
 function kindPrefix(kind) {

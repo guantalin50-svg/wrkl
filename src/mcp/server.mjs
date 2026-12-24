@@ -18,6 +18,7 @@ import { DEPARTMENT_TOOLS, getUpstreamContextForTask, handleDepartmentTool } fro
 import { webSearch, webBrowse } from '../departments/web-search.mjs';
 import { createAiBrain } from '../departments/brain.mjs';
 import { createMeetBridge } from '../departments/meet-bridge.mjs';
+import { CXO_TOOL_NAMES, handleCxoToolCall } from '../departments/cxo-tools.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { addDecision, addPitfall, compileContextPack, loadDecisions, loadPitfalls, updateProductRegistry } from '../registry/compile.mjs';
 
@@ -1518,7 +1519,8 @@ export class ControlPlane {
         const msgProjectId = args.projectId || linkedTask?.projectId || (state.fleet?.mode === 'focus' && state.fleet?.focusProjectId ? state.fleet.focusProjectId : null) || 'default';
         const activeCtoId = state.fleet?.roles?.ctoAgentId || 'antigravity';
         const rawTo = String(args.to || '').trim();
-        const canonicalTo = /^cto-/i.test(rawTo) ? activeCtoId : rawTo;
+        const isDistinctProjectCto = /^cto-/i.test(rawTo) && (state.projects || []).some((p) => p.ctoAgentId === rawTo && p.id !== (state.fleet?.focusProjectId || 'default'));
+        const canonicalTo = (/^cto-/i.test(rawTo) && !isDistinctProjectCto) ? activeCtoId : rawTo;
         const rawBody = String(args.body || '');
         const MAX_MAIL_CHARS = 10000;
         const wasTruncated = rawBody.length > MAX_MAIL_CHARS;
@@ -1564,9 +1566,16 @@ export class ControlPlane {
         const inboxPid = args.projectId === 'all'
           ? null
           : (args.projectId || (args.threadId ? null : (state.fleet?.mode === 'focus' && state.fleet?.focusProjectId ? state.fleet.focusProjectId : null)));
+        const isCeoInbox = ['ceo', 'cxo'].includes(String(args.agentId || '').toLowerCase());
         let msgs = (state.mail || []).filter((m) => {
           if (args.threadId && m.threadId !== args.threadId) return false;
-          if (!args.threadId && args.agentId && m.to !== args.agentId && m.to !== 'all') return false;
+          if (!args.threadId && args.agentId) {
+            if (isCeoInbox) {
+              if (!['ceo', 'cxo', 'owner', 'all'].includes(String(m.to || '').toLowerCase())) return false;
+            } else if (m.to !== args.agentId && m.to !== 'all') {
+              return false;
+            }
+          }
           if (!includeAcked && m.acked) return false;
           if (inboxPid && (m.projectId || 'default') !== inboxPid) return false;
           return true;
@@ -1720,7 +1729,7 @@ export class ControlPlane {
 
       case 'wl_task_expand_paths': {
         const actor = String(args.actor || 'antigravity').trim();
-        const allowedActors = /^(antigravity|owner|agy-vp|cto-)/;
+        const allowedActors = /^(antigravity|owner|ceo|cxo|agy-vp|cto-)/;
         if (!allowedActors.test(actor)) {
           throw new Error(`Only CTO, Owner, or VPs may expand task paths (got '${actor}').`);
         }
@@ -1974,6 +1983,14 @@ export class ControlPlane {
 export async function handleJsonRpcAsync(plane, msg) {
   const { id, method, params } = msg || {};
   const _asyncTools = new Set(['wl_web_search', 'wl_web_browse', 'wl_brain_query', 'wl_brain_supersede', 'wl_brain_link', 'wl_brain_audit', 'wl_request_ceo_call']);
+  if (method === 'tools/call' && CXO_TOOL_NAMES.has(params?.name)) {
+    try {
+      const out = await handleCxoToolCall({ name: params.name, args: params?.arguments || {}, plane });
+      return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] } };
+    } catch (err) {
+      return { jsonrpc: '2.0', id, result: { isError: true, content: [{ type: 'text', text: err?.message || String(err) }] } };
+    }
+  }
   if (method === 'tools/call' && _asyncTools.has(params?.name)) {
     try {
       const a = params?.arguments || {};

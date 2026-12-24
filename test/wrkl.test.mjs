@@ -607,6 +607,41 @@ test('Build 1 & 2 & 3: Bi-Temporal AI Brain, Workloom Meet LiveKit Bridge, Dual-
     assert.equal(engProm.promotion.target, 'lock_decision');
 
     assert.equal((await fetch(`${srv.url}/consultancy.js`)).status, 200);
+
+    // 7. Terminal-First CXO Control Plane via MCP (/mcp JSON-RPC): all 10 CXO tools + unified CEO inbox
+    const mcpCall = async (method, params = {}) => {
+      const r = await fetch(`${srv.url}/mcp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+      });
+      return r.json();
+    };
+    const tList = await mcpCall('tools/list');
+    const tNames = (tList.result?.tools || []).map((t) => t.name);
+    for (const reqTool of ['wl_projects_summary', 'wl_consult_start', 'wl_consult_list', 'wl_consult_get', 'wl_consult_ask', 'wl_consult_promote', 'wl_cpo_start', 'wl_cpo_status', 'wl_cpo_reconcile', 'wl_call_create']) {
+      assert.ok(tNames.includes(reqTool), `Missing CXO MCP tool: ${reqTool}`);
+    }
+    const summaryRes = await mcpCall('tools/call', { name: 'wl_projects_summary', arguments: {} });
+    const summaryData = JSON.parse(summaryRes.result.content[0].text);
+    assert.equal(summaryData.ok, true);
+    assert.ok(Array.isArray(summaryData.projects));
+    assert.ok(Array.isArray(summaryData.recentConsultingCases));
+
+    const callCreateRes = await mcpCall('tools/call', {
+      name: 'wl_call_create',
+      arguments: { mode: 'consult', roles: ['consultant_cpo', 'consultant_cto'], goal: 'Review CASE via terminal' },
+    });
+    const callData = JSON.parse(callCreateRes.result.content[0].text);
+    assert.equal(callData.ok, true);
+    assert.equal(callData.roundtable, true);
+    assert.match(callData.studioCallUrl, /#live$/);
+
+    // Unified CEO inbox receives messages addressed to both `owner` and `ceo`
+    await mcpCall('tools/call', { name: 'wl_mail_send', arguments: { from: 'managing_partner', to: 'ceo', subject: 'Case ready', body: 'Board Memo ready.' } });
+    const ceoInboxRes = await mcpCall('tools/call', { name: 'wl_mail_inbox', arguments: { agentId: 'ceo', projectId: 'all' } });
+    const ceoInbox = JSON.parse(ceoInboxRes.result.content[0].text);
+    assert.ok(ceoInbox.messages.some((m) => m.subject === 'Case ready'));
   } finally {
     await srv.close();
     fs.rmSync(tmp, { recursive: true, force: true });
