@@ -146,6 +146,21 @@ export function isConsultantRole(role) {
   return String(role || '').startsWith('consultant_');
 }
 
+export function isGptLiveModel(model) {
+  return /gpt-live/i.test(String(model || ''));
+}
+
+function parseProviderError(rawText, status) {
+  const txt = String(rawText || '').trim();
+  try {
+    const parsed = JSON.parse(txt);
+    const msg = parsed?.error?.message || parsed?.message || txt;
+    return String(msg).slice(0, 400);
+  } catch {
+    return txt.slice(0, 400) || `HTTP ${status}`;
+  }
+}
+
 export function buildLiveMcpTools({ sandbox = false, roundtable = false } = {}) {
   const baseTools = [
     {
@@ -507,15 +522,19 @@ export function createLiveProvider({ config, repoDir, mcpPlane, aiBrain = null, 
         if (!entra && !apiKey) {
           return { ok: true, ready: false, provider: 'azure-foundry', model: meta.model, reason: 'Voice authentication is unavailable on this host.', tools };
         }
+        const isLive = isGptLiveModel(meta.model);
         return {
           ok: true,
           ready: true,
           provider: 'azure-foundry',
           model: meta.model,
+          protocol: isLive ? 'gpt-live' : 'realtime',
+          supportsNativeVideo: isLive,
           backendBrainModel: meta.backendBrainModel,
           transport: 'webrtc',
           signalingMode: 'server-sdp-proxy',
           sdpProxyUrl: '/api/live/webrtc-offer',
+          delegateUrl: '/api/live/delegate',
           authMethod: entra ? 'entra-id-imds' : 'api-key',
           sandbox,
           roundtable: Boolean(roundtable),
@@ -576,27 +595,153 @@ export function createLiveProvider({ config, repoDir, mcpPlane, aiBrain = null, 
       if (meta.provider !== 'azure-foundry') throw new Error(`proxyWebRtcOffer is only for azure-foundry (got ${meta.provider}).`);
       const entra = meta.authMode === 'entra-id' ? await getAzureEntraToken() : null;
       const apiKey = process.env[meta.apiKeyEnv] || '';
-      const headers = { 'Content-Type': 'application/sdp' };
-      if (entra) headers.Authorization = `Bearer ${entra}`;
-      else if (apiKey) headers['api-key'] = apiKey;
+      const authHeaders = {};
+      if (entra) authHeaders.Authorization = `Bearer ${entra}`;
+      else if (apiKey) authHeaders['api-key'] = apiKey;
       else throw new Error('No Azure Entra ID token or AZURE_FOUNDRY_API_KEY available.');
-      const targetUrl = `${meta.endpoint}/voice-live/realtime/calls?api-version=${encodeURIComponent(meta.apiVersion)}&model=${encodeURIComponent(meta.model)}`;
-      const res = await fetch(targetUrl, { method: 'POST', headers, body: sdp });
-      const text = await res.text();
-      if (!res.ok) return { ok: false, httpStatus: res.status, error: text.slice(0, 500), targetUrl };
+
       const sandbox = isConsultantRole(role);
       const selectedVoice = voice || ROLE_VOICES[role] || meta.voice || 'verse';
+      const instructions = buildInstructions({ role, lane, artifactId, caseId, goal, roundtable });
+      const tools = buildLiveMcpTools({ sandbox, roundtable });
+
+      // GPT Live models (gpt-live-1, gpt-live-1.1, gpt-live-1.2) MUST use POST /openai/v1/live/sessions with JSON { session, transport }
+      if (isGptLiveModel(meta.model)) {
+        const targetUrl = `${meta.endpoint}/openai/v1/live/sessions`;
+        const payload = {
+          session: {
+            model: meta.model,
+            instructions,
+            audio: { output: { voice: selectedVoice } },
+            delegation: { type: 'client' },
+          },
+          transport: {
+            type: 'webrtc',
+            sdp,
+          },
+        };
+        const res = await fetch(targetUrl, {
+          method: 'POST',
+          headers: { ...authHeaders, 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const text = await res.text();
+        if (!res.ok) {
+          return { ok: false, httpStatus: res.status, error: parseProviderError(text, res.status), targetUrl };
+        }
+        let parsed = null;
+        try { parsed = JSON.parse(text); } catch { /* fall through */ }
+        const sdpAnswer = parsed?.transport?.sdp || '';
+        if (!sdpAnswer) {
+          return { ok: false, httpStatus: 502, error: 'Live voice session returned no SDP answer.', targetUrl };
+        }
+        return {
+          ok: true,
+          protocol: 'gpt-live',
+          supportsNativeVideo: true,
+          provider: 'azure-foundry',
+          model: meta.model,
+          sessionId: parsed?.session?.id || null,
+          sdpAnswer,
+          sandbox,
+          roundtable: Boolean(roundtable),
+          role,
+          instructions,
+          voice: selectedVoice,
+          tools,
+        };
+      }
+
+      // Legacy GPT Realtime models (gpt-realtime, gpt-realtime-2.1) use POST /voice-live/realtime/calls with raw SDP
+      const targetUrl = `${meta.endpoint}/voice-live/realtime/calls?api-version=${encodeURIComponent(meta.apiVersion)}&model=${encodeURIComponent(meta.model)}`;
+      const res = await fetch(targetUrl, { method: 'POST', headers: { ...authHeaders, 'Content-Type': 'application/sdp' }, body: sdp });
+      const text = await res.text();
+      if (!res.ok) return { ok: false, httpStatus: res.status, error: parseProviderError(text, res.status), targetUrl };
       return {
         ok: true,
+        protocol: 'realtime',
+        supportsNativeVideo: false,
         provider: 'azure-foundry',
         model: meta.model,
         sdpAnswer: text,
         sandbox,
         roundtable: Boolean(roundtable),
         role,
-        instructions: buildInstructions({ role, lane, artifactId, caseId, goal, roundtable }),
+        instructions,
         voice: selectedVoice,
-        tools: buildLiveMcpTools({ sandbox, roundtable }),
+        tools,
+      };
+    },
+
+    /**
+     * Async Deep-Brain Delegation Handler for GPT-Live-1.2 (`session.delegation.created` -> `session.commentary.append`).
+     * Pulls AI Brain memory, inspects codebase read-only if code/files are mentioned, runs live web search
+     * if competitors/market/pricing are asked, and synthesizes a concise <=220-word spoken commentary via GPT-6.3 Astra.
+     */
+    async handleLiveDelegation({ role = 'consultant_cpo', sandbox = true, goal = '', caseId = null, transcript = '', delegationContext = '' } = {}) {
+      const recent = String(transcript || '').split('\n').slice(-10).join('\n');
+      const queryText = [delegationContext, recent.split('\n').slice(-3).join(' '), goal].filter(Boolean).join(' ').slice(0, 600);
+      const evidence = {};
+
+      // 1. Always consult Bi-Temporal AI Brain (fast local SQLite + embeddings)
+      if (aiBrain && queryText) {
+        try {
+          const hit = await aiBrain.queryBrain({ query: queryText, topK: 5 });
+          evidence.aiBrain = (hit?.hits || []).map((h) => ({ id: h.id, title: h.title, snippet: String(h.content || '').slice(0, 260) }));
+        } catch { /* ignore */ }
+      }
+
+      // 2. Attach MBB case summary if a case is loaded on the call
+      if (caseId && mcpPlane?._consultancy) {
+        try {
+          const eng = mcpPlane._consultancy.getEngagement(caseId);
+          if (eng) {
+            evidence.attachedCase = {
+              id: eng.id,
+              title: eng.title,
+              status: eng.status,
+              boardMemoExcerpt: String(eng.boardMemoMarkdown || '').slice(0, 1800),
+              redTeamExcerpt: String(eng.redTeamCritique?.content || '').slice(0, 800),
+            };
+          }
+        } catch { /* ignore */ }
+      }
+
+      // 3. Read-only codebase inspection when code/routes/architecture/files are discussed
+      if (/\b(code|file|route|api|schema|dashboard|component|bug|latency|database|sql|pricing|credit|billing|auth|server|ui|frontend|backend)\b/i.test(queryText)) {
+        try {
+          const words = queryText.toLowerCase().replace(/[^a-z0-9\s_-]/g, ' ').split(/\s+/).filter((w) => w.length >= 4).slice(0, 6);
+          if (words.length) {
+            const dil = inspectCodebaseReadOnly(repoDir, words);
+            evidence.codebaseFiles = (dil?.matches || []).slice(0, 5).map((m) => ({ path: m.path, excerpt: String(m.excerpt || '').slice(0, 350) }));
+          }
+        } catch { /* ignore */ }
+      }
+
+      // 4. Live web search when market/competitor/benchmark/pricing/2026 research is discussed
+      if (webSearchFn && /\b(competitor|market|benchmark|stripe|linear|google|apple|pricing|industry|research|search|trend|study|stats|report)\b/i.test(queryText)) {
+        try {
+          const ws = await webSearchFn({ query: queryText.slice(0, 140), limit: 4 });
+          evidence.liveWeb = (ws?.results || []).slice(0, 4).map((r) => ({ title: r.title, url: r.url, snippet: String(r.snippet || '').slice(0, 220) }));
+        } catch { /* ignore */ }
+      }
+
+      const deep = await runDeepBrainReasoning({
+        question: `Live executive call delegation for ${role.toUpperCase()} (${sandbox ? 'Private Sandbox' : 'Active Team'}). Give a sharp, spoken-ready briefing (<=180 words, no markdown tables) the voice advisor can seamlessly weave into the conversation right now.`,
+        role: role.includes('cto') ? 'cto' : 'cpo',
+        contextHint: JSON.stringify({ goal, recentTranscript: recent, evidence }),
+        brain: aiBrain,
+      });
+
+      return {
+        ok: true,
+        backendModel: deep.backendModel,
+        commentary: String(deep.answer || '').slice(0, 1400),
+        evidenceCounts: {
+          brainHits: (evidence.aiBrain || []).length,
+          codeFiles: (evidence.codebaseFiles || []).length,
+          webCitations: (evidence.liveWeb || []).length,
+        },
       };
     },
 

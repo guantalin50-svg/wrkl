@@ -9,12 +9,30 @@
   const SVG_BACK = '<svg class="v2-ico" viewBox="0 0 24 24"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>';
 
   let pollTimer = null;
+  let pollGeneration = 0;
+  let lastCasesFingerprint = '';
   let activeSubTab = 'cases'; // 'cases' | 'models'
   let expandedCaseId = null;
   let activeCasePane = 'memo'; // 'memo' | 'deck' | 'bake' | 'workstreams' | 'evidence' | 'qa'
 
   function stopPolling() {
-    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    pollGeneration += 1;
+    if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+  }
+
+  function computeCasesFingerprint(engagements = []) {
+    return (engagements || []).map((e) => [
+      e.id,
+      e.status,
+      e.version || 1,
+      e.updatedAt || '',
+      e.deckUrl || '',
+      (e.stages || []).map((s) => `${s.id}:${s.status}`).join(','),
+      (e.workstreams || []).length,
+      (e.citations || []).length,
+      (e.followUps || []).length,
+      e.promotedTo?.target || '',
+    ].join('|')).join('||');
   }
 
   /**
@@ -341,11 +359,69 @@
     };
   }
 
+  function renderCasesListHtml(engagements, selectedCase) {
+    return `
+      <div style="font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--v2-muted);margin-bottom:10px">Private Cases (${engagements.length})</div>
+      ${engagements.length ? engagements.map((e) => `
+        <button class="v2-case-item ${selectedCase?.id === e.id ? 'active' : ''}" data-cid="${esc(e.id)}" type="button" style="width:100%;text-align:left;padding:12px 13px;border-radius:10px;border:1px solid ${selectedCase?.id === e.id ? 'var(--v2-accent)' : 'var(--v2-line)'};background:${selectedCase?.id === e.id ? 'var(--v2-soft)' : 'var(--v2-surface)'};margin-bottom:8px;cursor:pointer;display:block">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px">
+            <span class="mono" style="font-size:11px;color:var(--v2-accent-ink)">${esc(e.id)}</span>
+            <span class="v2-status-pill ${e.status === 'completed' || e.status === 'approved' ? 'is-good' : e.status === 'failed' ? 'is-bad' : 'is-warn'}" style="font-size:10.5px;padding:2px 7px"><i class="v2-dot"></i>${esc(e.status)}</span>
+          </div>
+          <div style="font-size:13px;font-weight:600;color:var(--v2-ink);line-height:1.38">${esc(e.title)}</div>
+          <div class="muted" style="font-size:11.5px;margin-top:5px">${(e.workstreams || []).length} workstreams · ${(e.citations || []).length} citations · ${(e.codeFilesInspected || []).length} files</div>
+        </button>
+      `).join('') : '<div class="muted" style="font-size:12.5px;padding:10px">No consulting cases yet.</div>'}
+    `;
+  }
+
+  function scheduleCasesPoll(container, roster) {
+    const myGen = pollGeneration;
+    pollTimer = setTimeout(async () => {
+      if (myGen !== pollGeneration) return;
+      if (!document.getElementById('case-detail-pane')) { stopPolling(); return; }
+      const pid = activeProjectId();
+      const pq = pid ? `?projectId=${encodeURIComponent(pid)}` : '';
+      const fresh = await fetch(`/api/consultancy/engagements${pq}`).then((r) => r.json()).catch(() => null);
+      if (myGen !== pollGeneration) return;
+      if (fresh?.engagements) {
+        const nextFp = computeCasesFingerprint(fresh.engagements);
+        const stillRunning = fresh.engagements.some((e) => e.status === 'running');
+        if (nextFp !== lastCasesFingerprint) {
+          lastCasesFingerprint = nextFp;
+          const selected = fresh.engagements.find((e) => e.id === expandedCaseId) || fresh.engagements[0] || null;
+          const listEl = document.getElementById('case-list-pane');
+          if (listEl) {
+            listEl.innerHTML = renderCasesListHtml(fresh.engagements, selected);
+            listEl.querySelectorAll('.v2-case-item').forEach((btn) => {
+              btn.onclick = () => { expandedCaseId = btn.dataset.cid; renderConsultancyHub('cases'); };
+            });
+          }
+          const detailEl = document.getElementById('case-detail-pane');
+          const activeEl = document.activeElement;
+          const userTypingInDetail = detailEl && activeEl && detailEl.contains(activeEl) && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA');
+          const existingDeck = detailEl?.querySelector('iframe[data-deck-url]');
+          const deckUnchanged = activeCasePane === 'deck' && existingDeck && selected?.deckUrl && existingDeck.getAttribute('data-deck-url') === `${selected.deckUrl}#v${selected.version || 1}`;
+          if (detailEl && selected && !userTypingInDetail && !deckUnchanged) {
+            detailEl.innerHTML = renderCaseDetailHtml(selected, roster.personas || []);
+            bindCaseDetailHandlers(container, selected, roster.personas || []);
+          }
+        }
+        if (stillRunning) scheduleCasesPoll(container, roster);
+        else pollTimer = null;
+      } else {
+        scheduleCasesPoll(container, roster);
+      }
+    }, 4000);
+  }
+
   function renderCasesWorkspace(container, roster, engagements) {
+    stopPolling();
     const personas = roster.personas || [];
     if (!expandedCaseId && engagements.length) expandedCaseId = engagements[0].id;
     const selectedCase = engagements.find((e) => e.id === expandedCaseId) || engagements[0] || null;
     const hasRunning = engagements.some((e) => e.status === 'running');
+    lastCasesFingerprint = computeCasesFingerprint(engagements);
 
     container.innerHTML = `
       <form id="case-launch-form" style="padding:18px;border-radius:10px;background:var(--v2-sunken);border:1px solid var(--v2-line);margin-bottom:20px">
@@ -380,18 +456,8 @@
       </form>
 
       <div style="display:grid;grid-template-columns:270px minmax(0,1fr);gap:20px" class="v2-case-layout">
-        <div>
-          <div style="font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--v2-muted);margin-bottom:10px">Private Cases (${engagements.length})</div>
-          ${engagements.length ? engagements.map((e) => `
-            <button class="v2-case-item ${selectedCase?.id === e.id ? 'active' : ''}" data-cid="${esc(e.id)}" type="button" style="width:100%;text-align:left;padding:12px 13px;border-radius:10px;border:1px solid ${selectedCase?.id === e.id ? 'var(--v2-accent)' : 'var(--v2-line)'};background:${selectedCase?.id === e.id ? 'var(--v2-soft)' : 'var(--v2-surface)'};margin-bottom:8px;cursor:pointer;display:block">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px">
-                <span class="mono" style="font-size:11px;color:var(--v2-accent-ink)">${esc(e.id)}</span>
-                <span class="v2-status-pill ${e.status === 'completed' ? 'is-good' : e.status === 'failed' ? 'is-bad' : 'is-warn'}" style="font-size:10.5px;padding:2px 7px"><i class="v2-dot"></i>${esc(e.status)}</span>
-              </div>
-              <div style="font-size:13px;font-weight:600;color:var(--v2-ink);line-height:1.38">${esc(e.title)}</div>
-              <div class="muted" style="font-size:11.5px;margin-top:5px">${(e.workstreams || []).length} workstreams · ${(e.citations || []).length} citations · ${(e.codeFilesInspected || []).length} files</div>
-            </button>
-          `).join('') : '<div class="muted" style="font-size:12.5px;padding:10px">No consulting cases yet.</div>'}
+        <div id="case-list-pane">
+          ${renderCasesListHtml(engagements, selectedCase)}
         </div>
 
         <div id="case-detail-pane">
@@ -454,13 +520,7 @@
     if (selectedCase) bindCaseDetailHandlers(container, selectedCase, personas);
 
     if (hasRunning) {
-      pollTimer = setInterval(async () => {
-        if (!document.getElementById('case-detail-pane')) { stopPolling(); return; }
-        const pid = activeProjectId();
-        const pq = pid ? `?projectId=${encodeURIComponent(pid)}` : '';
-        const fresh = await fetch(`/api/consultancy/engagements${pq}`).then((r) => r.json()).catch(() => null);
-        if (fresh?.engagements) renderCasesWorkspace(container, roster, fresh.engagements);
-      }, 3500);
+      scheduleCasesPoll(container, roster);
     }
   }
 
@@ -545,7 +605,8 @@
   function renderCasePaneBody(c, personas = []) {
     if (activeCasePane === 'deck') {
       if (!c.deckUrl) return '<div class="muted" style="padding:18px;font-size:13.5px">Interactive Slide Deck is being generated in Stage 5...</div>';
-      return `<iframe src="${esc(c.deckUrl)}" style="width:100%;height:580px;border:1px solid var(--v2-line);border-radius:10px;background:#fff"></iframe>`;
+      const deckKey = `${c.deckUrl}#v${c.version || 1}`;
+      return `<iframe src="${esc(c.deckUrl)}" data-deck-url="${esc(deckKey)}" style="width:100%;height:580px;border:1px solid var(--v2-line);border-radius:10px;background:#fff"></iframe>`;
     }
     if (activeCasePane === 'bake') {
       if (!c.redTeamCritique) return '<div class="muted" style="padding:16px;font-size:13.5px">Waiting for Stage 3 Cross-Provider Red-Team "Bake" critique...</div>';

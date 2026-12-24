@@ -113,10 +113,14 @@
   function setFloor(role, { triggerReply = false, prompt = '' } = {}) {
     if (!sessions[role]) return;
     activeFloorRole = role;
-    // Gate all peer AI sessions so only the active floor speaker responds automatically (zero cross-talk!)
+    // Gate peer AI sessions so only the active floor speaker responds automatically (zero cross-talk!)
     for (const [r, s] of Object.entries(sessions)) {
-      if (!s.dc || s.dc.readyState !== 'open') continue;
       const isMe = r === role;
+      if (s.protocol === 'gpt-live') {
+        if (s.micTrack) s.micTrack.enabled = isMe;
+        continue;
+      }
+      if (!s.dc || s.dc.readyState !== 'open') continue;
       s.dc.send(JSON.stringify({
         type: 'session.update',
         session: {
@@ -132,7 +136,7 @@
       }
     }
     const target = sessions[role];
-    if (triggerReply && target.dc?.readyState === 'open') {
+    if (triggerReply && target.dc?.readyState === 'open' && target.protocol !== 'gpt-live') {
       if (prompt) {
         target.dc.send(JSON.stringify({
           type: 'conversation.item.create',
@@ -154,6 +158,7 @@
     const label = ROLE_META[fromRole]?.short || fromRole;
     for (const [r, s] of Object.entries(sessions)) {
       if (r === fromRole || !s.dc || s.dc.readyState !== 'open') continue;
+      if (s.protocol === 'gpt-live') continue;
       s.dc.send(JSON.stringify({
         type: 'conversation.item.create',
         item: {
@@ -168,6 +173,8 @@
   function sendScreenSnapshotToAgents() {
     const vid = document.getElementById('live-screen-video');
     if (!vid || !vid.videoWidth || !vid.videoHeight) return;
+    const realtimeSessions = Object.values(sessions).filter((s) => s.protocol !== 'gpt-live' && s.dc && s.dc.readyState === 'open');
+    if (!realtimeSessions.length) return;
     try {
       const c = document.createElement('canvas');
       const maxW = 960;
@@ -177,8 +184,7 @@
       const ctx = c.getContext('2d');
       ctx.drawImage(vid, 0, 0, c.width, c.height);
       const dataUrl = c.toDataURL('image/jpeg', 0.65);
-      for (const s of Object.values(sessions)) {
-        if (!s.dc || s.dc.readyState !== 'open') continue;
+      for (const s of realtimeSessions) {
         s.dc.send(JSON.stringify({
           type: 'conversation.item.create',
           item: {
@@ -189,6 +195,14 @@
         }));
       }
     } catch { /* ignore snapshot failure */ }
+  }
+
+  async function bindNativeScreenVideoTrack(videoTrack) {
+    for (const s of Object.values(sessions)) {
+      if (s.videoSender) {
+        try { await s.videoSender.replaceTrack(videoTrack || null); } catch { /* non-fatal */ }
+      }
+    }
   }
 
   async function renderAgentStage(ref, callout = '') {
@@ -238,7 +252,21 @@
     const pc = new RTCPeerConnection();
     const audioEl = document.createElement('audio');
     audioEl.autoplay = true;
-    const sessObj = { pc, dc: null, audioEl, role, voice: minted.voice || voice, sandbox, speaking: false };
+    const protocol = minted.protocol || 'realtime';
+    const sessObj = {
+      pc,
+      dc: null,
+      audioEl,
+      role,
+      voice: minted.voice || voice,
+      sandbox,
+      protocol,
+      speaking: false,
+      micTrack: null,
+      videoSender: null,
+      inBuf: '',
+      outBuf: '',
+    };
     sessions[role] = sessObj;
 
     pc.ontrack = (ev) => {
@@ -253,13 +281,36 @@
     };
 
     if (localMicStream) {
-      localMicStream.getAudioTracks().forEach((t) => pc.addTrack(t.clone(), localMicStream));
+      localMicStream.getAudioTracks().forEach((t) => {
+        const cloned = t.clone();
+        if (protocol === 'gpt-live' && roundtable && !isInitialFloor) {
+          cloned.enabled = false;
+        }
+        sessObj.micTrack = cloned;
+        pc.addTrack(cloned, localMicStream);
+      });
+    }
+
+    // Native full-duplex live video transceiver for GPT-Live-1.2 (streams screen share natively!)
+    if (minted.supportsNativeVideo || protocol === 'gpt-live') {
+      const vt = pc.addTransceiver('video', { direction: 'sendonly' });
+      sessObj.videoSender = vt.sender;
+      const existingScreenTrack = localScreenStream?.getVideoTracks?.()?.[0];
+      if (existingScreenTrack) {
+        try { await vt.sender.replaceTrack(existingScreenTrack); } catch { /* non-fatal */ }
+      }
     }
 
     const dc = pc.createDataChannel('oai-events');
     sessObj.dc = dc;
 
     dc.onopen = () => {
+      if (sessObj.protocol === 'gpt-live') {
+        // GPT-Live-1.2 session instructions, audio.output.voice & client delegation are configured at POST /openai/v1/live/sessions
+        appendLog(`${ROLE_META[role]?.short || role} ready (GPT-1.2 Live full-duplex voice + native screen vision + Deep Brain).`, 'ok');
+        updateFloorUI();
+        return;
+      }
       dc.send(JSON.stringify({
         type: 'session.update',
         session: {
@@ -293,6 +344,80 @@
         const speakerLabel = ROLE_META[role]?.short || role;
         const tone = role.includes('cpo') ? 'cpo' : 'cto';
 
+        // --- GPT-Live-1.2 Native Events ---
+        if (msg.type === 'session.started') {
+          updateFloorUI();
+          return;
+        }
+        if (msg.type === 'session.input_transcript.delta') {
+          sessObj.inBuf += String(msg.delta || msg.text || '');
+          return;
+        }
+        if (msg.type === 'session.input_transcript.done' || msg.type === 'session.input_transcript.completed') {
+          const text = String(msg.transcript || msg.text || sessObj.inBuf || '').trim();
+          sessObj.inBuf = '';
+          if (text && role === activeFloorRole) appendLog(text, 'info', 'You');
+          return;
+        }
+        if (msg.type === 'session.output_transcript.delta') {
+          sessObj.speaking = true;
+          sessObj.outBuf += String(msg.delta || msg.text || '');
+          updateFloorUI();
+          return;
+        }
+        if (msg.type === 'session.output_transcript.done' || msg.type === 'session.output_transcript.completed') {
+          const text = String(msg.transcript || msg.text || sessObj.outBuf || '').trim();
+          sessObj.outBuf = '';
+          sessObj.speaking = false;
+          updateFloorUI();
+          if (text) {
+            appendLog(text, tone, speakerLabel);
+            if (roundtable) relayPeerTranscript(role, text);
+          }
+          return;
+        }
+        if (msg.type === 'session.delegation.created') {
+          const delId = msg.delegation?.id || msg.delegation_id;
+          if (!delId) return;
+          try {
+            dc.send(JSON.stringify({ type: 'session.thinking.append', delegation_id: delId, content: '' }));
+          } catch {}
+          appendLog('Consulting Deep Brain (AI Brain + Codebase + Live Web)...', 'warn', speakerLabel);
+          try {
+            const delRes = await fetch(minted.delegateUrl || '/api/live/delegate', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                role,
+                sandbox,
+                goal,
+                caseId: attachedCaseId,
+                transcript: transcriptLines.slice(-14).join('\n'),
+                delegationContext: JSON.stringify(msg.delegation || {}),
+              }),
+            }).then((r) => r.json());
+            const commentary = String(delRes?.commentary || 'No additional evidence found; continue advising concisely.').slice(0, 1400);
+            if (delRes?.evidenceCounts) {
+              const ec = delRes.evidenceCounts;
+              appendLog(`Deep Brain (${delRes.backendModel || 'gpt-6.3-astra'}): ${ec.brainHits} memory · ${ec.codeFiles} code files · ${ec.webCitations} web citations`, 'ok', speakerLabel);
+            }
+            if (dc.readyState === 'open') {
+              dc.send(JSON.stringify({ type: 'session.commentary.append', delegation_id: delId, content: commentary }));
+            }
+          } catch (delErr) {
+            if (dc.readyState === 'open') {
+              dc.send(JSON.stringify({ type: 'session.commentary.append', delegation_id: delId, content: `Lookup note: ${delErr.message}` }));
+            }
+          }
+          return;
+        }
+        if (msg.type === 'error' || msg.type === 'session.error') {
+          const errMsg = msg.error?.message || msg.message || JSON.stringify(msg);
+          appendLog(`Voice stream notice: ${errMsg}`, 'warn', speakerLabel);
+          return;
+        }
+
+        // --- Legacy Realtime Events ---
         if (msg.type === 'response.created' || msg.type === 'output_audio_buffer.started') {
           sessObj.speaking = true;
           updateFloorUI();
@@ -303,7 +428,9 @@
           // Human barge-in! Cancel any AI currently speaking
           for (const s of Object.values(sessions)) {
             s.speaking = false;
-            try { s.dc?.send(JSON.stringify({ type: 'response.cancel' })); } catch {}
+            if (s.protocol !== 'gpt-live') {
+              try { s.dc?.send(JSON.stringify({ type: 'response.cancel' })); } catch {}
+            }
           }
           updateFloorUI();
         } else if (msg.type === 'conversation.item.input_audio_transcription.completed' && msg.transcript) {
@@ -373,6 +500,7 @@
       if (!proxyRes.ok || !proxyRes.sdpAnswer) {
         throw new Error(proxyRes.error || 'Voice signaling failed');
       }
+      if (proxyRes.protocol) sessObj.protocol = proxyRes.protocol;
       answerSdp = proxyRes.sdpAnswer;
     } else {
       const sdpRes = await fetch(minted.webrtcUrl, {
@@ -396,19 +524,26 @@
         const empty = document.getElementById('live-screen-empty');
         if (empty) empty.style.display = 'none';
       }
-      if (livekitRoom && localScreenStream.getVideoTracks()[0]) {
-        try { await livekitRoom.localParticipant.publishTrack(localScreenStream.getVideoTracks()[0], { name: 'ceo-screen' }); } catch {}
+      const videoTrack = localScreenStream.getVideoTracks()[0];
+      if (livekitRoom && videoTrack) {
+        try { await livekitRoom.localParticipant.publishTrack(videoTrack, { name: 'ceo-screen' }); } catch {}
+      }
+      if (videoTrack) {
+        await bindNativeScreenVideoTrack(videoTrack);
       }
       if (screenSnapshotTimer) clearInterval(screenSnapshotTimer);
       if (isInCall) {
         setTimeout(sendScreenSnapshotToAgents, 600);
         screenSnapshotTimer = setInterval(sendScreenSnapshotToAgents, 4500);
       }
-      localScreenStream.getVideoTracks()[0].onended = () => {
-        if (screenSnapshotTimer) { clearInterval(screenSnapshotTimer); screenSnapshotTimer = null; }
-        appendLog('Screen share stopped.', 'info');
-      };
-      appendLog('Screen share active — your advisors can now see your screen live.', 'ok');
+      if (videoTrack) {
+        videoTrack.onended = () => {
+          if (screenSnapshotTimer) { clearInterval(screenSnapshotTimer); screenSnapshotTimer = null; }
+          bindNativeScreenVideoTrack(null);
+          appendLog('Screen share stopped.', 'info');
+        };
+      }
+      appendLog('Screen share active — your advisors can now see your screen live in full-duplex video.', 'ok');
     } catch (err) {
       appendLog(`Screen share cancelled: ${err.message}`, 'warn');
     }

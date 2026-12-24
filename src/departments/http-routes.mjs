@@ -516,6 +516,12 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
         return sendJson(res, out.ok ? 200 : (out.httpStatus || 502), out);
       }
 
+      if (req.method === 'POST' && pathname === '/api/live/delegate') {
+        const body = await readJsonBody(req, 524288);
+        const out = await liveProvider.handleLiveDelegation(body || {});
+        return sendJson(res, 200, out);
+      }
+
       if (req.method === 'POST' && pathname === '/api/live/tool-call') {
         const body = await readJsonBody(req, 524288);
         const result = await liveProvider.executeToolCall({ name: body.name, args: body.args || {}, sandbox: Boolean(body.sandbox) });

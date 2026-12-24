@@ -668,3 +668,90 @@ test('Build 1 & 2 & 3: Bi-Temporal AI Brain, Workloom Meet LiveKit Bridge, Dual-
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('Regression: consultancy.js prevents exponential poll storms & gpt-live-1.2 uses /openai/v1/live/sessions JSON + client delegation', async () => {
+  // 1. Regression guard for Bug 1: consultancy.js must NOT use setInterval in renderCasesWorkspace (caused 2^n poll storm & ERR_INSUFFICIENT_RESOURCES)
+  const consultSrc = fs.readFileSync(path.resolve(import.meta.dirname, '..', 'src', 'studio', 'public', 'consultancy.js'), 'utf8');
+  assert.ok(!/setInterval\s*\(/.test(consultSrc), 'consultancy.js must use single-flight setTimeout, never setInterval');
+  assert.match(consultSrc, /function renderCasesWorkspace\([^)]*\)\s*\{\s*stopPolling\(\);/);
+  assert.match(consultSrc, /data-deck-url=/, 'Slide deck iframe must preserve identity across unchanged poll ticks');
+
+  // 2. Regression guard for Bug 2: mock Azure Foundry enforcing real gpt-live-1.2 contract
+  const http = await import('node:http');
+  let capturedPath = null;
+  let capturedBody = null;
+  const mockFoundry = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    req.on('end', () => {
+      capturedPath = req.url;
+      if (req.url.startsWith('/voice-live/realtime/calls') && req.url.includes('gpt-live-1.2')) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: { code: 'invalid_model', message: 'Model gpt-live-1.2 is a GPT Live model; connect to /voice-live/live/sessions instead.' } }));
+        return;
+      }
+      if (req.method === 'POST' && req.url === '/openai/v1/live/sessions') {
+        const body = JSON.parse(raw);
+        capturedBody = body;
+        // Enforce Azure Foundry strict schema (reject unknown session.voice / session.tools)
+        if (body.session?.voice !== undefined || body.session?.tools !== undefined) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: { code: 'unknown_parameter', message: 'Unknown parameter on session' } }));
+          return;
+        }
+        assert.equal(body.session?.model, 'gpt-live-1.2');
+        assert.equal(body.session?.audio?.output?.voice, 'coral');
+        assert.equal(body.session?.delegation?.type, 'client');
+        assert.equal(body.transport?.type, 'webrtc');
+        assert.ok(String(body.transport?.sdp || '').startsWith('v=0'));
+        res.writeHead(201, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          session: { id: 'live_mock_session_01' },
+          transport: { type: 'webrtc', sdp: 'v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\n' },
+        }));
+        return;
+      }
+      res.writeHead(404);
+      res.end('Not found');
+    });
+  });
+
+  await new Promise((r) => mockFoundry.listen(0, '127.0.0.1', r));
+  const fPort = mockFoundry.address().port;
+  const prevEp = process.env.AZURE_FOUNDRY_ENDPOINT;
+  const prevKey = process.env.AZURE_FOUNDRY_API_KEY;
+  process.env.AZURE_FOUNDRY_ENDPOINT = `http://127.0.0.1:${fPort}`;
+  process.env.AZURE_FOUNDRY_API_KEY = 'test-key';
+
+  const tmp = makeTmpDir('wrkl-live-reg-');
+  try {
+    const { createLiveProvider } = await import('../src/departments/live-provider.mjs');
+    const lp = createLiveProvider({
+      config: { liveProvider: { provider: 'azure-foundry', azureFoundry: { endpoint: `http://127.0.0.1:${fPort}`, authMode: 'api-key', model: 'gpt-live-1.2' } } },
+      repoDir: tmp,
+    });
+    const out = await lp.proxyWebRtcOffer({
+      sdp: 'v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n',
+      role: 'consultant_cpo',
+      goal: 'Audit onboarding',
+      roundtable: true,
+    });
+    assert.equal(out.ok, true, `Expected ok:true, got ${JSON.stringify(out)}`);
+    assert.equal(capturedPath, '/openai/v1/live/sessions');
+    assert.equal(out.protocol, 'gpt-live');
+    assert.equal(out.supportsNativeVideo, true);
+    assert.equal(out.sessionId, 'live_mock_session_01');
+    assert.match(out.sdpAnswer, /^v=0/);
+    assert.equal(capturedBody.session.audio.output.voice, 'coral');
+
+    // Delegation endpoint works cleanly even offline (local-brain-summary fallback)
+    const del = await lp.handleLiveDelegation({ role: 'consultant_cpo', sandbox: true, goal: 'Audit onboarding', transcript: 'CEO: What is our pricing model?' });
+    assert.equal(del.ok, true);
+    assert.ok(typeof del.commentary === 'string' && del.commentary.length > 0);
+  } finally {
+    if (prevEp === undefined) delete process.env.AZURE_FOUNDRY_ENDPOINT; else process.env.AZURE_FOUNDRY_ENDPOINT = prevEp;
+    if (prevKey === undefined) delete process.env.AZURE_FOUNDRY_API_KEY; else process.env.AZURE_FOUNDRY_API_KEY = prevKey;
+    mockFoundry.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
