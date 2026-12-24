@@ -211,6 +211,7 @@ test('Studio HTTP Server: demo mode serves /api/health, /api/memory, owner-locke
       const health = await healthRes.json();
       assert.equal(health.ok, true);
       assert.equal(health.demoMode, true);
+      assert.equal(health.pushNotifier?.mode, 'push-on-mail (0 tokens when idle)');
 
       const memRes = await fetch(`${baseUrl}/api/memory`);
       assert.equal(memRes.status, 200);

@@ -12,6 +12,7 @@ import { createWorkerSupervisor } from './workers.mjs';
 import { createOwnerAlerter } from './owner-alert.mjs';
 import { createVirtualKeyProxy } from './vkey-proxy.mjs';
 import { createCommentaryEngine } from './commentary.mjs';
+import { createCtoNotifier } from './cto-notifier.mjs';
 import { createDepartmentRoutes } from '../departments/http-routes.mjs';
 
 const PUBLIC_DIR = resolve(fileURLToPath(new URL('./public', import.meta.url)));
@@ -63,6 +64,7 @@ export function startStudioServer({ config, demoMode = false } = {}) {
     powMediaDir: powMediaRoot,
     artifactsDir: config.artifactsDir,
   });
+  const ctoNotifier = createCtoNotifier({ mcpPlane });
   const deptRoutes = createDepartmentRoutes({ config, mcpPlane, repoDir: config.repoDir, artifactsDir: config.artifactsDir });
 
   const alerter = createOwnerAlerter({ dataDir: config.dataDir });
@@ -129,7 +131,7 @@ export function startStudioServer({ config, demoMode = false } = {}) {
       if (await deptRoutes.handle(req, res, pathname, url, readJsonBody)) return;
 
       if (req.method === 'GET' && pathname === '/api/health') {
-        return sendJson(res, 200, { ok: true, service: 'wrkl', demoMode, mcp: '/mcp', port: config.port });
+        return sendJson(res, 200, { ok: true, service: 'wrkl', demoMode, mcp: '/mcp', port: config.port, pushNotifier: ctoNotifier.status() });
       }
 
       if (req.method === 'POST' && pathname === '/mcp') {
@@ -341,6 +343,7 @@ export function startStudioServer({ config, demoMode = false } = {}) {
         url: `http://${config.host}:${server.address()?.port || config.port}`,
         close: () => {
           clearInterval(pruneTimer);
+          ctoNotifier.stop();
           workerSupervisor.stopAll();
           for (const c of sseClients) try { c.end(); } catch {}
           server.closeAllConnections?.();
