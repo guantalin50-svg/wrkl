@@ -336,13 +336,214 @@ body.v2-console .mobile-nav .m-tab.active {
 /* v2-mobile-final */
 @media (max-width: 960px) {
   body.v2-console .topbar .brand-name span,
-  body.v2-console .topbar .v2-live-pill { display: none !important; }
+  body.v2-console .topbar .v2-live-pill,
+  body.v2-console .topbar .v2-sse-pill { display: none !important; }
   body.v2-console .topbar .brand-name { white-space: nowrap !important; font-size: 15px !important; }
   body.v2-console .mobile-nav {
     display: flex !important;
     grid-template-columns: none !important;
     flex-direction: row !important;
+    justify-content: space-around !important;
     align-items: center !important;
-    height: 54px !important;
+    height: 56px !important;
   }
+}
+
+/* v2.1 — Simplified 3-Door Home, Calm 5-Item Rail, Breadcrumb Bars & Roundtable Speaker Cards */
+.v2-view-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  background: var(--v2-surface);
+  border: 1px solid var(--v2-line);
+  border-radius: 12px;
+}
+.v2-seg {
+  display: inline-flex;
+  background: var(--v2-sunken);
+  border: 1px solid var(--v2-line);
+  border-radius: 9px;
+  padding: 3px;
+  gap: 3px;
+}
+.v2-seg-btn {
+  border: 0;
+  background: transparent;
+  color: var(--v2-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 6px 12px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: all 140ms var(--v2-ease);
+}
+.v2-seg-btn:hover { color: var(--v2-ink); }
+.v2-seg-btn.active {
+  background: var(--v2-surface);
+  color: var(--v2-ink);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+.v2-pill-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: var(--v2-good-bg);
+  color: var(--v2-good);
+}
+.v2-pill-live::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--v2-good);
+}
+.v2-home-hero {
+  background: var(--v2-surface);
+  border: 1px solid var(--v2-line);
+  border-radius: 14px;
+  padding: 20px 22px;
+  margin-bottom: 16px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.v2-doors-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.v2-door-card {
+  background: var(--v2-surface);
+  border: 1px solid var(--v2-line);
+  border-radius: 14px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  transition: border-color 160ms var(--v2-ease), box-shadow 160ms var(--v2-ease), transform 160ms var(--v2-ease);
+}
+.v2-door-card:hover {
+  border-color: var(--v2-line-strong);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+  transform: translateY(-1px);
+}
+.v2-door-card.is-primary {
+  border-color: rgba(68, 80, 190, 0.28);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--v2-accent-soft) 45%, var(--v2-surface)) 0%, var(--v2-surface) 58%);
+}
+.v2-door-badge {
+  display: inline-flex;
+  align-self: flex-start;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--v2-sunken);
+  color: var(--v2-muted);
+}
+.v2-door-card.is-primary .v2-door-badge {
+  background: var(--v2-accent-soft);
+  color: var(--v2-accent-ink);
+}
+.v2-door-title {
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--v2-ink);
+  margin: 0;
+}
+.v2-door-desc {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--v2-muted);
+  margin: 0;
+  flex: 1;
+}
+.v2-door-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+.v2-door-row {
+  display: flex;
+  gap: 8px;
+}
+.v2-door-row > button { flex: 1; }
+.v2-format-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.v2-format-card {
+  text-align: left;
+  padding: 13px 14px;
+  border-radius: 11px;
+  border: 1px solid var(--v2-line);
+  background: var(--v2-sunken);
+  cursor: pointer;
+  transition: all 140ms var(--v2-ease);
+}
+.v2-format-card:hover { border-color: var(--v2-line-strong); background: var(--v2-surface); }
+.v2-format-card.active {
+  background: var(--v2-surface);
+  border-color: var(--v2-accent);
+  box-shadow: 0 0 0 2px var(--v2-accent-soft);
+}
+.v2-format-title {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--v2-ink);
+  margin-bottom: 4px;
+}
+.v2-speakers-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+}
+.v2-speaker-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 13px;
+  border-radius: 11px;
+  border: 1px solid var(--v2-line);
+  background: var(--v2-sunken);
+  transition: all 160ms var(--v2-ease);
+}
+.v2-speaker-card.has-floor {
+  background: var(--v2-surface);
+  border-color: var(--v2-accent);
+}
+.v2-speaker-card.is-speaking {
+  box-shadow: 0 0 0 3px var(--v2-accent-soft);
+}
+.v2-speaker-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.v2-stage-callout {
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--v2-accent-soft);
+  color: var(--v2-accent-ink);
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+@media (max-width: 960px) {
+  .v2-doors-grid, .v2-format-grid, .v2-grid-call-inputs { grid-template-columns: 1fr !important; }
 }

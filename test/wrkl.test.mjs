@@ -484,6 +484,72 @@ test('Build 1 & 2 & 3: Bi-Temporal AI Brain, Workloom Meet LiveKit Bridge, Dual-
     assert.match(indexHtml, /id="view-brain"/);
     assert.equal((await fetch(`${srv.url}/console-v2.css`)).status, 200);
     assert.equal((await fetch(`${srv.url}/console-v2.js`)).status, 200);
+
+    // 5. External Consultant Sandbox (Read-Only) + Joint Roundtable (CPO coral + CTO verse) + Memo Promotion
+    assert.equal(liveSt.consultantSandboxEnabled, true);
+    assert.equal(liveSt.jointRoundtableEnabled, true);
+    assert.equal(liveSt.roleVoices.consultant_cpo, 'coral');
+    assert.equal(liveSt.roleVoices.consultant_cto, 'verse');
+    assert.ok(liveSt.consultantTools.includes('hand_off_floor'));
+    assert.ok(liveSt.consultantTools.includes('save_consultation_note'));
+    assert.ok(!liveSt.consultantTools.includes('wl_story_create'), 'Consultant sandbox must NOT expose write tools');
+
+    // Sandbox server-side guardrail blocks write tools even if forced
+    const blocked = await fetch(`${srv.url}/api/live/tool-call`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'wl_decision_add', sandbox: true, args: { title: 'Should fail', decision: 'Blocked' } }),
+    }).then((r) => r.json());
+    assert.equal(blocked.result.ok, false);
+    assert.equal(blocked.result.sandboxBlocked, true);
+
+    // Sandbox save_consultation_note & hand_off_floor succeed cleanly
+    const noteRes = await fetch(`${srv.url}/api/live/tool-call`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'save_consultation_note', sandbox: true, args: { category: 'option', author: 'consultant_cpo', note: 'Use 3-door Home screen.' } }),
+    }).then((r) => r.json());
+    assert.equal(noteRes.result.ok, true);
+    assert.equal(noteRes.result.sandboxOnly, true);
+
+    const floorRes = await fetch(`${srv.url}/api/live/tool-call`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'hand_off_floor', sandbox: true, args: { to: 'consultant_cto', prompt: 'Is this feasible?' } }),
+    }).then((r) => r.json());
+    assert.equal(floorRes.result.floorAction, 'hand_off_floor');
+
+    // LiveKit join-room endpoint returns zero developer env-var jargon
+    const jr = await fetch(`${srv.url}/api/meet/join-room`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'consult', roles: ['consultant_cpo', 'consultant_cto'], goal: 'Simplify dashboard' }),
+    }).then((r) => r.json());
+    assert.equal(jr.ok, true);
+    assert.equal(jr.roundtable, true);
+    assert.ok(!String(jr.reason || '').includes('departments.env'), 'Must never leak internal env file jargon');
+
+    // Private Consultation Memo -> Promote to Fast-Track Story -> Delete
+    const memoRes = await fetch(`${srv.url}/api/consultations/memo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Dashboard Simplification Options',
+        roles: ['consultant_cpo', 'consultant_cto'],
+        goal: 'Make entry and exit obvious',
+        notes: [{ category: 'recommendation', author: 'consultant_cpo', note: '3-Door Home + 5-item sidebar' }],
+      }),
+    }).then((r) => r.json());
+    assert.equal(memoRes.ok, true);
+    assert.equal(memoRes.memo.status, 'sandbox');
+
+    const promRes = await fetch(`${srv.url}/api/consultations/${memoRes.memo.id}/promote`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ target: 'fast_track_story' }),
+    }).then((r) => r.json());
+    assert.equal(promRes.ok, true);
+    assert.equal(promRes.memo.status, 'promoted');
   } finally {
     await srv.close();
     fs.rmSync(tmp, { recursive: true, force: true });

@@ -3,6 +3,7 @@
  * Mounted cleanly by BOTH open-source `wrkl` Studio and internal Workloom Studio.
  */
 import { existsSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { extname, join, resolve } from 'node:path';
 import { readRepoContracts, resolveArtifactsDir } from './artifacts.mjs';
 import { runCompetitorCapture } from './researcher.mjs';
@@ -37,9 +38,23 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
   const designProvider = createDesignProvider({ config, repoDir: effectiveRepoDir, artifactsDir: effectiveArtifactsDir });
   const aiBrain = mcpPlane._aiBrain || (mcpPlane._aiBrain = createAiBrain({ dataDir: mcpPlane.dataDir, mcpPlane, repoDir: effectiveRepoDir }));
   try { aiBrain.syncFromWorkspace(); } catch {}
-  const meetBridge = mcpPlane._meetBridge || (mcpPlane._meetBridge = createMeetBridge({ mcpPlane }));
-  const liveProvider = createLiveProvider({ config, repoDir: effectiveRepoDir, mcpPlane, aiBrain, webSearchFn: webSearch });
   const cpoRunner = createCpoRunner({ mcpPlane, repoDir: effectiveRepoDir, artifactsDir: effectiveArtifactsDir });
+  const meetBridge = mcpPlane._meetBridge || (mcpPlane._meetBridge = createMeetBridge({ mcpPlane, dataDir: mcpPlane.dataDir, aiBrain, cpoRunner }));
+  const liveProvider = createLiveProvider({ config, repoDir: effectiveRepoDir, mcpPlane, aiBrain, webSearchFn: webSearch });
+
+  function resolveLiveKitClientBundle() {
+    const candidates = [
+      process.env.WRKL_LIVEKIT_CLIENT_JS || '',
+      join(effectiveRepoDir, 'node_modules', 'livekit-client', 'dist', 'livekit-client.umd.js'),
+    ].filter(Boolean);
+    for (const c of candidates) {
+      if (existsSync(c)) return c;
+    }
+    try {
+      const req = createRequire(import.meta.url);
+      return req.resolve('livekit-client/dist/livekit-client.umd.js');
+    } catch { return null; }
+  }
 
   return {
     designProvider,
@@ -247,6 +262,45 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
         const out = meetBridge.mintMeetParticipant({ roomName: body.roomName || ('wrkl-' + Date.now()), role: body.role || 'cpo', participantName: body.participantName || null });
         return sendJson(res, 200, out);
       }
+      if (req.method === 'POST' && pathname === '/api/meet/join-room') {
+        const body = await readJsonBody(req, 65536);
+        const out = meetBridge.createLiveRoom({
+          mode: body.mode || 'consult',
+          roles: Array.isArray(body.roles) && body.roles.length ? body.roles : [body.role || 'consultant_cpo'],
+          goal: body.goal || '',
+          roomName: body.roomName || null,
+        });
+        return sendJson(res, 200, out);
+      }
+      if (req.method === 'GET' && pathname === '/vendor/livekit-client.umd.js') {
+        const bundle = resolveLiveKitClientBundle();
+        if (!bundle) return sendJson(res, 404, { error: 'livekit-client bundle not installed on host' });
+        res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'private, max-age=3600' });
+        res.end(readFileSync(bundle));
+        return true;
+      }
+      if (req.method === 'GET' && pathname === '/api/consultations') {
+        return sendJson(res, 200, { ok: true, consultations: meetBridge.listConsultations() });
+      }
+      if (req.method === 'POST' && pathname === '/api/consultations/memo') {
+        const body = await readJsonBody(req, 524288);
+        const out = await meetBridge.saveConsultationMemo(body);
+        return sendJson(res, 200, out);
+      }
+      const promoteMatch = pathname.match(/^\/api\/consultations\/([A-Za-z0-9._-]+)\/promote$/);
+      if (req.method === 'POST' && promoteMatch) {
+        const body = await readJsonBody(req, 131072);
+        const out = await meetBridge.promoteConsultationMemo({
+          id: promoteMatch[1],
+          target: body.target || 'cpo_full_flow',
+          customGoal: body.customGoal || null,
+        });
+        return sendJson(res, out.ok ? 200 : 400, out);
+      }
+      const delConsultMatch = pathname.match(/^\/api\/consultations\/([A-Za-z0-9._-]+)$/);
+      if (req.method === 'DELETE' && delConsultMatch) {
+        return sendJson(res, 200, meetBridge.deleteConsultation(delConsultMatch[1]));
+      }
       if (req.method === 'POST' && pathname === '/api/memory/decisions') {
         const body = await readJsonBody(req, 65536);
         const out = mcpPlane.callTool('wl_decision_add', body);
@@ -357,11 +411,13 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
       if (req.method === 'POST' && pathname === '/api/live/session') {
         const body = await readJsonBody(req, 262144);
         const minted = await liveProvider.mintSession({
-          role: body.role || 'product_manager',
+          role: body.role || 'consultant_cpo',
           lane: body.lane || 'full_prd_design',
           artifactId: body.artifactId || null,
           goal: body.goal || '',
           provider: body.provider || null,
+          roundtable: Boolean(body.roundtable),
+          voice: body.voice || null,
         });
         return sendJson(res, 200, minted);
       }
@@ -374,7 +430,7 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
 
       if (req.method === 'POST' && pathname === '/api/live/tool-call') {
         const body = await readJsonBody(req, 524288);
-        const result = await liveProvider.executeToolCall({ name: body.name, args: body.args || {} });
+        const result = await liveProvider.executeToolCall({ name: body.name, args: body.args || {}, sandbox: Boolean(body.sandbox) });
         return sendJson(res, 200, { ok: true, name: body.name, result });
       }
 

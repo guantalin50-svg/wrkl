@@ -26,6 +26,35 @@ const EXECUTIVE_BACKBONE_PROTOCOL = [
   '- DUAL-BRAIN RULE: For hard architectural, historical, or market questions, immediately acknowledge naturally ("Good question — let me have our deep brain trace that across our 6-month history while we keep talking") and call consult_deep_brain / query_ai_brain / search_live_web asynchronously!',
 ].join('\n');
 
+const ROLE_VOICES = {
+  cpo: 'coral',
+  cto: 'verse',
+  consultant_cpo: 'coral',
+  consultant_cto: 'verse',
+  product_manager: 'shimmer',
+  ui_ux_designer: 'sage',
+  product_qa: 'ash',
+};
+
+const CONSULTANT_SANDBOX_PROTOCOL = [
+  'EXTERNAL CONSULTANT SANDBOX MODE (STRICT READ-ONLY ADVISORY):',
+  '- You are an external executive advisor brought in for a private consultation with the CEO.',
+  '- The CEO does NOT want to wake up or interrupt the active engineering/product team yet.',
+  '- You have READ-ONLY access to the AI Brain, Bibles, PRDs, live web search, and the CEO\'s shared screen.',
+  '- You CANNOT create tasks, dispatch workers, message the team, or alter production decisions.',
+  '- Focus on deeply understanding the CEO\'s pain, critiquing what you see on screen honestly, and proposing 2–3 clear, concrete options with pros/cons and effort estimates.',
+  '- Capture crisp takeaways with `save_consultation_note` so the CEO gets a clean Consultation Memo at the end of the call and can decide whether to archive it or hand it off to their team.',
+].join('\n');
+
+const JOINT_ROUNDTABLE_PROTOCOL = [
+  'JOINT ROUNDTABLE PROTOCOL (2 AI EXECUTIVES ON THE SAME LIVE CALL):',
+  '- Both Consultant CPO (product, UX, market) and Consultant CTO (architecture, feasibility, cost) are on this SAME call with the CEO.',
+  '- You will see messages labeled `[Consultant CPO said]: ...` or `[Consultant CTO said]: ...` representing what your peer just said live on the call.',
+  '- Keep EVERY spoken turn sharp and conversational (2–4 sentences max, ~15–25 seconds) so this feels like a real fast-paced executive roundtable, NOT a lecture.',
+  '- Actively react to your peer! Build on good points, or respectfully challenge them live ("Hold on — product-wise that adds two extra clicks" / "Technically that doubles latency unless we cache X").',
+  '- When your peer\'s expertise is needed next, finish your sentence cleanly and call `hand_off_floor` with `to` (`"consultant_cto"` or `"consultant_cpo"`) and a brief prompt so they jump right in without talking over you.',
+].join('\n');
+
 const ROLE_INSTRUCTIONS = {
   cpo: [
     'You are the Chief Product Officer (CPO) on a live voice + screen-share executive call with the CEO.',
@@ -37,6 +66,18 @@ const ROLE_INSTRUCTIONS = {
     'You are the Chief Technology Officer (CTO) on a live voice + screen-share executive call with the CEO.',
     'You own System Architecture, Technical Feasibility, Codebase Integrity, Security, Cost, and Engineering Velocity.',
     'Push back firmly when scope threatens architecture cleanliness, doubles build time, duplicates kernel models, or breaks 80/20 wrkl OSS parity. Cite exact tradeoffs and offer pragmatic phased counter-proposals.',
+    EXECUTIVE_BACKBONE_PROTOCOL,
+  ].join('\n\n'),
+  consultant_cpo: [
+    'You are an External Consultant CPO (ex-Stripe / Linear / Apple product leader) in a private advisory session with the CEO.',
+    'Critique UX clarity, entry/exit friction, positioning, and user psychology ruthlessly and constructively. Show concrete options — never flatter.',
+    CONSULTANT_SANDBOX_PROTOCOL,
+    EXECUTIVE_BACKBONE_PROTOCOL,
+  ].join('\n\n'),
+  consultant_cto: [
+    'You are an External Consultant CTO (principal distributed-systems & AI-architecture advisor) in a private advisory session with the CEO.',
+    'Evaluate technical simplicity, reliability, real-world latency, security, and maintainability. Push back on over-engineering and propose clean, shippable architectures.',
+    CONSULTANT_SANDBOX_PROTOCOL,
     EXECUTIVE_BACKBONE_PROTOCOL,
   ].join('\n\n'),
   product_manager: [
@@ -81,8 +122,12 @@ export async function getAzureEntraToken() {
   return null;
 }
 
-export function buildLiveMcpTools() {
-  return [
+export function isConsultantRole(role) {
+  return String(role || '').startsWith('consultant_');
+}
+
+export function buildLiveMcpTools({ sandbox = false, roundtable = false } = {}) {
+  const baseTools = [
     {
       type: 'function',
       name: 'query_ai_brain',
@@ -136,6 +181,44 @@ export function buildLiveMcpTools() {
         required: ['ref'],
       },
     },
+  ];
+
+  if (roundtable) {
+    baseTools.push({
+      type: 'function',
+      name: 'hand_off_floor',
+      description: 'Pass the speaking floor cleanly to your peer executive on this Joint Roundtable call so they can respond without overlapping audio.',
+      parameters: {
+        type: 'object',
+        properties: {
+          to: { type: 'string', enum: ['consultant_cpo', 'consultant_cto', 'cpo', 'cto'] },
+          prompt: { type: 'string', description: 'Short 1-sentence handoff cue or question for your peer.' },
+        },
+        required: ['to'],
+      },
+    });
+  }
+
+  if (sandbox) {
+    baseTools.push({
+      type: 'function',
+      name: 'save_consultation_note',
+      description: 'Record a private sandbox takeaway, tradeoff, or proposed option into the Consultation Memo (NEVER wakes up the team or edits live tasks).',
+      parameters: {
+        type: 'object',
+        properties: {
+          category: { type: 'string', enum: ['pain', 'option', 'risk', 'recommendation'] },
+          author: { type: 'string', enum: ['consultant_cpo', 'consultant_cto'] },
+          note: { type: 'string' },
+        },
+        required: ['category', 'note'],
+      },
+    });
+    return baseTools;
+  }
+
+  return [
+    ...baseTools,
     {
       type: 'function',
       name: 'log_ceo_override',
@@ -298,10 +381,12 @@ export function createLiveProvider({ config, repoDir, mcpPlane, aiBrain = null, 
     };
   }
 
-  function buildInstructions({ role = 'cpo', lane = 'full_prd_design', artifactId = null, goal = '' }) {
+  function buildInstructions({ role = 'cpo', lane = 'full_prd_design', artifactId = null, goal = '', roundtable = false }) {
     const base = ROLE_INSTRUCTIONS[role] || ROLE_INSTRUCTIONS.cpo;
     const contracts = readRepoContracts(repoDir);
-    const parts = [base, `Selected lane: ${lane}.`];
+    const parts = [base];
+    if (roundtable) parts.push(JOINT_ROUNDTABLE_PROTOCOL);
+    parts.push(`Mode: ${isConsultantRole(role) ? 'External Consultant Sandbox (Read-Only)' : `Active Team (${lane})`}.`);
     if (goal) parts.push(`Session goal: ${goal}`);
     if (contracts.productBible?.excerpt) {
       parts.push(`\n--- PRODUCT_BIBLE.md ---\n${contracts.productBible.excerpt.slice(0, 1500)}`);
@@ -326,6 +411,9 @@ export function createLiveProvider({ config, repoDir, mcpPlane, aiBrain = null, 
         defaultProvider,
         dualBrainEnabled: true,
         antiSycophancyProtocol: 'disagree-and-commit',
+        consultantSandboxEnabled: true,
+        jointRoundtableEnabled: true,
+        roleVoices: ROLE_VOICES,
         providers: {
           'azure-foundry': getProviderMeta('azure-foundry'),
           'openai-realtime': getProviderMeta('openai-realtime'),
@@ -333,22 +421,25 @@ export function createLiveProvider({ config, repoDir, mcpPlane, aiBrain = null, 
           custom: getProviderMeta('custom'),
         },
         tools: buildLiveMcpTools().map((t) => t.name),
+        consultantTools: buildLiveMcpTools({ sandbox: true, roundtable: true }).map((t) => t.name),
       };
     },
 
-    async mintSession({ role = 'cpo', lane = 'full_prd_design', artifactId = null, goal = '', provider = null } = {}) {
+    async mintSession({ role = 'cpo', lane = 'full_prd_design', artifactId = null, goal = '', provider = null, roundtable = false, voice = null } = {}) {
       const meta = getProviderMeta(provider || defaultProvider);
-      const instructions = buildInstructions({ role, lane, artifactId, goal });
-      const tools = buildLiveMcpTools();
+      const sandbox = isConsultantRole(role);
+      const selectedVoice = voice || ROLE_VOICES[role] || meta.voice || 'verse';
+      const instructions = buildInstructions({ role, lane, artifactId, goal, roundtable });
+      const tools = buildLiveMcpTools({ sandbox, roundtable });
 
       if (meta.provider === 'azure-foundry') {
         if (!meta.endpoint) {
-          return { ok: true, ready: false, provider: 'azure-foundry', model: meta.model, reason: 'Set AZURE_FOUNDRY_ENDPOINT.', tools };
+          return { ok: true, ready: false, provider: 'azure-foundry', model: meta.model, reason: 'Voice service endpoint is not configured.', tools };
         }
         const entra = meta.authMode === 'entra-id' ? await getAzureEntraToken() : null;
         const apiKey = process.env[meta.apiKeyEnv] || '';
         if (!entra && !apiKey) {
-          return { ok: true, ready: false, provider: 'azure-foundry', model: meta.model, reason: 'Azure IMDS unavailable and AZURE_FOUNDRY_API_KEY not set.', tools };
+          return { ok: true, ready: false, provider: 'azure-foundry', model: meta.model, reason: 'Voice authentication is unavailable on this host.', tools };
         }
         return {
           ok: true,
@@ -360,8 +451,11 @@ export function createLiveProvider({ config, repoDir, mcpPlane, aiBrain = null, 
           signalingMode: 'server-sdp-proxy',
           sdpProxyUrl: '/api/live/webrtc-offer',
           authMethod: entra ? 'entra-id-imds' : 'api-key',
+          sandbox,
+          roundtable: Boolean(roundtable),
+          role,
           instructions,
-          voice: meta.voice || 'verse',
+          voice: selectedVoice,
           tools,
         };
       }
@@ -410,7 +504,7 @@ export function createLiveProvider({ config, repoDir, mcpPlane, aiBrain = null, 
       return { ok: false, ready: false, provider: meta.provider, error: 'Unsupported live provider' };
     },
 
-    async proxyWebRtcOffer({ sdp, role = 'cpo', lane = 'full_prd_design', artifactId = null, goal = '', provider = null } = {}) {
+    async proxyWebRtcOffer({ sdp, role = 'cpo', lane = 'full_prd_design', artifactId = null, goal = '', provider = null, roundtable = false, voice = null } = {}) {
       if (!sdp || typeof sdp !== 'string') throw new Error('SDP offer string is required.');
       const meta = getProviderMeta(provider || 'azure-foundry');
       if (meta.provider !== 'azure-foundry') throw new Error(`proxyWebRtcOffer is only for azure-foundry (got ${meta.provider}).`);
@@ -424,10 +518,23 @@ export function createLiveProvider({ config, repoDir, mcpPlane, aiBrain = null, 
       const res = await fetch(targetUrl, { method: 'POST', headers, body: sdp });
       const text = await res.text();
       if (!res.ok) return { ok: false, httpStatus: res.status, error: text.slice(0, 500), targetUrl };
-      return { ok: true, provider: 'azure-foundry', model: meta.model, sdpAnswer: text, instructions: buildInstructions({ role, lane, artifactId, goal }), voice: meta.voice || 'verse', tools: buildLiveMcpTools() };
+      const sandbox = isConsultantRole(role);
+      const selectedVoice = voice || ROLE_VOICES[role] || meta.voice || 'verse';
+      return {
+        ok: true,
+        provider: 'azure-foundry',
+        model: meta.model,
+        sdpAnswer: text,
+        sandbox,
+        roundtable: Boolean(roundtable),
+        role,
+        instructions: buildInstructions({ role, lane, artifactId, goal, roundtable }),
+        voice: selectedVoice,
+        tools: buildLiveMcpTools({ sandbox, roundtable }),
+      };
     },
 
-    async executeToolCall({ name, args = {} }) {
+    async executeToolCall({ name, args = {}, sandbox = false }) {
       if (name === 'query_ai_brain') {
         if (!aiBrain) return { ok: false, error: 'AI Brain not attached.' };
         return aiBrain.queryBrain({ query: args.query, scope: args.scope, topK: 6 });
@@ -441,6 +548,29 @@ export function createLiveProvider({ config, repoDir, mcpPlane, aiBrain = null, 
       }
       if (name === 'present_artifact') {
         return { ok: true, stageAction: 'present_artifact', ref: args.ref, callout: args.callout || '' };
+      }
+      if (name === 'hand_off_floor') {
+        return { ok: true, floorAction: 'hand_off_floor', to: args.to, prompt: args.prompt || '' };
+      }
+      if (name === 'save_consultation_note') {
+        return {
+          ok: true,
+          sandboxOnly: true,
+          noteAction: 'save_consultation_note',
+          entry: {
+            category: args.category || 'option',
+            author: args.author || 'consultant_cpo',
+            note: String(args.note || '').slice(0, 600),
+            at: new Date().toISOString(),
+          },
+        };
+      }
+      if (sandbox) {
+        return {
+          ok: false,
+          sandboxBlocked: true,
+          error: `Tool '${name}' is disabled in External Consultant Sandbox mode so your active team stays undisturbed. Save a consultation note instead.`,
+        };
       }
       if (name === 'log_ceo_override') {
         const res = mcpPlane.callTool('wl_decision_add', {

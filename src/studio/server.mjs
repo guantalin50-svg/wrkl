@@ -316,9 +316,11 @@ export function startStudioServer({ config, demoMode = false } = {}) {
       const safePath = resolve(PUBLIC_DIR, `.${relPath}`);
       if (safePath.startsWith(PUBLIC_DIR) && existsSync(safePath)) {
         const ext = extname(safePath).toLowerCase();
+        const lkOrigin = (() => { try { return process.env.LIVEKIT_URL ? new URL(process.env.LIVEKIT_URL).origin : ''; } catch { return ''; } })();
+        const lkHttps = lkOrigin.startsWith('wss://') ? lkOrigin.replace('wss://', 'https://') : '';
         res.writeHead(200, {
           'Content-Type': MIME[ext] || 'application/octet-stream',
-          'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; frame-src 'self'; connect-src 'self' https://api.openai.com https://generativelanguage.googleapis.com",
+          'Content-Security-Policy': `default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src 'self'; connect-src 'self' https://api.openai.com https://generativelanguage.googleapis.com ${lkOrigin} ${lkHttps}`.trim(),
         });
         res.end(readFileSync(safePath));
         return;

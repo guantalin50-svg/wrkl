@@ -13,19 +13,185 @@
     document.documentElement.dataset.theme = saved;
   }
 
+  const GROUP_FOR_VIEW = {
+    home: 'home',
+    live: 'live',
+    departments: 'departments',
+    briefing: 'briefing',
+    stories: 'briefing',
+    inbox: 'briefing',
+    brain: 'brain',
+    org: 'brain',
+    health: 'brain',
+  };
+
+  function ensureSectionBar(viewId) {
+    const sec = document.getElementById(`view-${viewId}`);
+    if (!sec || viewId === 'home' || viewId === 'live') return;
+    if (sec.querySelector('.v2-auto-bar')) return;
+
+    const bar = document.createElement('div');
+    bar.className = 'v2-view-bar v2-auto-bar';
+    const backSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="margin-right:5px;vertical-align:-2px"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>';
+    let tabsHtml = '';
+    if (['briefing', 'stories', 'inbox'].includes(viewId)) {
+      tabsHtml = `
+        <div class="v2-seg" role="tablist">
+          <button class="v2-seg-btn ${viewId === 'briefing' ? 'active' : ''}" data-sub="briefing" type="button">Overview</button>
+          <button class="v2-seg-btn ${viewId === 'stories' ? 'active' : ''}" data-sub="stories" type="button">Tasks &amp; Crew</button>
+          <button class="v2-seg-btn ${viewId === 'inbox' ? 'active' : ''}" data-sub="inbox" type="button">Inbox &amp; Mail</button>
+        </div>
+        <button class="btn-primary v2-bar-ft" type="button" style="margin-left:auto;font-size:12px;padding:7px 12px">+ Fast-Track Task</button>
+      `;
+    } else if (['brain', 'org', 'health'].includes(viewId)) {
+      tabsHtml = `
+        <div class="v2-seg" role="tablist">
+          <button class="v2-seg-btn ${viewId === 'brain' ? 'active' : ''}" data-sub="brain" type="button">AI Brain</button>
+          <button class="v2-seg-btn ${viewId === 'org' ? 'active' : ''}" data-sub="org" type="button">Org &amp; Files</button>
+          <button class="v2-seg-btn ${viewId === 'health' ? 'active' : ''}" data-sub="health" type="button">Budgets &amp; Health</button>
+        </div>
+      `;
+    } else if (viewId === 'departments') {
+      tabsHtml = `
+        <span style="font-size:13px;font-weight:600;color:var(--v2-ink)">Plan &amp; Design · Active CPO Pipeline</span>
+        <button class="btn-primary v2-bar-cpo" type="button" style="margin-left:auto;font-size:12px;padding:7px 12px">+ Start New Full Flow</button>
+      `;
+    }
+    bar.innerHTML = `<button class="btn-secondary v2-back-home" type="button">${backSvg}Back to Home</button>${tabsHtml}`;
+    sec.prepend(bar);
+    bar.querySelector('.v2-back-home').onclick = () => switchView('home');
+    bar.querySelectorAll('.v2-seg-btn').forEach((b) => { b.onclick = () => switchView(b.dataset.sub); });
+    const ft = bar.querySelector('.v2-bar-ft');
+    if (ft) ft.onclick = () => openActionDrawer('fast-track-story');
+    const cpoBtn = bar.querySelector('.v2-bar-cpo');
+    if (cpoBtn) cpoBtn.onclick = () => openActionDrawer('cpo-flow');
+  }
+
   function switchView(viewId) {
+    const target = document.getElementById(`view-${viewId}`) ? viewId : 'home';
     document.querySelectorAll('main.stage > section.view').forEach((sec) => {
-      sec.classList.toggle('active', sec.id === `view-${viewId}`);
+      sec.classList.toggle('active', sec.id === `view-${target}`);
     });
+    const navGroup = GROUP_FOR_VIEW[target] || target;
     document.querySelectorAll('.v2-nav-btn, .tab, .m-tab').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.view === viewId);
+      btn.classList.toggle('active', btn.dataset.view === navGroup || btn.dataset.view === target);
     });
     document.body.classList.remove('v2-mobile-rail-open');
-    try { history.replaceState(null, '', `#${viewId}`); } catch {}
-    if (viewId === 'org' && typeof window.renderOrgMapView === 'function') window.renderOrgMapView();
-    if (viewId === 'departments' && typeof window.renderDepartmentsView === 'function') window.renderDepartmentsView();
-    if (viewId === 'live' && typeof window.renderLiveRoom === 'function') window.renderLiveRoom();
-    if (viewId === 'brain') renderBrainView();
+    ensureSectionBar(target);
+    try { history.replaceState(null, '', `#${target}`); } catch {}
+    if (target === 'home') renderHomeView();
+    if (target === 'org' && typeof window.renderOrgMapView === 'function') window.renderOrgMapView();
+    if (target === 'departments' && typeof window.renderDepartmentsView === 'function') window.renderDepartmentsView();
+    if (target === 'live' && typeof window.renderLiveRoom === 'function') window.renderLiveRoom();
+    if (target === 'brain') renderBrainView();
+  }
+
+  async function renderHomeView() {
+    const root = document.getElementById('home-root') || document.getElementById('view-home');
+    if (!root) return;
+    const [brief, meetSt, consultData, brainSt] = await Promise.all([
+      apiJson('/api/brief').catch(() => ({})),
+      apiJson('/api/meet/status').catch(() => ({ callRequests: [] })),
+      apiJson('/api/consultations').catch(() => ({ consultations: [] })),
+      apiJson('/api/brain/status').catch(() => ({ stats: {} })),
+    ]);
+    const calls = meetSt.callRequests || [];
+    const memos = (consultData.consultations || []).slice(0, 4);
+    const headline = brief.headline || 'Your product & engineering studio is standing by.';
+    const brainNodes = brainSt.stats?.activeNodes || 0;
+
+    root.innerHTML = `
+      <div class="v2-home-hero">
+        <div style="min-width:0;flex:1">
+          <span class="eyebrow">WORKLOOM STUDIO · CLEAR ENTRY &amp; EXIT</span>
+          <h1 style="margin:4px 0 4px;font-size:22px;letter-spacing:-0.025em">What would you like to do right now?</h1>
+          <div class="muted" style="font-size:13px">${esc(headline)} · ${brainNodes} memories indexed in AI Brain</div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <span class="v2-pill-live">${meetSt.livekitConfigured ? 'Workloom Meet LiveKit Ready' : 'Voice Ready'}</span>
+          <button class="btn-secondary" id="home-cmd-btn" type="button" style="font-size:12.5px">Search Everything (Ctrl K)</button>
+        </div>
+      </div>
+
+      ${calls.length ? `
+        <div class="panel" style="padding:14px 18px;margin-bottom:16px;background:var(--v2-warn-bg);border-color:rgba(180,83,9,.22);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+          <div>
+            <strong style="color:var(--v2-warn);font-size:13.5px">Incoming Call Request from ${esc(calls[0].from.toUpperCase())}:</strong>
+            <span style="font-size:13px;color:var(--v2-ink);margin-left:6px">${esc(calls[0].topic)}</span>
+          </div>
+          <button class="btn-primary" id="home-join-summons" type="button" style="font-size:12.5px;padding:7px 14px">Join Call Now →</button>
+        </div>
+      ` : ''}
+
+      <div class="v2-doors-grid">
+        <div class="v2-door-card is-primary">
+          <span class="v2-door-badge">Private Sandbox · Team Stays Asleep</span>
+          <h2 class="v2-door-title">1. Consult Privately</h2>
+          <p class="v2-door-desc">Think out loud, share your screen, and get honest pushback &amp; options from an external Consultant CPO, Consultant CTO, or both on the same call — zero tasks created until you say so.</p>
+          <div class="v2-door-actions">
+            <button class="btn-primary" id="door-roundtable" type="button" style="width:100%;padding:10px 14px">Joint Roundtable (CPO + CTO) →</button>
+            <div class="v2-door-row">
+              <button class="btn-secondary" id="door-ccpo" type="button" style="font-size:12px;padding:8px">Consultant CPO</button>
+              <button class="btn-secondary" id="door-ccto" type="button" style="font-size:12px;padding:8px">Consultant CTO</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="v2-door-card">
+          <span class="v2-door-badge">Active CPO Team</span>
+          <h2 class="v2-door-title">2. Plan &amp; Design a Feature</h2>
+          <p class="v2-door-desc">Run live competitor web research, synthesize a PRD, generate clickable UI artboards, and get an independent CTO feasibility check before engineering touches code.</p>
+          <div class="v2-door-actions">
+            <button class="btn-primary" id="door-full-flow" type="button" style="width:100%;padding:10px 14px">Start Full PRD + Design Flow →</button>
+            <button class="btn-secondary" id="door-open-plan" type="button" style="width:100%;font-size:12px;padding:8px">View Active PRDs &amp; Artboards</button>
+          </div>
+        </div>
+
+        <div class="v2-door-card">
+          <span class="v2-door-badge">Active CTO Engineering</span>
+          <h2 class="v2-door-title">3. Build &amp; Ship Now</h2>
+          <p class="v2-door-desc">Already know what you want? Queue a scoped Fast-Track engineering task directly, check live worker status, or message your CTO.</p>
+          <div class="v2-door-actions">
+            <button class="btn-primary" id="door-fast-track" type="button" style="width:100%;padding:10px 14px">Fast-Track Engineering Task →</button>
+            <button class="btn-secondary" id="door-open-build" type="button" style="width:100%;font-size:12px;padding:8px">Open Mission Control &amp; Crew</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel" style="padding:18px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap">
+          <div>
+            <span class="eyebrow">PRIVATE CONSULTATION MEMOS · SANDBOX TO TEAM BRIDGE</span>
+            <h3 style="margin:3px 0 0;font-size:15.5px">Recent Advisory Notes</h3>
+          </div>
+          <button class="btn-secondary" id="home-open-memos" type="button" style="font-size:12px;padding:6px 12px">Open Consult Room</button>
+        </div>
+        ${memos.length ? memos.map((m) => `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--v2-line);border-radius:10px;margin-bottom:8px;flex-wrap:wrap;background:var(--v2-sunken)">
+            <div>
+              <strong style="font-size:13px">${esc(m.title)}</strong>
+              <div class="muted" style="font-size:11.5px">${esc(m.id)} · ${m.status === 'promoted' ? 'Handed off to team' : 'Private sandbox (team untouched)'}</div>
+            </div>
+            <div style="display:flex;gap:6px">
+              <button class="btn-secondary home-memo-view" type="button" style="font-size:12px;padding:5px 10px">Review / Promote →</button>
+            </div>
+          </div>
+        `).join('') : '<div class="muted" style="font-size:13px">No private consultations saved yet. Click <strong>Joint Roundtable (CPO + CTO)</strong> above to brainstorm privately without waking your team.</div>'}
+      </div>
+    `;
+
+    document.getElementById('home-cmd-btn').onclick = openCommandPalette;
+    const joinSummons = document.getElementById('home-join-summons');
+    if (joinSummons) joinSummons.onclick = () => window.startConsultantCall?.({ mode: 'team', format: calls[0].from === 'cto' ? 'cto' : 'cpo', goal: calls[0].topic });
+    document.getElementById('door-roundtable').onclick = () => window.startConsultantCall?.({ mode: 'consult', format: 'roundtable' });
+    document.getElementById('door-ccpo').onclick = () => window.startConsultantCall?.({ mode: 'consult', format: 'cpo' });
+    document.getElementById('door-ccto').onclick = () => window.startConsultantCall?.({ mode: 'consult', format: 'cto' });
+    document.getElementById('door-full-flow').onclick = () => openActionDrawer('cpo-flow');
+    document.getElementById('door-open-plan').onclick = () => switchView('departments');
+    document.getElementById('door-fast-track').onclick = () => openActionDrawer('fast-track-story');
+    document.getElementById('door-open-build').onclick = () => switchView('briefing');
+    document.getElementById('home-open-memos').onclick = () => switchView('live');
+    root.querySelectorAll('.home-memo-view').forEach((b) => { b.onclick = () => switchView('live'); });
   }
 
   async function apiJson(url, opts) {
@@ -433,7 +599,14 @@
       };
     }
 
-    // 2. Add AI Brain view section inside <main class="stage">
+    // 2. Ensure Home & AI Brain view sections exist inside <main class="stage">
+    if (!document.getElementById('view-home')) {
+      const hSec = document.createElement('section');
+      hSec.id = 'view-home';
+      hSec.className = 'view active';
+      hSec.innerHTML = '<div class="mc-stack"><div id="home-root"></div></div>';
+      main.prepend(hSec);
+    }
     if (!document.getElementById('view-brain')) {
       const sec = document.createElement('section');
       sec.id = 'view-brain';
@@ -442,34 +615,28 @@
       main.appendChild(sec);
     }
 
-    // 3. Wrap <main class="stage"> with 236px Google Cloud-style Left Category Rail
+    // 3. Wrap <main class="stage"> with a calm 5-item Executive Sidebar (clear Entry -> Work -> Exit)
     const shell = document.createElement('div');
     shell.className = 'v2-shell';
     const rail = document.createElement('aside');
     rail.id = 'v2-left-rail';
     rail.className = 'v2-left-rail';
     rail.innerHTML = `
-      <div class="v2-rail-group">Overview</div>
-      <button class="v2-nav-btn active" data-view="briefing" type="button"><span>Mission Control</span></button>
-      <button class="v2-nav-btn" data-view="org" type="button"><span>Org &amp; Files</span><span class="v2-nav-pill">Graph</span></button>
-      <button class="v2-nav-btn" data-view="brain" type="button"><span>AI Brain</span><span class="v2-nav-pill">4-Layer</span></button>
-
-      <div class="v2-rail-group">CPO · Product &amp; Design</div>
-      <button class="v2-nav-btn" data-view="departments" type="button"><span>Product &amp; Stitch</span><span class="v2-nav-pill">Full Flow</span></button>
-      <button class="v2-nav-btn" data-view="live" type="button" title="Dual-Brain Executive Call Room"><span>Call Room</span><span class="v2-nav-pill">GPT-1.2</span></button>
-
-      <div class="v2-rail-group">CTO · Engineering</div>
-      <button class="v2-nav-btn" data-view="stories" type="button"><span>Tasks, Crew &amp; Refinery</span></button>
-      <button class="v2-nav-btn" data-view="inbox" type="button"><span>Inbox &amp; Mail</span></button>
-
-      <div class="v2-rail-group">Quality &amp; Ops</div>
-      <button class="v2-nav-btn" data-view="health" type="button"><span>Budgets &amp; Health</span></button>
+      <div class="v2-rail-group">Workspace</div>
+      <button class="v2-nav-btn active" data-view="home" type="button"><span>Home</span></button>
+      <button class="v2-nav-btn" data-view="live" type="button" title="Private Consultant Sandbox &amp; Live Executive Calls"><span>Consult</span><span class="v2-nav-pill">Sandbox</span></button>
+      <button class="v2-nav-btn" data-view="departments" type="button" title="Active CPO Research, PRD, Artboard &amp; Feasibility"><span>Plan &amp; Design</span><span class="v2-nav-pill">Full Flow</span></button>
+      <button class="v2-nav-btn" data-view="briefing" type="button" title="Active CTO Mission Control, Tasks, Crew &amp; Inbox"><span>Build &amp; Ship</span></button>
+      <button class="v2-nav-btn" data-view="brain" type="button" title="4-Layer AI Brain, Org &amp; Files, Budgets &amp; Health"><span>Memory &amp; Files</span><span class="v2-nav-pill">Brain</span></button>
     `;
     main.parentNode.insertBefore(shell, main);
     shell.appendChild(rail);
     shell.appendChild(main);
 
     rail.querySelectorAll('.v2-nav-btn').forEach((btn) => {
+      btn.onclick = () => switchView(btn.dataset.view);
+    });
+    document.querySelectorAll('.mobile-nav .m-tab').forEach((btn) => {
       btn.onclick = () => switchView(btn.dataset.view);
     });
 
@@ -496,6 +663,8 @@
     const hashView = (location.hash || '').replace(/^#/, '').split('?')[0];
     if (hashView && document.getElementById(`view-${hashView}`)) {
       switchView(hashView);
+    } else {
+      switchView('home');
     }
   }
 

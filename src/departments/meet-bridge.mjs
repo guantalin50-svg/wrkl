@@ -1,20 +1,22 @@
 /**
- * Workloom Meet (LiveKit) & Proactive CEO Call Bridge (80/20 Shared Core).
+ * Workloom Meet (LiveKit) Room Bridge + Isolated External Consultant Sandbox Memos (80/20 Shared Core).
  *
- * - Native LiveKit HS256 JWT minting (zero npm dependencies!) using the exact
- *   LIVEKIT_URL / LIVEKIT_API_KEY / LIVEKIT_API_SECRET / WL_MEET_BASE env vars
- *   shared with Workloom Meet so CPO & CTO can join any multi-party Workloom Meet
- *   room as real participants with 2-way voice + 2-way screen share!
- * - Graceful zero-config fallback to Studio's built-in Executive Call Room (Live Room).
- * - Proactive CEO Call Summons (`wl_request_ceo_call`): CPO or CTO can summon the
- *   CEO with a structured agenda, conflicting artifact IDs, and ntfy push notification!
+ * - Native LiveKit HS256 JWT minting (zero npm dependencies!) using LIVEKIT_URL / LIVEKIT_API_KEY /
+ *   LIVEKIT_API_SECRET / WL_MEET_BASE so every Executive & Consultant call connects directly to
+ *   your LiveKit server (supporting both CEO + invited human guests + CPO & CTO roundtable audio).
+ * - Strict Consultant Sandbox (`consultations.json`): Private Consultation Memos NEVER wake up the
+ *   team, NEVER touch tasks/decisions, and ONLY cross into active workflows when the CEO explicitly
+ *   clicks "Promote to My Team ->".
  */
 import { createHmac, randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { getAzureEntraToken } from './live-provider.mjs';
 
 export const CALL_TOOLS = [
   {
     name: 'wl_request_ceo_call',
-    description: 'Proactively request a live voice + screen-share executive call (Workloom Meet / Studio Live Room) with the CEO when a hard tradeoff, feasibility clash, or 6-month decision conflict needs real-time discussion.',
+    description: 'Proactively request a live voice + screen-share executive call (Workloom Meet / Studio LiveKit Room) with the CEO when a hard tradeoff, feasibility clash, or 6-month decision conflict needs real-time discussion.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -65,7 +67,93 @@ export function mintLiveKitToken({ apiKey, apiSecret, roomName, identity, name, 
   return `${signingInput}.${sig}`;
 }
 
-export function createMeetBridge({ mcpPlane } = {}) {
+async function synthesizeMemoMarkdown({ title, roles, goal, transcript, notes }) {
+  const cleanTranscript = String(transcript || '').slice(-14000);
+  const cleanNotes = Array.isArray(notes) ? notes : [];
+  if (process.env.AZURE_FOUNDRY_ENDPOINT && (cleanTranscript.length > 40 || cleanNotes.length > 0)) {
+    try {
+      const entra = await getAzureEntraToken();
+      const apiKey = process.env.AZURE_FOUNDRY_API_KEY || '';
+      if (entra || apiKey) {
+        const ep = process.env.AZURE_FOUNDRY_ENDPOINT.replace(/\/+$/, '');
+        const headers = { 'Content-Type': 'application/json' };
+        if (entra) headers.Authorization = `Bearer ${entra}`;
+        else headers['api-key'] = apiKey;
+        const sys = [
+          'You are writing a sharp, executive Consultation Memo for a CEO after a private sandbox advisory session with External Consultant CPO / CTO.',
+          'Keep it crystal clear, zero fluff, customer-first. Structure in Markdown with these exact sections:',
+          '1. **Problem & Pain** (2-3 bullets)',
+          '2. **Consultant CPO Take (Product & UX)**',
+          '3. **Consultant CTO Take (Architecture & Feasibility)**',
+          '4. **Concrete Options (2-3 paths with Effort, Risk, Upside)**',
+          '5. **Recommended Next Step** (ready to hand off to the active team if the CEO chooses)',
+        ].join('\n');
+        const usr = JSON.stringify({ title, roles, goal, notes: cleanNotes, transcript: cleanTranscript });
+        for (const model of ['gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-luna']) {
+          const res = await fetch(`${ep}/openai/v1/chat/completions`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              model,
+              reasoning_effort: 'low',
+              messages: [{ role: 'system', content: sys }, { role: 'user', content: usr }],
+              max_completion_tokens: 4000,
+            }),
+          });
+          const d = await res.json().catch(() => ({}));
+          const content = d?.choices?.[0]?.message?.content;
+          if (res.ok && content) return { markdown: content, model: `azure-foundry/${model}` };
+        }
+      }
+    } catch { /* fall back cleanly */ }
+  }
+
+  const noteLines = cleanNotes.length
+    ? cleanNotes.map((n) => `- **[${String(n.category || 'note').toUpperCase()}]** (${n.author || 'consultant'}): ${n.note}`).join('\n')
+    : '- Captured directly from live advisory conversation.';
+  const excerpt = cleanTranscript ? `\n\n### Call Transcript Highlights\n\`\`\`\n${cleanTranscript.slice(-2400)}\n\`\`\`` : '';
+  return {
+    markdown: [
+      `# Consultation Memo: ${title || goal || 'Executive Advisory Session'}`,
+      '',
+      `**Advisors:** ${(roles || ['consultant_cpo', 'consultant_cto']).join(', ')} · **Mode:** Private Sandbox (Team Not Notified)`,
+      '',
+      '## Key Takeaways & Options',
+      noteLines,
+      '',
+      '## Next Step',
+      'Review these options privately. When ready, click **Promote to My Team** to launch a Full PRD Flow, queue a Fast-Track Engineering task, or lock a permanent decision.',
+      excerpt,
+    ].join('\n'),
+    model: 'structured-sandbox-summary',
+  };
+}
+
+export function createMeetBridge({ mcpPlane, dataDir = null, aiBrain = null, cpoRunner = null } = {}) {
+  const consultFile = dataDir ? join(dataDir, 'consultations.json') : null;
+
+  function loadConsultations() {
+    if (consultFile && existsSync(consultFile)) {
+      try { return JSON.parse(readFileSync(consultFile, 'utf8')); } catch { /* ignore */ }
+    }
+    const st = mcpPlane?.load?.() || {};
+    return Array.isArray(st._sandboxConsultations) ? st._sandboxConsultations : [];
+  }
+
+  function saveConsultations(list) {
+    const bounded = list.slice(-50);
+    if (consultFile) {
+      mkdirSync(dataDir, { recursive: true });
+      const tmp = `${consultFile}.tmp`;
+      writeFileSync(tmp, JSON.stringify(bounded, null, 2) + '\n', 'utf8');
+      renameSync(tmp, consultFile);
+      return;
+    }
+    if (mcpPlane?.mutate) {
+      mcpPlane.mutate((st) => { st._sandboxConsultations = bounded; });
+    }
+  }
+
   function getStatus() {
     const url = process.env.LIVEKIT_URL || '';
     const key = process.env.LIVEKIT_API_KEY || '';
@@ -85,8 +173,7 @@ export function createMeetBridge({ mcpPlane } = {}) {
     const id = `CALL-${randomBytes(3).toString('hex')}`;
     const roomName = `wrkl-exec-${id.toLowerCase()}`;
     const st = getStatus();
-    const joinUrl = meetRoomUrl
-      || (st.meetBase ? `${st.meetBase}/${roomName}` : `/#live?call=${encodeURIComponent(id)}&role=${encodeURIComponent(from)}`);
+    const joinUrl = meetRoomUrl || `/#consult?call=${encodeURIComponent(id)}&role=${encodeURIComponent(from)}`;
 
     const reqObj = {
       id,
@@ -105,7 +192,6 @@ export function createMeetBridge({ mcpPlane } = {}) {
     state.callRequests.push(reqObj);
     if (state.callRequests.length > 40) state.callRequests = state.callRequests.slice(-40);
 
-    // Also post to Owner Inbox mail so it is never missed
     state.mail = Array.isArray(state.mail) ? state.mail : [];
     state.mail.push({
       id: `msg-${randomBytes(4).toString('hex')}`,
@@ -140,43 +226,152 @@ export function createMeetBridge({ mcpPlane } = {}) {
         ok: true,
         livekitReady: false,
         transport: 'studio-live-room',
-        reason: 'LIVEKIT_URL / LIVEKIT_API_KEY / LIVEKIT_API_SECRET not set on Studio host — using built-in Studio Live Room (2-way WebRTC + Shared Stage). Set LiveKit vars in departments.env to join external Workloom Meet rooms natively.',
+        reason: 'Direct browser voice room is active and ready.',
         roomName,
       };
     }
-    const labelMap = { cpo: 'Workloom CPO', cto: 'Workloom CTO', ui_ux_designer: 'Principal Designer', product_qa: 'Product QA Lead' };
+    const labelMap = {
+      cpo: 'Workloom CPO',
+      cto: 'Workloom CTO',
+      consultant_cpo: 'Consultant CPO (Sandbox)',
+      consultant_cto: 'Consultant CTO (Sandbox)',
+      ui_ux_designer: 'Principal Designer',
+      product_qa: 'Product QA Lead',
+    };
+    const cleanRoom = String(roomName || `wrkl-${role}-${randomBytes(3).toString('hex')}`).replace(/[^a-zA-Z0-9_-]/g, '-');
     const identity = `wrkl-${role}-${randomBytes(2).toString('hex')}`;
     const agentToken = mintLiveKitToken({
       apiKey: process.env.LIVEKIT_API_KEY,
       apiSecret: process.env.LIVEKIT_API_SECRET,
-      roomName,
+      roomName: cleanRoom,
       identity,
       name: participantName || labelMap[role] || 'Workloom Executive',
     });
     const ceoToken = mintLiveKitToken({
       apiKey: process.env.LIVEKIT_API_KEY,
       apiSecret: process.env.LIVEKIT_API_SECRET,
-      roomName,
+      roomName: cleanRoom,
       identity: `ceo-${randomBytes(2).toString('hex')}`,
       name: 'CEO (Founder)',
+    });
+    const guestToken = mintLiveKitToken({
+      apiKey: process.env.LIVEKIT_API_KEY,
+      apiSecret: process.env.LIVEKIT_API_SECRET,
+      roomName: cleanRoom,
+      identity: `guest-${randomBytes(2).toString('hex')}`,
+      name: 'Invited Guest',
     });
     return {
       ok: true,
       livekitReady: true,
       transport: 'workloom-meet-livekit',
       livekitUrl: st.livekitUrl,
-      roomName,
-      meetUrl: st.meetBase ? `${st.meetBase}/${roomName}` : null,
+      roomName: cleanRoom,
+      meetBase: st.meetBase,
+      meetUrl: st.meetBase ? `${st.meetBase}/${cleanRoom}` : null,
       agentIdentity: identity,
       agentToken,
       ceoToken,
+      guestToken,
     };
+  }
+
+  function createLiveRoom({ mode = 'consult', roles = ['consultant_cpo', 'consultant_cto'], goal = '', roomName = null } = {}) {
+    const cleanRoom = String(roomName || `wrkl-${mode}-${randomBytes(3).toString('hex')}`).replace(/[^a-zA-Z0-9_-]/g, '-');
+    const primaryRole = Array.isArray(roles) && roles.length ? roles[0] : 'consultant_cpo';
+    const minted = mintMeetParticipant({ roomName: cleanRoom, role: primaryRole });
+    return {
+      ...minted,
+      mode,
+      roles,
+      goal: String(goal || ''),
+      roundtable: Array.isArray(roles) && roles.length > 1,
+    };
+  }
+
+  async function saveConsultationMemo({ title = '', roles = ['consultant_cpo', 'consultant_cto'], goal = '', transcript = '', notes = [], projectId = null } = {}) {
+    const id = `CONS-${randomBytes(3).toString('hex')}`;
+    const synth = await synthesizeMemoMarkdown({ title, roles, goal, transcript, notes });
+    const memo = {
+      id,
+      projectId: projectId || 'default',
+      title: String(title || goal || 'Executive Consultation').slice(0, 140),
+      roles: Array.isArray(roles) ? roles : ['consultant_cpo'],
+      goal: String(goal || ''),
+      notes: Array.isArray(notes) ? notes : [],
+      markdown: synth.markdown,
+      model: synth.model,
+      status: 'sandbox',
+      promotedTo: null,
+      createdAt: new Date().toISOString(),
+    };
+    const all = loadConsultations();
+    all.push(memo);
+    saveConsultations(all);
+    return { ok: true, memo };
+  }
+
+  function listConsultations() {
+    return loadConsultations().slice().reverse();
+  }
+
+  function deleteConsultation(id) {
+    const all = loadConsultations();
+    const next = all.filter((m) => m.id !== id);
+    saveConsultations(next);
+    return { ok: true, removed: all.length - next.length };
+  }
+
+  async function promoteConsultationMemo({ id, target = 'cpo_full_flow', customGoal = null } = {}) {
+    const all = loadConsultations();
+    const memo = all.find((m) => m.id === id);
+    if (!memo) return { ok: false, error: `Consultation memo '${id}' not found.` };
+
+    const handoffGoal = String(customGoal || `${memo.title}\n\n--- Grounded in Sandbox Consultation Memo (${memo.id}) ---\n${memo.markdown.slice(0, 2400)}`);
+    let result = null;
+
+    if (target === 'cpo_full_flow' && cpoRunner?.startFullFlow) {
+      result = cpoRunner.startFullFlow({
+        goal: handoffGoal,
+        contextHint: `Promoted by CEO from private Consultation Memo ${memo.id}.`,
+        projectId: memo.projectId,
+      });
+    } else if (target === 'fast_track_story' && mcpPlane) {
+      result = mcpPlane.callTool('wl_story_create', {
+        title: memo.title,
+        why: `Promoted from CEO Consultation Memo ${memo.id}: ${memo.goal || memo.title}`,
+        lane: 'fast_track',
+        tasks: [{ title: `Implement: ${memo.title}`, paths: ['src/'] }],
+      });
+      if (aiBrain) aiBrain.syncFromWorkspace();
+    } else if (target === 'lock_decision' && mcpPlane) {
+      result = mcpPlane.callTool('wl_decision_add', {
+        scope: 'product',
+        title: memo.title,
+        decision: (memo.notes?.[0]?.note || memo.goal || memo.title).slice(0, 220),
+        rationale: `Locked from CEO Consultation Memo ${memo.id}`,
+        decidedBy: 'ceo',
+      });
+      if (aiBrain) aiBrain.syncFromWorkspace();
+    } else {
+      return { ok: false, error: `Unsupported promotion target '${target}'.` };
+    }
+
+    memo.status = 'promoted';
+    memo.promotedTo = { target, at: new Date().toISOString(), ref: result?.run?.id || result?.story?.id || result?.entry?.id || 'created' };
+    saveConsultations(all);
+    return { ok: true, memo, promotion: memo.promotedTo, result };
   }
 
   return {
     getStatus,
     createCallRequest,
     mintMeetParticipant,
+    createLiveRoom,
+    saveConsultationMemo,
+    listConsultations,
+    deleteConsultation,
+    promoteConsultationMemo,
     listCallRequests() {
       const state = mcpPlane.load();
       return (state.callRequests || []).slice(-20).reverse();
