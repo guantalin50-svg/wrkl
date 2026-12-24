@@ -22,35 +22,41 @@ import { getAzureEntraToken } from './live-provider.mjs';
 import { webSearch, webBrowse } from './web-search.mjs';
 
 async function callLlmJson({ system, user, maxTokens = 4096, temperature = 0.4 }) {
-  // 1. Azure AI Foundry (zero-key Entra ID IMDS or AZURE_FOUNDRY_API_KEY)
+  // 1. Azure AI Foundry (zero-key Entra ID IMDS or AZURE_FOUNDRY_API_KEY, with automatic 429 multi-deployment failover)
   if (process.env.AZURE_FOUNDRY_ENDPOINT) {
     const entra = await getAzureEntraToken();
     const apiKey = process.env.AZURE_FOUNDRY_API_KEY || '';
     if (entra || apiKey) {
       const endpoint = process.env.AZURE_FOUNDRY_ENDPOINT.replace(/\/+$/, '');
-      const model = process.env.AZURE_FOUNDRY_CPO_MODEL || process.env.AZURE_FOUNDRY_QA_MODEL || 'gpt-6.2-sol';
+      const primary = process.env.AZURE_FOUNDRY_CPO_MODEL || process.env.AZURE_FOUNDRY_QA_MODEL || 'gpt-6.2-sol';
+      const candidates = [...new Set([primary, 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6.1-terra', 'gpt-6-luna', 'kimi-k3.1-pro'])];
       const headers = { 'Content-Type': 'application/json' };
       if (entra) headers.Authorization = `Bearer ${entra}`;
       else headers['api-key'] = apiKey;
-      const res = await fetch(`${endpoint}/openai/v1/chat/completions`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          model,
-          response_format: { type: 'json_object' },
-          messages: [
-            { role: 'system', content: system },
-            { role: 'user', content: user },
-          ],
-          max_completion_tokens: maxTokens,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      const raw = data?.choices?.[0]?.message?.content;
-      if (res.ok && raw) {
-        return { ok: true, model: `azure-foundry/${model}`, data: JSON.parse(raw) };
+      let lastErr = null;
+      for (const model of candidates) {
+        const res = await fetch(`${endpoint}/openai/v1/chat/completions`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            model,
+            response_format: { type: 'json_object' },
+            messages: [
+              { role: 'system', content: system },
+              { role: 'user', content: user },
+            ],
+            max_completion_tokens: maxTokens,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        const raw = data?.choices?.[0]?.message?.content;
+        if (res.ok && raw) {
+          return { ok: true, model: `azure-foundry/${model}`, data: JSON.parse(raw) };
+        }
+        lastErr = `Azure Foundry LLM error (${model} HTTP ${res.status}): ${JSON.stringify(data?.error || data).slice(0, 220)}`;
+        if (res.status !== 429 && res.status !== 404 && res.status < 500) break;
       }
-      throw new Error(`Azure Foundry LLM error (${res.status}): ${JSON.stringify(data?.error || data).slice(0, 260)}`);
+      throw new Error(lastErr || 'Azure Foundry LLM failed across all deployments');
     }
   }
 
