@@ -539,6 +539,7 @@
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             ${c.boardMemoMarkdown ? `<button class="btn-secondary" id="case-copy-btn" type="button" style="font-size:12px;padding:7px 12px">Copy Brief</button>` : ''}
             ${c.status !== 'approved' && c.boardMemoMarkdown ? `<button class="btn-secondary" id="case-approve-btn" type="button" style="font-size:12px;padding:7px 12px;color:var(--v2-good);border-color:var(--v2-good) !important">Approve Brief ✓</button>` : ''}
+            ${c.boardMemoMarkdown ? `<a href="/api/consultancy/engagements/${encodeURIComponent(c.id)}/pdf" target="_blank" class="btn-secondary" style="text-decoration:none;font-size:12px;padding:7px 12px">Board Report PDF ↗</a>` : ''}
             ${c.deckUrl ? `<a href="${esc(c.deckUrl)}" target="_blank" class="btn-primary" style="text-decoration:none;font-size:12px;padding:7px 13px">Full-Screen Slide Deck ↗</a>` : ''}
           </div>
         </div>

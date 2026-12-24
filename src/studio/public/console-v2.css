@@ -655,3 +655,33 @@ body.v2-console .mobile-nav {
   }
   body.v2-console .mobile-nav .m-tab.active { background: var(--v2-soft) !important; color: var(--v2-accent) !important; font-weight: 600 !important; }
 }
+
+/* Read-Only Viewer Mode (WRKL_STUDIO_READ_ONLY=1) — preserves all code intact, hides write/mutation controls */
+body.wrkl-readonly #case-launch-form,
+body.wrkl-readonly #case-rebake-form,
+body.wrkl-readonly #case-qa-form,
+body.wrkl-readonly #case-approve-btn,
+body.wrkl-readonly #case-steerco-btn,
+body.wrkl-readonly .case-promote-btn,
+body.wrkl-readonly #case-del-btn,
+body.wrkl-readonly #save-models-btn,
+body.wrkl-readonly .preset-btn,
+body.wrkl-readonly #live-start-btn,
+body.wrkl-readonly #live-goal,
+body.wrkl-readonly #live-external-meet,
+body.wrkl-readonly .memo-promote-btn,
+body.wrkl-readonly .memo-del-btn,
+body.wrkl-readonly .v2-bar-ft,
+body.wrkl-readonly .v2-bar-cpo,
+body.wrkl-readonly #v2-add-proj-btn,
+body.wrkl-readonly .v2-home-cta-write,
+body.wrkl-readonly [data-consult-tab="call"],
+body.wrkl-readonly #dept-cpo-form,
+body.wrkl-readonly #dept-stitch-form,
+body.wrkl-readonly #dept-qa-form,
+body.wrkl-readonly #brain-add-btn,
+body.wrkl-readonly #brain-sync-btn,
+body.wrkl-readonly button[data-action="toggle-worker"],
+body.wrkl-readonly .worker-toggle-btn {
+  display: none !important;
+}

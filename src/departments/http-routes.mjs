@@ -102,8 +102,10 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
       // 1. Department Overview & Founding Contracts Status
       if (req.method === 'GET' && pathname === '/api/departments/status') {
         const state = mcpPlane.load();
+        const readOnlyViewer = process.env.WRKL_STUDIO_READ_ONLY === '1' || process.env.WRKL_STUDIO_READ_ONLY === 'true';
         return sendJson(res, 200, {
           ok: true,
+          readOnlyViewer,
           contracts: readRepoContracts(effectiveRepoDir),
           designProvider: designProvider.getStatus(),
           liveProvider: liveProvider.getStatus(),

@@ -104,7 +104,10 @@
     if (target === 'home') renderHomeView();
     if (target === 'org' && typeof window.renderOrgMapView === 'function') window.renderOrgMapView();
     if (target === 'departments' && typeof window.renderDepartmentsView === 'function') window.renderDepartmentsView();
-    if (target === 'live' && typeof window.renderLiveRoom === 'function') window.renderLiveRoom();
+    if (target === 'live') {
+      if (window.WRKL_READ_ONLY && typeof window.renderConsultancyHub === 'function') window.renderConsultancyHub('cases');
+      else if (typeof window.renderLiveRoom === 'function') window.renderLiveRoom();
+    }
     if (target === 'brain') renderBrainView();
   }
 
@@ -838,6 +841,26 @@
     } else {
       switchView('home');
     }
+
+    // Read-Only Viewer Mode (when WRKL_STUDIO_READ_ONLY=1): keeps all code intact while making Dashboard a clean viewer
+    fetch('/api/departments/status').then((r) => r.json()).then((st) => {
+      if (!st?.readOnlyViewer) return;
+      document.body.classList.add('wrkl-readonly');
+      window.WRKL_READ_ONLY = true;
+      const topRight = document.querySelector('.top-actions, .topbar-right, header.topbar');
+      if (topRight && !document.getElementById('wrkl-ro-badge')) {
+        const pill = document.createElement('span');
+        pill.id = 'wrkl-ro-badge';
+        pill.className = 'v2-status-pill is-good';
+        pill.style.cssText = 'font-size:11.5px;margin-right:8px';
+        pill.innerHTML = '<i class="v2-dot"></i>Read-Only Viewer · Drive via MCP';
+        topRight.prepend(pill);
+      }
+      // If currently on the Live view, jump directly to readable Consulting Cases (PDFs, Memos, Decks)
+      if ((location.hash || '').replace(/^#/, '') === 'live' && typeof window.renderConsultancyHub === 'function') {
+        window.renderConsultancyHub('cases');
+      }
+    }).catch(() => {});
   }
 
   window.wrklSwitchView = switchView;

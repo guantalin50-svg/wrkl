@@ -225,6 +225,7 @@ export async function handleCxoToolCall({ name, args = {}, plane }) {
       slides: (c.slides || []).length,
       promotedTo: c.promotedTo || null,
       deckUrl: c.deckUrl ? `${base}${c.deckUrl}` : null,
+      pdfUrl: `${base}/api/consultancy/engagements/${encodeURIComponent(c.id)}/pdf`,
     }));
     const brainAudit = aiBrain.auditContradictions();
     return {
@@ -267,6 +268,7 @@ export async function handleCxoToolCall({ name, args = {}, plane }) {
       slides: (c.slides || []).length,
       promotedTo: c.promotedTo || null,
       deckUrl: c.deckUrl ? `${base}${c.deckUrl}` : null,
+      pdfUrl: `${base}/api/consultancy/engagements/${encodeURIComponent(c.id)}/pdf`,
       createdAt: c.createdAt,
     }));
     return { ok: true, count: list.length, cases: list, studioUrl: `${base}/#live` };
@@ -291,6 +293,7 @@ export async function handleCxoToolCall({ name, args = {}, plane }) {
         codeFilesInspected: eng.codeFilesInspected || [],
         slidesCount: (eng.slides || []).length,
         deckUrl: eng.deckUrl ? `${base}${eng.deckUrl}` : null,
+        pdfUrl: `${base}/api/consultancy/engagements/${encodeURIComponent(eng.id)}/pdf`,
         studioCaseUrl: `${base}/#live`,
         followUps: eng.followUps || [],
         promotedTo: eng.promotedTo || null,
@@ -308,27 +311,42 @@ export async function handleCxoToolCall({ name, args = {}, plane }) {
   }
 
   if (name === 'wl_consult_promote') {
-    return consultancy.promoteEngagement({
+    const out = await consultancy.promoteEngagement({
       id: args.caseId,
       target: args.target || 'cpo_full_flow',
       selectedOption: args.selectedOption || '',
     });
+    return {
+      ...out,
+      cpoRunId: out?.result?.run?.id || null,
+      studioUrl: args.target === 'cpo_full_flow' ? `${base}/#departments` : `${base}/#stories`,
+    };
   }
 
   if (name === 'wl_consult_rebake') {
-    return consultancy.rebakeEngagement({
+    const out = await consultancy.rebakeEngagement({
       id: args.caseId,
       clarifications: args.clarifications || '',
       followUpTranscript: args.followUpTranscript || '',
     });
+    return {
+      ...out,
+      deckUrl: out?.engagement?.deckUrl ? `${base}${out.engagement.deckUrl}` : null,
+      pdfUrl: `${base}/api/consultancy/engagements/${encodeURIComponent(args.caseId)}/pdf`,
+    };
   }
 
   if (name === 'wl_consult_approve') {
-    return consultancy.approveEngagement({
+    const out = consultancy.approveEngagement({
       id: args.caseId,
       selectedOption: args.selectedOption || '',
       notes: args.notes || '',
     });
+    return {
+      ...out,
+      pdfUrl: `${base}/api/consultancy/engagements/${encodeURIComponent(args.caseId)}/pdf`,
+      deckUrl: out?.engagement?.deckUrl ? `${base}${out.engagement.deckUrl}` : null,
+    };
   }
 
   if (name === 'wl_cpo_start') {
