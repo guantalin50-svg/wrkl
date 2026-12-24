@@ -811,11 +811,32 @@ test('Workloom Meet Multi-Agent Orchestrator: room parsing, floor mutex intent c
     const eng = await fetch(`${srv.url}/api/consultancy/engagements`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ problem: 'PDF export check', selectedPersonas: ['managing_partner'] }),
+      body: JSON.stringify({ problem: 'PDF export check unique-zebra-pricing-hypothesis', selectedPersonas: ['managing_partner'] }),
     }).then((r) => r.json());
     const pdfRes = await fetch(`${srv.url}/api/consultancy/engagements/${eng.engagement.id}/pdf`);
     assert.equal(pdfRes.status, 200);
     assert.match(await pdfRes.text(), /Download \/ Print PDF/);
+
+    // 5. Anti-context-poisoning invariant: unapproved sandbox case is NOT in AI Brain; approved brief IS indexed!
+    await fetch(`${srv.url}/api/brain/sync`, { method: 'POST' });
+    const beforeBrain = await fetch(`${srv.url}/api/brain/query`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: 'unique-zebra-pricing-hypothesis', topK: 5 }),
+    }).then((r) => r.json());
+    assert.ok(!beforeBrain.hits.some((h) => h.id === `consult:${eng.engagement.id}`), 'Unapproved sandbox case must NEVER pollute AI Brain');
+
+    await fetch(`${srv.url}/api/consultancy/engagements/${eng.engagement.id}/approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ selectedOption: 'Option A: Zebra Pilot Tier', notes: 'Approved for pilot clients' }),
+    });
+    const afterBrain = await fetch(`${srv.url}/api/brain/query`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: 'unique-zebra-pricing-hypothesis', topK: 5 }),
+    }).then((r) => r.json());
+    assert.ok(afterBrain.hits.some((h) => h.id === `consult:${eng.engagement.id}` && h.kind === 'approved_brief'), 'Approved consulting brief must be indexed in AI Brain');
   } finally {
     await srv.close();
     fs.rmSync(tmp, { recursive: true, force: true });

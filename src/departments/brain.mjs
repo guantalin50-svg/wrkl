@@ -320,6 +320,30 @@ export function createAiBrain({ dataDir, mcpPlane, repoDir } = {}) {
       });
       count++;
     }
+
+    // 6. Approved Consulting Briefs ONLY (Anti-Context-Poisoning Rule: NEVER index unapproved/sandbox cases!)
+    if (dataDir) {
+      for (const c of readJsonList(join(dataDir, 'consultancy-engagements.json'))) {
+        if (!c?.id || c.status !== 'approved') continue;
+        const summary = [
+          `Approved Option: ${c.approvedOption || 'Recommended Option'}`,
+          c.approvalNotes ? `CEO Notes: ${c.approvalNotes}` : '',
+          c.framing?.scqa?.day1Hypothesis ? `Core Thesis: ${c.framing.scqa.day1Hypothesis}` : '',
+          '',
+          String(c.boardMemoMarkdown || c.problem || '').slice(0, 4000),
+        ].filter(Boolean).join('\n');
+        upsertNode({
+          id: `consult:${c.id}`,
+          kind: 'approved_brief',
+          title: `${c.id} (Approved v${c.version || 1}): ${c.title}`,
+          body: summary,
+          scope: c.projectId || 'global',
+          evergreen: true,
+          validFrom: c.approvedAt || c.updatedAt || c.createdAt,
+        });
+        count++;
+      }
+    }
     return { ok: true, indexedNodes: count };
   }
 
