@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:f
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
-import { ControlPlane, handleJsonRpc } from '../mcp/server.mjs';
+import { ControlPlane, handleJsonRpc, handleJsonRpcAsync } from '../mcp/server.mjs';
 import { createWorkerSupervisor } from './workers.mjs';
 import { createOwnerAlerter } from './owner-alert.mjs';
 import { createVirtualKeyProxy } from './vkey-proxy.mjs';
@@ -134,7 +134,7 @@ export function startStudioServer({ config, demoMode = false } = {}) {
 
       if (req.method === 'POST' && pathname === '/mcp') {
         const rpc = await readJsonBody(req, 262144);
-        const reply = handleJsonRpc(mcpPlane, rpc);
+        const reply = await handleJsonRpcAsync(mcpPlane, rpc);
         if (!reply) { res.writeHead(204); return res.end(); }
         return sendJson(res, 200, reply);
       }

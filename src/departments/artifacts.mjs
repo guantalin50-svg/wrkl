@@ -23,6 +23,7 @@ export const ARTIFACT_KINDS = [
   'prd',
   'design_pack',
   'asset_manifest',
+  'feasibility_report',
   'product_qa_report',
   'release_docs',
 ];
@@ -71,6 +72,10 @@ export const DEPARTMENT_TOOLS = [
               url: { type: 'string' },
             },
           },
+        },
+        thoughtTrail: {
+          type: 'object',
+          description: 'Visible agent thought process & decision trail (agent, model, searchQueries, optionsConsidered, rejectedReasons, skepticNotes, whyChosen).',
         },
         metadata: { type: 'object' },
       },
@@ -165,6 +170,31 @@ export const DEPARTMENT_TOOLS = [
       required: ['targetUrl'],
     },
   },
+  {
+    name: 'wl_web_search',
+    description: 'Search the live web using the configured search provider (Searlo, Serper, Tavily, Exa, or Brave). Returns ranked URLs, titles, and snippets.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string' },
+        limit: { type: 'number' },
+        provider: { type: 'string', enum: ['searlo', 'serper', 'tavily', 'exa', 'brave'] },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'wl_web_browse',
+    description: 'Open a public URL with Playwright headless Chromium (or HTTP fallback), extracting clean text/headings and capturing a real PNG screenshot.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        url: { type: 'string' },
+        screenshot: { type: 'boolean' },
+      },
+      required: ['url'],
+    },
+  },
 ];
 
 function kindPrefix(kind) {
@@ -174,6 +204,7 @@ function kindPrefix(kind) {
     case 'prd': return 'PRD';
     case 'design_pack': return 'DES';
     case 'asset_manifest': return 'GFX';
+    case 'feasibility_report': return 'FEAS';
     case 'product_qa_report': return 'UXQA';
     case 'release_docs': return 'DOCS';
     default: return 'ART';
@@ -308,6 +339,7 @@ export function handleDepartmentTool(plane, state, name, args = {}) {
           author: args.author || 'owner',
           citations: Array.isArray(args.citations) ? args.citations : [],
           media: Array.isArray(args.media) ? args.media : [],
+          thoughtTrail: args.thoughtTrail && typeof args.thoughtTrail === 'object' ? args.thoughtTrail : null,
           metadata: args.metadata && typeof args.metadata === 'object' ? args.metadata : {},
           reviewCycles: 0,
           approvals: [],
@@ -326,6 +358,9 @@ export function handleDepartmentTool(plane, state, name, args = {}) {
         if (args.status && ARTIFACT_STATUSES.includes(args.status)) art.status = args.status;
         if (Array.isArray(args.citations)) art.citations = args.citations;
         if (Array.isArray(args.media)) art.media = args.media;
+        if (args.thoughtTrail && typeof args.thoughtTrail === 'object') {
+          art.thoughtTrail = { ...(art.thoughtTrail || {}), ...args.thoughtTrail };
+        }
         if (args.metadata && typeof args.metadata === 'object') {
           art.metadata = { ...(art.metadata || {}), ...args.metadata };
         }

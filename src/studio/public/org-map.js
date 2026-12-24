@@ -66,6 +66,23 @@
       const res = await fetch(`/api/org/file?ref=${encodeURIComponent(selectedRef)}`).then((r) => r.json());
       if (!res.ok) throw new Error(res.error || 'Could not load file');
 
+      const tt = res.thoughtTrail;
+      const thoughtBlock = tt ? `
+        <details open style="margin:12px 0;padding:12px 14px;border:1px solid #6366f155;border-radius:10px;background:#6366f112">
+          <summary style="cursor:pointer;font-size:12px;font-weight:700;color:#a5b4fc;letter-spacing:.03em">
+            🧠 Thought Process &amp; Decision Trail · ${esc(tt.agent || res.kind)} ${tt.model ? `(${esc(tt.model)})` : ''}
+          </summary>
+          <div style="margin-top:10px;display:flex;flex-direction:column;gap:8px;font-size:12px;color:#e2e8f0">
+            ${tt.verdict ? `<div><strong>Verdict:</strong> <code style="color:#4ade80">${esc(String(tt.verdict).toUpperCase())}</code></div>` : ''}
+            ${(tt.searchQueries || []).length ? `<div><strong>Live Web Queries Executed:</strong><ul style="margin:4px 0 0 18px">${tt.searchQueries.map((q) => `<li><code>${esc(q)}</code></li>`).join('')}</ul></div>` : ''}
+            ${(tt.optionsConsidered || []).length ? `<div><strong>Options Considered:</strong><ul style="margin:4px 0 0 18px">${tt.optionsConsidered.map((o) => `<li>${esc(o)}</li>`).join('')}</ul></div>` : ''}
+            ${(tt.rejectedReasons || []).length ? `<div><strong>Why Alternatives Were Rejected:</strong><ul style="margin:4px 0 0 18px;color:#fca5a5">${tt.rejectedReasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''}
+            ${tt.skepticNotes ? `<div><strong>Adversarial Skeptic Pushback:</strong> <span style="color:#fde68a">${esc(tt.skepticNotes)}</span></div>` : ''}
+            ${(tt.recommendedAdjustments || []).length ? `<div><strong>CTO Feasibility Adjustments:</strong><ul style="margin:4px 0 0 18px;color:#93c5fd">${tt.recommendedAdjustments.map((a) => `<li>${esc(a)}</li>`).join('')}</ul></div>` : ''}
+            ${tt.whyChosen ? `<div style="padding:8px 10px;border-radius:7px;background:#0a795022;border:1px solid #0a795055"><strong>Why This Final Direction Won:</strong> ${esc(tt.whyChosen)}</div>` : ''}
+          </div>
+        </details>` : '';
+
       const previewBlock = res.htmlPreviewUrl ? `
         <div style="margin:12px 0;padding:10px;border:1px solid #ffffff1a;border-radius:10px;background:#0b0d12">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap">
@@ -76,7 +93,7 @@
             </div>
           </div>
           <div style="display:flex;justify-content:center">
-            <iframe id="org-ab-iframe" src="${esc(res.htmlPreviewUrl)}" sandbox="allow-same-origin" style="width:${abViewport === 'mobile' ? '390px' : '100%'};height:420px;border:1px solid #ffffff22;border-radius:8px;background:#fff"></iframe>
+            <iframe id="org-ab-iframe" src="${esc(res.htmlPreviewUrl)}" sandbox="allow-same-origin allow-scripts" style="width:${abViewport === 'mobile' ? '390px' : '100%'};height:420px;border:1px solid #ffffff22;border-radius:8px;background:#fff"></iframe>
           </div>
         </div>` : '';
 
@@ -105,6 +122,7 @@
           </div>
           ${actionBar}
         </div>
+        ${thoughtBlock}
         ${previewBlock}
         ${mediaBlock}
         <div style="max-height:520px;overflow:auto;padding-right:6px">${renderSimpleMarkdown(res.content)}</div>

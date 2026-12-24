@@ -59,7 +59,8 @@
             </div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">
-            <button class="btn-primary" id="dept-btn-research" type="button">+ Competitor Capture</button>
+            <button class="btn-primary" id="dept-btn-cpo-flow" type="button" style="background:#6366f1">🚀 Start CPO Full Flow (Research → PRD → Design → CTO Feasibility)</button>
+            <button class="btn-secondary" id="dept-btn-research" type="button">+ Competitor Capture</button>
             <button class="btn-primary" id="dept-btn-prd" type="button">+ New PRD</button>
             <button class="btn-primary" id="dept-btn-stitch" type="button">+ Google Stitch Artboard</button>
             <button class="btn-secondary" id="dept-btn-qa" type="button">Run Loop B Video UX QA</button>
@@ -68,7 +69,7 @@
         </div>
 
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px">
-          ${['all', 'competitor_dossier', 'opportunity_tree', 'prd', 'design_pack', 'asset_manifest', 'product_qa_report', 'release_docs'].map((k) =>
+          ${['all', 'competitor_dossier', 'opportunity_tree', 'prd', 'design_pack', 'asset_manifest', 'feasibility_report', 'product_qa_report', 'release_docs'].map((k) =>
             `<button class="btn-secondary dept-filter-btn" data-kind="${k}" style="${activeFilter === k ? 'border-color:#5866D6;color:#fff' : ''}" type="button">${k === 'all' ? `All (${(listRes.artifacts || []).length})` : k.replace(/_/g, ' ')}</button>`
           ).join('')}
         </div>
@@ -104,6 +105,17 @@
 
       root.querySelectorAll('.dept-filter-btn').forEach((b) => {
         b.addEventListener('click', () => { activeFilter = b.dataset.kind; renderDepartmentsView(); });
+      });
+
+      document.getElementById('dept-btn-cpo-flow')?.addEventListener('click', async () => {
+        const goal = window.prompt('What initiative should the CPO run Full Flow for?');
+        if (!goal) return;
+        const designBar = window.prompt('Design / quality bar (optional, e.g. Stripe + Apple + Google AI Studio):') || '';
+        setMsg('Launched autonomous CPO Full Flow (Dept 1A Searlo Research → Dept 1B CPO PRD → Dept 2 Design → Dept 3 CTO Feasibility)…');
+        try {
+          const r = await api('/api/cpo/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ projectId: pid || undefined, goal, designBar }) });
+          setMsg(`CPO Run ${r.run.id} started! Refresh in ~60s to read the full Thought Process, Artboards & CTO Feasibility Report.`);
+        } catch (e) { setMsg(`Error: ${e.message}`); }
       });
 
       document.getElementById('dept-btn-research')?.addEventListener('click', async () => {
@@ -190,7 +202,7 @@
               </div>
             </div>
             <div style="display:flex;justify-content:center;background:#0b0d12;padding:12px;border-radius:10px">
-              <iframe id="ab-iframe" src="${esc(url)}" sandbox="allow-same-origin" style="width:${w};height:520px;border:1px solid #ffffff22;border-radius:8px;background:#fff"></iframe>
+              <iframe id="ab-iframe" src="${esc(url)}" sandbox="allow-same-origin allow-scripts" style="width:${w};height:520px;border:1px solid #ffffff22;border-radius:8px;background:#fff"></iframe>
             </div>
           `;
           document.getElementById('ab-vp-desk')?.addEventListener('click', () => { previewViewport = 'desktop'; const f = document.getElementById('ab-iframe'); if (f) f.style.width = '100%'; });

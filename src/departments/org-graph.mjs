@@ -120,13 +120,14 @@ export function buildOrgGraph({ mcpPlane, workerSupervisor, designProvider, live
   const byKind = (kinds) => artifacts.filter((a) => kinds.includes(a.kind));
   const prodArts = byKind(['competitor_dossier', 'opportunity_tree', 'prd']);
   const designArts = byKind(['design_pack', 'asset_manifest']);
+  const feasArts = byKind(['feasibility_report']);
   const qaArts = byKind(['product_qa_report', 'release_docs']);
 
   // 3. Departments Org Chart Nodes
   const departments = [
     {
       id: 'founder',
-      name: 'Founder · Human-in-the-Loop',
+      name: 'CEO / Founder · Human-in-the-Loop',
       badge: 'Decision Authority',
       color: '#f59e0b',
       mission: 'Chooses Full PRD + Design Flow vs. Fast-Track Mode, approves PRDs & Stitch Artboards, and co-designs live via Voice + Screen Share.',
@@ -141,8 +142,8 @@ export function buildOrgGraph({ mcpPlane, workerSupervisor, designProvider, live
     },
     {
       id: 'product',
-      name: 'Dept 1 · Product & Strategy',
-      badge: 'P1 Upstream',
+      name: 'CPO · Dept 1 Product & Research',
+      badge: 'CPO Org · Searlo Web',
       color: '#6366f1',
       mission: 'Grounds every feature in real competitor evidence, user psychology, Opportunity Solution Trees, and CPO Skeptic scope cuts before code starts.',
       activeProvider: 'Web + Playwright Capture + wl-mcp',
@@ -162,7 +163,7 @@ export function buildOrgGraph({ mcpPlane, workerSupervisor, designProvider, live
     },
     {
       id: 'design',
-      name: 'Dept 2 · UI/UX & Graphics',
+      name: 'CPO · Dept 2 Design & Stitch',
       badge: 'P2 Upstream',
       color: '#ec4899',
       mission: 'Turns approved PRDs into DESIGN.md-bound Google Stitch multi-screen artboards, interactive HTML prototypes, icons, and empty-state graphics.',
@@ -182,7 +183,7 @@ export function buildOrgGraph({ mcpPlane, workerSupervisor, designProvider, live
     },
     {
       id: 'engineering',
-      name: 'Dept 3 · Engineering & Refinery',
+      name: 'CTO · Dept 3 Engineering & Feasibility',
       badge: 'Core Factory',
       color: '#10b981',
       mission: 'Slices approved PRDs & Design Packs (or Fast-Track stories) into 6–8 disjoint parallel wave tasks with deterministic Refinery merges and 2-shard gates.',
@@ -209,7 +210,7 @@ export function buildOrgGraph({ mcpPlane, workerSupervisor, designProvider, live
     },
     {
       id: 'product_qa',
-      name: 'Dept 4 · Product & UX QA + Docs',
+      name: 'CPO · Dept 4 Independent UX QA & Docs',
       badge: 'P3 Loop B',
       color: '#38bdf8',
       mission: 'Runs autonomous Desktop + Mobile Playwright video walkthroughs, scores against Nielsen 10 + Customer-First rules, files P0/P1 UX bugs, and auto-drafts Release Docs.',
@@ -306,6 +307,7 @@ export function buildOrgGraph({ mcpPlane, workerSupervisor, designProvider, live
           status: 'approved',
           dept: 'engineering',
         },
+        ...feasArts.slice(-20).reverse().map((a) => artItem(a, 'engineering')),
         ...stories.slice(-20).reverse().map((s) => {
           const stTasks = tasks.filter((t) => t.storyId === s.id);
           const closed = stTasks.filter((t) => t.status === 'closed').length;
@@ -422,6 +424,7 @@ export function readOrgFile({ ref, mcpPlane, repoDir, skillsDirs = [] } = {}) {
       citations: art.citations || [],
       media: art.media || [],
       approvals: art.approvals || [],
+      thoughtTrail: art.thoughtTrail || null,
       artifactId: art.id,
     };
   }

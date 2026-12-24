@@ -15,6 +15,7 @@ import { randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { DEPARTMENT_TOOLS, getUpstreamContextForTask, handleDepartmentTool } from '../departments/artifacts.mjs';
+import { webSearch, webBrowse } from '../departments/web-search.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { addDecision, addPitfall, compileContextPack, loadDecisions, loadPitfalls, updateProductRegistry } from '../registry/compile.mjs';
 
@@ -1968,6 +1969,22 @@ export class ControlPlane {
   }
 }
 
+export async function handleJsonRpcAsync(plane, msg) {
+  const { id, method, params } = msg || {};
+  if (method === 'tools/call' && (params?.name === 'wl_web_search' || params?.name === 'wl_web_browse')) {
+    try {
+      const a = params?.arguments || {};
+      const out = params.name === 'wl_web_search'
+        ? await webSearch({ query: a.query, limit: a.limit, provider: a.provider })
+        : await webBrowse({ url: a.url, screenshot: a.screenshot !== false, artifactsDir: plane.artifactsDir });
+      return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] } };
+    } catch (err) {
+      return { jsonrpc: '2.0', id, result: { isError: true, content: [{ type: 'text', text: err?.message || String(err) }] } };
+    }
+  }
+  return handleJsonRpc(plane, msg);
+}
+
 export function handleJsonRpc(plane, msg) {
   const { id, method, params } = msg || {};
   if (method === 'initialize') {
@@ -2015,8 +2032,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (!trimmed) return;
     try {
       const req = JSON.parse(trimmed);
-      const res = handleJsonRpc(plane, req);
-      if (res) process.stdout.write(JSON.stringify(res) + '\n');
+      Promise.resolve(handleJsonRpcAsync(plane, req)).then((res) => {
+        if (res) process.stdout.write(JSON.stringify(res) + '\n');
+      }).catch((err) => {
+        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: req?.id ?? null, error: { code: -32603, message: err.message } }) + '\n');
+      });
     } catch (err) {
       process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: err.message } }) + '\n');
     }

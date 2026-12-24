@@ -10,6 +10,8 @@ import { createDesignProvider } from './design-provider.mjs';
 import { createLiveProvider } from './live-provider.mjs';
 import { runLoopBProductQa } from './product-qa.mjs';
 import { buildOrgGraph, readOrgFile } from './org-graph.mjs';
+import { getWebSearchStatus, webSearch, webBrowse } from './web-search.mjs';
+import { createCpoRunner } from './cpo-runner.mjs';
 
 const MEDIA_MIME = {
   '.png': 'image/png',
@@ -32,6 +34,7 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
   const effectiveRepoDir = repoDir || config?.repoDir || mcpPlane.repoDir || process.cwd();
   const designProvider = createDesignProvider({ config, repoDir: effectiveRepoDir, artifactsDir: effectiveArtifactsDir });
   const liveProvider = createLiveProvider({ config, repoDir: effectiveRepoDir, mcpPlane });
+  const cpoRunner = createCpoRunner({ mcpPlane, repoDir: effectiveRepoDir, artifactsDir: effectiveArtifactsDir });
 
   return {
     designProvider,
@@ -80,6 +83,8 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
           designProvider: designProvider.getStatus(),
           liveProvider: liveProvider.getStatus(),
           qaProvider: config?.qaProvider || { provider: 'openai' },
+          webSearch: getWebSearchStatus(),
+          cpoRuns: cpoRunner.listRuns().slice(0, 5),
           counts: {
             artifacts: (state.artifacts || []).length,
             approvedPrds: (state.artifacts || []).filter((a) => a.kind === 'prd' && a.status === 'approved').length,
@@ -118,7 +123,7 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
           if (!html) return sendJson(res, 404, { error: 'No HTML artboard preview stored for this artifact.' });
           res.writeHead(200, {
             'Content-Type': 'text/html; charset=utf-8',
-            'Content-Security-Policy': "default-src 'self' 'unsafe-inline' data:;",
+            'Content-Security-Policy': "default-src 'self' 'unsafe-inline' data:; script-src 'self' 'unsafe-inline';",
           });
           res.end(html);
           return true;
@@ -148,6 +153,50 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
         } catch (err) {
           return sendJson(res, 404, { error: err?.message || 'Artifact not found' });
         }
+      }
+
+      // 2.5 Web Search, Visual Browse & Autonomous CPO Full Flow Runner
+      if (req.method === 'GET' && pathname === '/api/web/status') {
+        return sendJson(res, 200, { ok: true, ...getWebSearchStatus() });
+      }
+      if (req.method === 'POST' && pathname === '/api/web/search') {
+        const body = await readJsonBody(req, 65536);
+        const out = await webSearch({ query: body.query, limit: body.limit, provider: body.provider });
+        return sendJson(res, out.ok ? 200 : 400, out);
+      }
+      if (req.method === 'POST' && pathname === '/api/web/browse') {
+        const body = await readJsonBody(req, 65536);
+        const out = await webBrowse({ url: body.url, screenshot: body.screenshot !== false, artifactsDir: effectiveArtifactsDir });
+        return sendJson(res, 200, out);
+      }
+      const resMediaMatch = pathname.match(/^\/api\/research\/media\/([A-Za-z0-9._-]+)$/);
+      if (req.method === 'GET' && resMediaMatch) {
+        const base = resolve(effectiveArtifactsDir, 'research');
+        const full = resolve(base, resMediaMatch[1]);
+        if (!full.startsWith(base) || !existsSync(full)) return sendJson(res, 404, { error: 'Research media not found' });
+        const ext = extname(full).toLowerCase();
+        res.writeHead(200, { 'Content-Type': MEDIA_MIME[ext] || 'image/png', 'Cache-Control': 'private, max-age=300' });
+        res.end(readFileSync(full));
+        return true;
+      }
+      if (req.method === 'POST' && pathname === '/api/cpo/run') {
+        const body = await readJsonBody(req, 262144);
+        const run = cpoRunner.startRun(body);
+        return sendJson(res, 202, { ok: true, run });
+      }
+      if (req.method === 'GET' && pathname === '/api/cpo/runs') {
+        return sendJson(res, 200, { ok: true, runs: cpoRunner.listRuns() });
+      }
+      const cpoRunMatch = pathname.match(/^\/api\/cpo\/runs\/([A-Za-z0-9._-]+)$/);
+      if (req.method === 'GET' && cpoRunMatch) {
+        const run = cpoRunner.getRun(cpoRunMatch[1]);
+        if (!run) return sendJson(res, 404, { error: 'Run not found' });
+        return sendJson(res, 200, { ok: true, run });
+      }
+      if (req.method === 'POST' && pathname === '/api/cpo/reconcile') {
+        const body = await readJsonBody(req, 262144);
+        const out = await cpoRunner.reconcileWithFeasibility(body);
+        return sendJson(res, 200, out);
       }
 
       // 3. Dept 1: Live Competitor Research Capture
