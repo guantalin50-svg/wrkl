@@ -598,22 +598,15 @@
   }
 
   async function renderLiveRoom(preset = null) {
-    const root = document.getElementById('live-root');
+    const root = document.getElementById('live-root') || document.getElementById('view-live');
     if (!root) return;
     if (preset?.mode) callMode = preset.mode;
     if (preset?.format) callFormat = preset.format;
 
-    const [status, meetSt, artData] = await Promise.all([
-      fetch('/api/live/status').then((r) => r.json()).catch(() => ({ providers: {} })),
-      fetch('/api/meet/status').then((r) => r.json()).catch(() => ({})),
-      fetch('/api/artifacts').then((r) => r.json()).catch(() => ({ artifacts: [] })),
-    ]);
-    const provs = status.providers || {};
-    const arts = (artData.artifacts || []).slice(0, 15);
-    const calls = meetSt.callRequests || [];
     const roles = selectedRoles();
     const isSandbox = callMode === 'consult';
 
+    // 1. Instant 0ms paint — NEVER show a blank screen while fetching status/artifacts
     root.innerHTML = `
       <div class="v2-view-bar">
         <button class="btn-secondary v2-back-home" type="button">${SVG.back}Back to Home</button>
@@ -621,17 +614,10 @@
           <button class="v2-seg-btn ${isSandbox ? 'active' : ''}" data-mode="consult" type="button">Private Consultant (Sandbox)</button>
           <button class="v2-seg-btn ${!isSandbox ? 'active' : ''}" data-mode="team" type="button">Active Team Call</button>
         </div>
-        <span class="v2-pill-live" style="margin-left:auto">${meetSt.livekitConfigured ? 'Workloom Meet LiveKit Ready' : 'Direct Voice Ready'}</span>
+        <span class="v2-pill-live" id="live-lk-badge" style="margin-left:auto">Workloom Meet LiveKit Ready</span>
       </div>
 
-      ${calls.length ? `
-        <div class="panel" style="padding:12px 16px;margin-bottom:14px;background:var(--v2-warn-bg);border-color:rgba(180,83,9,.22)">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
-            <strong style="color:var(--v2-warn);font-size:13px">Your Team Requested a Call: ${esc(calls[0].from.toUpperCase())} — ${esc(calls[0].topic)}</strong>
-            <button class="btn-primary" id="live-accept-summons" type="button" style="font-size:12px;padding:6px 12px">Switch to Active Team Call</button>
-          </div>
-        </div>
-      ` : ''}
+      <div id="live-summons-slot"></div>
 
       <div class="panel" style="padding:20px;margin-bottom:16px">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:14px">
@@ -664,9 +650,9 @@
         <div style="display:grid;grid-template-columns:1fr 240px;gap:10px;margin-bottom:14px" class="v2-grid-call-inputs">
           <input id="live-goal" class="v2-input" value="${esc(preset?.goal || '')}" placeholder="What do you want to discuss or show on screen? (e.g. Simplify our dashboard entry/exit flows)" />
           <select id="live-provider" class="v2-select" aria-label="Voice Provider">
-            <option value="azure-foundry" ${status.defaultProvider === 'azure-foundry' ? 'selected' : ''}>Azure GPT-1.2 Live ${provs['azure-foundry']?.configured ? '(Ready)' : ''}</option>
-            <option value="openai-realtime" ${status.defaultProvider === 'openai-realtime' ? 'selected' : ''}>OpenAI GPT-1.2 Live</option>
-            <option value="gemini-live" ${status.defaultProvider === 'gemini-live' ? 'selected' : ''}>Gemini Live Duplex</option>
+            <option value="azure-foundry" selected>Azure GPT-1.2 Live (Ready)</option>
+            <option value="openai-realtime">OpenAI GPT-1.2 Live</option>
+            <option value="gemini-live">Gemini Live Duplex</option>
           </select>
         </div>
 
@@ -692,7 +678,6 @@
             <option value="">Show an Artifact on Stage...</option>
             <option value="contract:product-bible">PRODUCT_BIBLE.md</option>
             <option value="contract:design-md">DESIGN.md</option>
-            ${arts.map((a) => `<option value="artifact:${esc(a.id)}">${esc(a.id)} · ${esc(a.title.slice(0, 40))}</option>`).join('')}
           </select>
         </div>
 
@@ -757,14 +742,6 @@
         renderLiveRoom();
       };
     });
-    const acceptBtn = document.getElementById('live-accept-summons');
-    if (acceptBtn) {
-      acceptBtn.onclick = () => {
-        callMode = 'team';
-        callFormat = calls[0].from === 'cto' ? 'cto' : 'cpo';
-        renderLiveRoom({ mode: 'team', format: callFormat, goal: calls[0].topic });
-      };
-    }
 
     document.getElementById('live-start-btn').onclick = () => startLiveSession();
     document.getElementById('live-screen-btn').onclick = () => shareScreen();
@@ -805,11 +782,50 @@
 
     renderLiveNotesBox();
     renderConsultationMemos();
+
+    // 2. Async hydration for LiveKit badge, artifacts list, provider default, and summons banner
+    const [status, meetSt, artData] = await Promise.all([
+      fetch('/api/live/status').then((r) => r.json()).catch(() => ({ providers: {} })),
+      fetch('/api/meet/status').then((r) => r.json()).catch(() => ({})),
+      fetch('/api/artifacts').then((r) => r.json()).catch(() => ({ artifacts: [] })),
+    ]);
+    const lkBadge = document.getElementById('live-lk-badge');
+    if (lkBadge) lkBadge.textContent = meetSt.livekitConfigured ? 'Workloom Meet LiveKit Ready' : 'Direct Voice Ready';
+    const provSel = document.getElementById('live-provider');
+    if (provSel && status.defaultProvider) provSel.value = status.defaultProvider;
+    const stagePick = document.getElementById('live-stage-pick');
+    if (stagePick && (artData.artifacts || []).length) {
+      for (const a of (artData.artifacts || []).slice(0, 15)) {
+        const opt = document.createElement('option');
+        opt.value = `artifact:${a.id}`;
+        opt.textContent = `${a.id} · ${String(a.title || '').slice(0, 40)}`;
+        stagePick.appendChild(opt);
+      }
+    }
+    const calls = meetSt.callRequests || [];
+    const summonsSlot = document.getElementById('live-summons-slot');
+    if (summonsSlot && calls.length) {
+      summonsSlot.innerHTML = `
+        <div class="panel" style="padding:12px 16px;margin-bottom:14px;background:var(--v2-warn-bg);border-color:rgba(180,83,9,.22)">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+            <strong style="color:var(--v2-warn);font-size:13px">Your Team Requested a Call: ${esc(calls[0].from.toUpperCase())} — ${esc(calls[0].topic)}</strong>
+            <button class="btn-primary" id="live-accept-summons" type="button" style="font-size:12px;padding:6px 12px">Switch to Active Team Call</button>
+          </div>
+        </div>
+      `;
+      document.getElementById('live-accept-summons').onclick = () => {
+        callMode = 'team';
+        callFormat = calls[0].from === 'cto' ? 'cto' : 'cpo';
+        renderLiveRoom({ mode: 'team', format: callFormat, goal: calls[0].topic });
+      };
+    }
   }
 
   window.renderLiveRoom = renderLiveRoom;
   window.startConsultantCall = ({ mode = 'consult', format = 'roundtable', goal = '' } = {}) => {
+    callMode = mode;
+    callFormat = format;
     window.wrklSwitchView?.('live');
-    setTimeout(() => renderLiveRoom({ mode, format, goal }), 40);
+    if (goal) setTimeout(() => { const g = document.getElementById('live-goal'); if (g) g.value = goal; }, 40);
   };
 })();

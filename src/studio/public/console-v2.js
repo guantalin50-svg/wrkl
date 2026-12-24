@@ -89,39 +89,22 @@
   async function renderHomeView() {
     const root = document.getElementById('home-root') || document.getElementById('view-home');
     if (!root) return;
-    const [brief, meetSt, consultData, brainSt] = await Promise.all([
-      apiJson('/api/brief').catch(() => ({})),
-      apiJson('/api/meet/status').catch(() => ({ callRequests: [] })),
-      apiJson('/api/consultations').catch(() => ({ consultations: [] })),
-      apiJson('/api/brain/status').catch(() => ({ stats: {} })),
-    ]);
-    const calls = meetSt.callRequests || [];
-    const memos = (consultData.consultations || []).slice(0, 4);
-    const headline = brief.headline || 'Your product & engineering studio is standing by.';
-    const brainNodes = brainSt.stats?.activeNodes || 0;
 
+    // 1. Instant 0ms paint of the 3 Entry Doors so the founder NEVER sees a blank loading screen
     root.innerHTML = `
       <div class="v2-home-hero">
-        <div style="min-width:0;flex:1">
+        <div style="flex:1 1 260px;min-width:0">
           <span class="eyebrow">WORKLOOM STUDIO · CLEAR ENTRY &amp; EXIT</span>
           <h1 style="margin:4px 0 4px;font-size:22px;letter-spacing:-0.025em">What would you like to do right now?</h1>
-          <div class="muted" style="font-size:13px">${esc(headline)} · ${brainNodes} memories indexed in AI Brain</div>
+          <div class="muted" id="home-status-line" style="font-size:13px">Loading live studio status...</div>
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <span class="v2-pill-live">${meetSt.livekitConfigured ? 'Workloom Meet LiveKit Ready' : 'Voice Ready'}</span>
+          <span class="v2-pill-live" id="home-lk-pill">Voice Ready</span>
           <button class="btn-secondary" id="home-cmd-btn" type="button" style="font-size:12.5px">Search Everything (Ctrl K)</button>
         </div>
       </div>
 
-      ${calls.length ? `
-        <div class="panel" style="padding:14px 18px;margin-bottom:16px;background:var(--v2-warn-bg);border-color:rgba(180,83,9,.22);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
-          <div>
-            <strong style="color:var(--v2-warn);font-size:13.5px">Incoming Call Request from ${esc(calls[0].from.toUpperCase())}:</strong>
-            <span style="font-size:13px;color:var(--v2-ink);margin-left:6px">${esc(calls[0].topic)}</span>
-          </div>
-          <button class="btn-primary" id="home-join-summons" type="button" style="font-size:12.5px;padding:7px 14px">Join Call Now →</button>
-        </div>
-      ` : ''}
+      <div id="home-summons-slot"></div>
 
       <div class="v2-doors-grid">
         <div class="v2-door-card is-primary">
@@ -166,23 +149,11 @@
           </div>
           <button class="btn-secondary" id="home-open-memos" type="button" style="font-size:12px;padding:6px 12px">Open Consult Room</button>
         </div>
-        ${memos.length ? memos.map((m) => `
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--v2-line);border-radius:10px;margin-bottom:8px;flex-wrap:wrap;background:var(--v2-sunken)">
-            <div>
-              <strong style="font-size:13px">${esc(m.title)}</strong>
-              <div class="muted" style="font-size:11.5px">${esc(m.id)} · ${m.status === 'promoted' ? 'Handed off to team' : 'Private sandbox (team untouched)'}</div>
-            </div>
-            <div style="display:flex;gap:6px">
-              <button class="btn-secondary home-memo-view" type="button" style="font-size:12px;padding:5px 10px">Review / Promote →</button>
-            </div>
-          </div>
-        `).join('') : '<div class="muted" style="font-size:13px">No private consultations saved yet. Click <strong>Joint Roundtable (CPO + CTO)</strong> above to brainstorm privately without waking your team.</div>'}
+        <div id="home-memos-slot" class="muted" style="font-size:13px">Loading saved consultation memos...</div>
       </div>
     `;
 
     document.getElementById('home-cmd-btn').onclick = openCommandPalette;
-    const joinSummons = document.getElementById('home-join-summons');
-    if (joinSummons) joinSummons.onclick = () => window.startConsultantCall?.({ mode: 'team', format: calls[0].from === 'cto' ? 'cto' : 'cpo', goal: calls[0].topic });
     document.getElementById('door-roundtable').onclick = () => window.startConsultantCall?.({ mode: 'consult', format: 'roundtable' });
     document.getElementById('door-ccpo').onclick = () => window.startConsultantCall?.({ mode: 'consult', format: 'cpo' });
     document.getElementById('door-ccto').onclick = () => window.startConsultantCall?.({ mode: 'consult', format: 'cto' });
@@ -191,7 +162,51 @@
     document.getElementById('door-fast-track').onclick = () => openActionDrawer('fast-track-story');
     document.getElementById('door-open-build').onclick = () => switchView('briefing');
     document.getElementById('home-open-memos').onclick = () => switchView('live');
-    root.querySelectorAll('.home-memo-view').forEach((b) => { b.onclick = () => switchView('live'); });
+
+    // 2. Hydrate live metrics, LiveKit badge, summons banner, and saved memos asynchronously
+    const [brief, meetSt, consultData, brainSt] = await Promise.all([
+      apiJson('/api/brief').catch(() => ({})),
+      apiJson('/api/meet/status').catch(() => ({ callRequests: [] })),
+      apiJson('/api/consultations').catch(() => ({ consultations: [] })),
+      apiJson('/api/brain/status').catch(() => ({ stats: {} })),
+    ]);
+    const calls = meetSt.callRequests || [];
+    const memos = (consultData.consultations || []).slice(0, 4);
+    const headline = brief.headline || 'Your product & engineering studio is standing by.';
+    const brainNodes = brainSt.stats?.activeNodes || 0;
+
+    const statusLine = document.getElementById('home-status-line');
+    if (statusLine) statusLine.textContent = `${headline} · ${brainNodes} memories indexed in AI Brain`;
+    const lkPill = document.getElementById('home-lk-pill');
+    if (lkPill) lkPill.textContent = meetSt.livekitConfigured ? 'Workloom Meet LiveKit Ready' : 'Voice Ready';
+
+    const summonsSlot = document.getElementById('home-summons-slot');
+    if (summonsSlot && calls.length) {
+      summonsSlot.innerHTML = `
+        <div class="panel" style="padding:14px 18px;margin-bottom:16px;background:var(--v2-warn-bg);border-color:rgba(180,83,9,.22);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+          <div>
+            <strong style="color:var(--v2-warn);font-size:13.5px">Incoming Call Request from ${esc(calls[0].from.toUpperCase())}:</strong>
+            <span style="font-size:13px;color:var(--v2-ink);margin-left:6px">${esc(calls[0].topic)}</span>
+          </div>
+          <button class="btn-primary" id="home-join-summons" type="button" style="font-size:12.5px;padding:7px 14px">Join Call Now →</button>
+        </div>
+      `;
+      document.getElementById('home-join-summons').onclick = () => window.startConsultantCall?.({ mode: 'team', format: calls[0].from === 'cto' ? 'cto' : 'cpo', goal: calls[0].topic });
+    }
+
+    const memosSlot = document.getElementById('home-memos-slot');
+    if (memosSlot) {
+      memosSlot.innerHTML = memos.length ? memos.map((m) => `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--v2-line);border-radius:10px;margin-bottom:8px;flex-wrap:wrap;background:var(--v2-sunken)">
+          <div>
+            <strong style="font-size:13px">${esc(m.title)}</strong>
+            <div class="muted" style="font-size:11.5px">${esc(m.id)} · ${m.status === 'promoted' ? 'Handed off to team' : 'Private sandbox (team untouched)'}</div>
+          </div>
+          <button class="btn-secondary home-memo-view" type="button" style="font-size:12px;padding:5px 10px">Review / Promote →</button>
+        </div>
+      `).join('') : '<div class="muted" style="font-size:13px">No private consultations saved yet. Click <strong>Joint Roundtable (CPO + CTO)</strong> above to brainstorm privately without waking your team.</div>';
+      memosSlot.querySelectorAll('.home-memo-view').forEach((b) => { b.onclick = () => switchView('live'); });
+    }
   }
 
   async function apiJson(url, opts) {
@@ -599,13 +614,20 @@
       };
     }
 
-    // 2. Ensure Home & AI Brain view sections exist inside <main class="stage">
+    // 2. Ensure Home, Live Call Room, and AI Brain view sections exist inside <main class="stage">
     if (!document.getElementById('view-home')) {
       const hSec = document.createElement('section');
       hSec.id = 'view-home';
       hSec.className = 'view active';
       hSec.innerHTML = '<div class="mc-stack"><div id="home-root"></div></div>';
       main.prepend(hSec);
+    }
+    if (!document.getElementById('view-live')) {
+      const lSec = document.createElement('section');
+      lSec.id = 'view-live';
+      lSec.className = 'view';
+      lSec.innerHTML = '<div class="mc-stack"><div id="live-root"></div></div>';
+      main.appendChild(lSec);
     }
     if (!document.getElementById('view-brain')) {
       const sec = document.createElement('section');
