@@ -755,3 +755,69 @@ test('Regression: consultancy.js prevents exponential poll storms & gpt-live-1.2
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('Workloom Meet Multi-Agent Orchestrator: room parsing, floor mutex intent commands, VAD gate, and full-screen /meet/:code + PDF routes', async () => {
+  const { parseMeetRoomCode, detectFloorCommand, computePcm16Rms } = await import('../src/departments/meet-orchestrator.mjs');
+
+  // 1. Workloom Meet URL & code parsing
+  assert.equal(parseMeetRoomCode('https://meet.useworkloom.com/KITE-4827'), 'kite-4827');
+  assert.equal(parseMeetRoomCode('https://meet.useworkloom.com/kite-4827/room'), 'kite-4827');
+  assert.equal(parseMeetRoomCode('KITE-4827'), 'kite-4827');
+  assert.match(parseMeetRoomCode(''), /^exec-[a-f0-9]{6}$/);
+
+  // 2. Deterministic floor & anti-chaos commands
+  const roles = ['consultant_cpo', 'consultant_cto'];
+  assert.deepEqual(detectFloorCommand('Please stay quiet for a second', roles), { action: 'quiet_all' });
+  assert.deepEqual(detectFloorCommand('I want the CPO to talk with the CTO', roles), { action: 'debate', first: 'consultant_cpo', second: 'consultant_cto' });
+  assert.deepEqual(detectFloorCommand('Hey Verse, what about latency?', roles), { action: 'give_floor', role: 'consultant_cto' });
+  assert.deepEqual(detectFloorCommand('Coral what is the UX issue?', roles), { action: 'give_floor', role: 'consultant_cpo' });
+  assert.deepEqual(detectFloorCommand('Mute CTO please', roles), { action: 'mute_agent', role: 'consultant_cto' });
+  assert.equal(detectFloorCommand('Give me a poll on these options', roles)?.tool, 'poll');
+  assert.equal(detectFloorCommand('Share the PDF report', roles)?.tool, 'share_doc');
+  assert.equal(detectFloorCommand('Create a breakout room for CTO', roles)?.tool, 'breakout');
+
+  // 3. PCM16 RMS VAD gate separates silence from speech
+  assert.equal(computePcm16Rms(new Int16Array(480)), 0);
+  const loud = new Int16Array(480);
+  loud.fill(2500);
+  assert.ok(computePcm16Rms(loud) > 2000);
+
+  // 4. Full-screen /meet/:code UI, /meet-room.js, orchestrator API, and printable PDF report
+  const tmp = makeTmpDir('wrkl-meet-ui-');
+  const cfg = validateConfig({
+    ...buildDefaultConfig(tmp),
+    studio: { host: '127.0.0.1', port: 0, dataDir: '.wrkl/data', registryDir: '.wrkl/registry', artifactsDir: '.wrkl/artifacts' },
+  }, tmp);
+  const srv = await startStudioServer({ config: cfg, demoMode: true });
+  try {
+    const meetHtmlRes = await fetch(`${srv.url}/meet/kite-4827`);
+    assert.equal(meetHtmlRes.status, 200);
+    const meetHtml = await meetHtmlRes.text();
+    assert.match(meetHtml, /id="tiles-grid"/);
+    assert.match(meetHtml, /id="btn-quiet-all"/);
+    assert.match(meetHtml, /id="btn-debate"/);
+    assert.match(meetHtml, /id="btn-quick-poll"/);
+    assert.match(meetHtml, /id="btn-share-pdf"/);
+    assert.equal((await fetch(`${srv.url}/meet-room.js`)).status, 200);
+
+    const roomsRes = await fetch(`${srv.url}/api/meet/orchestrator/rooms`).then((r) => r.json());
+    assert.equal(roomsRes.ok, true);
+    assert.ok(Array.isArray(roomsRes.rooms));
+
+    const briefRes = await fetch(`${srv.url}/api/meet/room/kite-4827/brief.html`);
+    assert.equal(briefRes.status, 200);
+    assert.match(await briefRes.text(), /Executive Call Brief/);
+
+    const eng = await fetch(`${srv.url}/api/consultancy/engagements`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ problem: 'PDF export check', selectedPersonas: ['managing_partner'] }),
+    }).then((r) => r.json());
+    const pdfRes = await fetch(`${srv.url}/api/consultancy/engagements/${eng.engagement.id}/pdf`);
+    assert.equal(pdfRes.status, 200);
+    assert.match(await pdfRes.text(), /Download \/ Print PDF/);
+  } finally {
+    await srv.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

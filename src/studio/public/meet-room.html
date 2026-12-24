@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Workloom Meet · Executive Room</title>
+  <style>
+    :root {
+      --bg: #0f1117;
+      --surface: #171a23;
+      --surface-2: #1f2430;
+      --line: rgba(255,255,255,.09);
+      --ink: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #6366f1;
+      --accent-soft: rgba(99,102,241,.18);
+      --good: #22c55e;
+      --warn: #f59e0b;
+      --bad: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; overflow: hidden; }
+    .shell { display: grid; grid-template-rows: 56px 1fr 74px; height: 100dvh; }
+    .topbar { display: flex; align-items: center; justify-content: space-between; padding: 0 20px; border-bottom: 1px solid var(--line); background: var(--surface); gap: 12px; }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 14.5px; }
+    .brand-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--good); box-shadow: 0 0 10px var(--good); }
+    .room-pill { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; padding: 4px 10px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); color: #cbd5e1; }
+    .top-actions { display: flex; align-items: center; gap: 8px; }
+    .main { display: grid; grid-template-columns: 1fr 370px; min-height: 0; }
+    @media (max-width: 960px) { .main { grid-template-columns: 1fr; } .dock { display: none; } }
+    .stage-wrap { position: relative; display: flex; flex-direction: column; padding: 18px; gap: 14px; min-height: 0; overflow: hidden; }
+    .page-banner { display: none; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-radius: 10px; background: rgba(99,102,241,.2); border: 1px solid rgba(99,102,241,.45); font-size: 13px; }
+    .page-banner.show { display: flex; }
+    .tiles-grid { flex: 1; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; align-content: center; min-height: 0; }
+    .tile { position: relative; background: var(--surface); border: 2px solid var(--line); border-radius: 16px; min-height: 220px; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 18px; overflow: hidden; transition: border-color .18s ease, box-shadow .18s ease; }
+    .tile.is-speaking { border-color: var(--good); box-shadow: 0 0 0 3px rgba(34,197,94,.22); }
+    .tile.has-floor { border-color: var(--accent); }
+    .tile.is-muted-host { opacity: .72; }
+    .tile video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; }
+    .avatar { width: 72px; height: 72px; border-radius: 50%; display: grid; place-items: center; font-size: 24px; font-weight: 700; color: #fff; margin-bottom: 12px; position: relative; z-index: 2; }
+    .tile-name { font-size: 15px; font-weight: 600; z-index: 2; }
+    .tile-sub { font-size: 12px; color: var(--muted); margin-top: 3px; z-index: 2; }
+    .tile-badge { position: absolute; top: 12px; left: 12px; z-index: 3; font-size: 11px; font-weight: 600; padding: 4px 9px; border-radius: 999px; background: rgba(15,17,23,.82); border: 1px solid var(--line); }
+    .tile-badge.speaking { background: rgba(34,197,94,.22); border-color: rgba(34,197,94,.5); color: #86efac; }
+    .tile-badge.muted { background: rgba(239,68,68,.18); border-color: rgba(239,68,68,.4); color: #fca5a5; }
+    .tile-controls { position: absolute; bottom: 12px; left: 12px; right: 12px; z-index: 3; display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; }
+    .screen-stage { display: none; flex: 1.4; background: #05070b; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; position: relative; min-height: 220px; }
+    .screen-stage.show { display: block; }
+    .screen-stage video { width: 100%; height: 100%; object-fit: contain; }
+    .captions-bar { padding: 10px 16px; border-radius: 12px; background: rgba(15,17,23,.88); border: 1px solid var(--line); font-size: 13.5px; line-height: 1.45; min-height: 44px; display: flex; align-items: center; gap: 10px; }
+    .captions-who { font-weight: 700; color: #a5b4fc; white-space: nowrap; }
+    .dock { display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--surface); min-height: 0; }
+    .dock-tabs { display: flex; border-bottom: 1px solid var(--line); overflow-x: auto; }
+    .dock-tab { flex: 1; padding: 12px 8px; background: none; border: 0; border-bottom: 2px solid transparent; color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+    .dock-tab.active { color: var(--ink); border-bottom-color: var(--accent); }
+    .dock-body { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+    .dock-foot { padding: 12px; border-top: 1px solid var(--line); display: flex; gap: 8px; }
+    .dock-input { flex: 1; padding: 9px 12px; border-radius: 9px; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink); font-size: 13px; }
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 13px; border-radius: 9px; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink); font-size: 12.5px; font-weight: 600; cursor: pointer; text-decoration: none; }
+    .btn:hover { background: #293040; }
+    .btn-primary { background: var(--accent); border-color: transparent; color: #fff; }
+    .btn-primary:hover { background: #4f46e5; }
+    .btn-danger { background: rgba(239,68,68,.2); border-color: rgba(239,68,68,.5); color: #fca5a5; }
+    .btn-danger.solid { background: var(--bad); border-color: transparent; color: #fff; }
+    .btn-warn { background: rgba(245,158,11,.2); border-color: rgba(245,158,11,.5); color: #fde68a; }
+    .btn-sm { padding: 5px 10px; font-size: 11.5px; border-radius: 7px; }
+    .controls-bar { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 0 20px; border-top: 1px solid var(--line); background: var(--surface); flex-wrap: wrap; }
+    .card { padding: 11px 12px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); font-size: 12.5px; line-height: 1.45; }
+    .tr-item { padding: 8px 10px; border-radius: 8px; background: var(--surface-2); border-left: 3px solid var(--accent); font-size: 12.5px; line-height: 1.45; }
+    .tr-item.ceo { border-left-color: #38bdf8; }
+    .tr-item.system { border-left-color: var(--warn); background: rgba(245,158,11,.08); color: #fde68a; }
+    .tr-item.tool { border-left-color: var(--good); background: rgba(34,197,94,.08); }
+    .poll-opt { width: 100%; text-align: left; margin-top: 6px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; display: flex; justify-content: space-between; font-size: 12.5px; }
+    .poll-opt:hover { border-color: var(--accent); }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-dot" id="conn-dot"></span>
+        <span>Workloom Meet</span>
+        <span class="room-pill" id="room-code-pill">connecting...</span>
+        <span id="room-goal-label" style="color:var(--muted);font-size:12.5px;font-weight:400;max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>
+      </div>
+      <div class="top-actions">
+        <button class="btn btn-sm" id="btn-copy-link" type="button">Copy Invite Link</button>
+        <a class="btn btn-sm" id="btn-back-studio" href="/#live" target="_blank">Studio Control Pane ↗</a>
+      </div>
+    </header>
+
+    <div class="main">
+      <section class="stage-wrap">
+        <div class="page-banner" id="page-banner">
+          <span id="page-banner-text">Shared document</span>
+          <a class="btn btn-primary btn-sm" id="page-banner-open" href="#" target="_blank" rel="noopener">Open Document ↗</a>
+        </div>
+        <div class="screen-stage" id="screen-stage"><video id="screen-video" autoplay playsinline></video></div>
+        <div class="tiles-grid" id="tiles-grid"></div>
+        <div class="captions-bar" id="captions-bar">
+          <span class="captions-who" id="cap-who">Live Captions</span>
+          <span id="cap-text" style="color:var(--muted)">Everyone hears everyone &amp; AI advisors auto-mute after speaking.</span>
+        </div>
+      </section>
+
+      <aside class="dock">
+        <div class="dock-tabs">
+          <button class="dock-tab active" data-tab="transcript" type="button">Transcript</button>
+          <button class="dock-tab" data-tab="polls" type="button">Polls</button>
+          <button class="dock-tab" data-tab="qa" type="button">Q&amp;A</button>
+          <button class="dock-tab" data-tab="docs" type="button">Docs / PDF</button>
+          <button class="dock-tab" data-tab="breakouts" type="button">Breakouts</button>
+        </div>
+        <div class="dock-body" id="dock-body"></div>
+        <form class="dock-foot" id="dock-form">
+          <input class="dock-input" id="dock-input" placeholder="Send chat or command (e.g. 'stay quiet', 'CPO talk to CTO', 'create a poll')..." />
+          <button class="btn btn-primary btn-sm" type="submit">Send</button>
+        </form>
+      </aside>
+    </div>
+
+    <footer class="controls-bar">
+      <button class="btn" id="btn-mic" type="button">Mic: On</button>
+      <button class="btn" id="btn-cam" type="button">Camera: Off</button>
+      <button class="btn" id="btn-screen" type="button">Share Screen</button>
+      <button class="btn btn-warn" id="btn-quiet-all" type="button">Stay Quiet (Mute All AI)</button>
+      <button class="btn" id="btn-debate" type="button">CPO ↔ CTO Debate</button>
+      <button class="btn" id="btn-quick-poll" type="button">+ Launch Poll</button>
+      <button class="btn" id="btn-share-pdf" type="button">Share PDF / Brief</button>
+      <button class="btn btn-danger solid" id="btn-leave" type="button">End &amp; Save Memo</button>
+    </footer>
+  </div>
+
+  <script src="/vendor/livekit-client.umd.js"></script>
+  <script src="/meet-room.js"></script>
+</body>
+</html>

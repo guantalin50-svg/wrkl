@@ -16,6 +16,7 @@ import { createCpoRunner } from './cpo-runner.mjs';
 import { createAiBrain } from './brain.mjs';
 import { createMeetBridge } from './meet-bridge.mjs';
 import { createConsultancyEngine } from './consultancy.mjs';
+import { createMeetingOrchestrator } from './meet-orchestrator.mjs';
 
 const MEDIA_MIME = {
   '.png': 'image/png',
@@ -43,6 +44,7 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
   const meetBridge = mcpPlane._meetBridge || (mcpPlane._meetBridge = createMeetBridge({ mcpPlane, dataDir: mcpPlane.dataDir, aiBrain, cpoRunner }));
   const consultancy = mcpPlane._consultancy || (mcpPlane._consultancy = createConsultancyEngine({ mcpPlane, dataDir: mcpPlane.dataDir, repoDir: effectiveRepoDir, aiBrain, cpoRunner }));
   const liveProvider = createLiveProvider({ config, repoDir: effectiveRepoDir, mcpPlane, aiBrain, webSearchFn: webSearch });
+  const meetOrchestrator = mcpPlane._meetOrchestrator || (mcpPlane._meetOrchestrator = createMeetingOrchestrator({ liveProvider, meetBridge, mcpPlane, aiBrain, webSearchFn: webSearch, repoDir: effectiveRepoDir }));
 
   function resolveLiveKitClientBundle() {
     const candidates = [
@@ -61,6 +63,7 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
   return {
     designProvider,
     liveProvider,
+    meetOrchestrator,
 
     async handle(req, res, pathname, url, readJsonBody) {
       // 0. Org Chart, Knowledge Graph & File System Explorer
@@ -490,7 +493,101 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
         return true;
       }
 
-      // 5. Phase 3A: Unified LiveProvider (Loop A: GPT-1.2 Live default / Gemini Duplex switchable)
+      // 5. Phase 3A: Unified LiveProvider + Server-Side Workloom Meet LiveKit Orchestrator
+      const meetPageMatch = pathname.match(/^\/meet\/([A-Za-z0-9:._-]+)$/);
+      if (req.method === 'GET' && meetPageMatch) {
+        const htmlCandidates = [
+          resolve(import.meta.dirname, '..', 'studio', 'public', 'meet-room.html'),
+          resolve(effectiveRepoDir, 'src', 'studio', 'public', 'meet-room.html'),
+        ];
+        const htmlFile = htmlCandidates.find((p) => existsSync(p));
+        if (!htmlFile) return sendJson(res, 404, { error: 'Meet room UI not installed.' });
+        const lkOrigin = (() => { try { return process.env.LIVEKIT_URL ? new URL(process.env.LIVEKIT_URL).origin : ''; } catch { return ''; } })();
+        const lkHttps = lkOrigin.startsWith('wss://') ? lkOrigin.replace('wss://', 'https://') : '';
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'Content-Security-Policy': `default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src 'self'; connect-src 'self' https://api.openai.com https://generativelanguage.googleapis.com ${lkOrigin} ${lkHttps}`.trim(),
+        });
+        res.end(readFileSync(htmlFile));
+        return true;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/meet/orchestrator/spawn') {
+        const body = await readJsonBody(req, 262144);
+        const out = await meetOrchestrator.spawnRoom({
+          roomCode: body.roomCode || null,
+          meetUrl: body.meetUrl || null,
+          roles: body.roles || ['consultant_cpo', 'consultant_cto'],
+          mode: body.mode || 'consult',
+          goal: body.goal || '',
+          caseId: body.caseId || null,
+          projectId: body.projectId || null,
+        });
+        return sendJson(res, 200, out);
+      }
+
+      if (req.method === 'GET' && pathname === '/api/meet/orchestrator/rooms') {
+        return sendJson(res, 200, { ok: true, rooms: meetOrchestrator.listRooms() });
+      }
+
+      const orchJoinMatch = pathname.match(/^\/api\/meet\/orchestrator\/room\/([^/]+)\/join$/);
+      if (req.method === 'POST' && orchJoinMatch) {
+        const body = await readJsonBody(req, 65536);
+        const out = meetOrchestrator.mintJoinPass(decodeURIComponent(orchJoinMatch[1]), body || {});
+        return sendJson(res, out.ok ? 200 : 400, out);
+      }
+
+      const orchCtrlMatch = pathname.match(/^\/api\/meet\/orchestrator\/room\/([^/]+)\/control$/);
+      if (req.method === 'POST' && orchCtrlMatch) {
+        const body = await readJsonBody(req, 131072);
+        const out = await meetOrchestrator.controlRoom(decodeURIComponent(orchCtrlMatch[1]), body || {});
+        return sendJson(res, out.ok ? 200 : 404, out);
+      }
+
+      const orchStopMatch = pathname.match(/^\/api\/meet\/orchestrator\/room\/([^/]+)\/stop$/);
+      if (req.method === 'POST' && orchStopMatch) {
+        const body = await readJsonBody(req, 65536);
+        const out = await meetOrchestrator.stopRoom(decodeURIComponent(orchStopMatch[1]), body || {});
+        return sendJson(res, 200, out);
+      }
+
+      const orchGetMatch = pathname.match(/^\/api\/meet\/orchestrator\/room\/([^/]+)$/);
+      if (req.method === 'GET' && orchGetMatch) {
+        const st = meetOrchestrator.getRoomState(decodeURIComponent(orchGetMatch[1]));
+        return sendJson(res, st ? 200 : 404, st ? { ok: true, state: st } : { ok: false, error: 'Room not active' });
+      }
+
+      const briefMatch = pathname.match(/^\/api\/meet\/room\/([^/]+)\/brief\.html$/);
+      if (req.method === 'GET' && briefMatch) {
+        const code = decodeURIComponent(briefMatch[1]);
+        const st = meetOrchestrator.getRoomState(code);
+        const escH = (s) => String(s || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+        const html = `<!doctype html><html><head><meta charset="utf-8"><title>Executive Call Brief · ${escH(code)}</title><style>body{font-family:Inter,system-ui,sans-serif;max-width:820px;margin:40px auto;padding:0 24px;color:#0f172a;line-height:1.6}h1{font-size:24px;margin-bottom:4px}.meta{color:#64748b;font-size:13px;margin-bottom:24px}.line{padding:8px 0;border-bottom:1px solid #e2e8f0}.who{font-weight:700;margin-right:8px}@media print{.noprint{display:none}}</style></head><body><button class="noprint" onclick="window.print()" style="float:right;padding:8px 14px;border-radius:8px;border:1px solid #cbd5e1;background:#0f172a;color:#fff;cursor:pointer">Save / Print PDF</button><h1>Executive Call Brief · ${escH(code)}</h1><div class="meta">Goal: ${escH(st?.goal || 'Executive Advisory Call')} · Participants: ${escH((st?.agents || []).map((a) => a.name).join(', ') || 'CEO + AI Advisors')}</div><h2>Live Transcript</h2>${(st?.transcript || []).map((t) => `<div class="line"><span class="who">${escH(t.speaker)}:</span>${escH(t.text)}</div>`).join('') || '<p>No transcript captured yet.</p>'}</body></html>`;
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(html);
+        return true;
+      }
+
+      const casePdfMatch = pathname.match(/^\/api\/consultancy\/engagements\/([^/]+)\/pdf$/);
+      if (req.method === 'GET' && casePdfMatch) {
+        const eng = consultancy.getEngagement(decodeURIComponent(casePdfMatch[1]));
+        if (!eng) return sendJson(res, 404, { error: 'Engagement not found' });
+        const escH = (s) => String(s || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+        const bodyLines = String(eng.boardMemoMarkdown || eng.problem || '').split('\n').map((l) => {
+          const t = l.trim();
+          if (/^###\s+/.test(t)) return `<h3>${escH(t.replace(/^###\s+/, ''))}</h3>`;
+          if (/^##\s+/.test(t)) return `<h2>${escH(t.replace(/^##\s+/, ''))}</h2>`;
+          if (/^#\s+/.test(t)) return `<h1>${escH(t.replace(/^#\s+/, ''))}</h1>`;
+          if (/^[-*]\s+/.test(t)) return `<li>${escH(t.replace(/^[-*]\s+/, ''))}</li>`;
+          return t ? `<p>${escH(t)}</p>` : '';
+        }).join('\n');
+        const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escH(eng.id)} · Board Report PDF</title><style>body{font-family:Inter,system-ui,sans-serif;max-width:860px;margin:36px auto;padding:0 28px;color:#0f172a;line-height:1.65}h1{font-size:26px;border-bottom:2px solid #0f172a;padding-bottom:10px}h2{font-size:18px;margin-top:24px;color:#1e293b}h3{font-size:15px;margin-top:16px}.bar{display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;padding:12px 16px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px}@media print{.bar{display:none}}</style></head><body><div class="bar"><span><strong>${escH(eng.id)}</strong> · v${eng.version || 1} · ${(eng.citations || []).length} citations · ${(eng.codeFilesInspected || []).length} files audited</span><div style="display:flex;gap:8px">${eng.deckUrl ? `<a href="${escH(eng.deckUrl)}" style="padding:7px 12px;border-radius:7px;border:1px solid #cbd5e1;color:#0f172a;text-decoration:none;font-size:13px">Open Slide Deck</a>` : ''}<button onclick="window.print()" style="padding:7px 14px;border-radius:7px;border:0;background:#4450BE;color:#fff;cursor:pointer;font-size:13px;font-weight:600">Download / Print PDF</button></div></div>${bodyLines}</body></html>`;
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(html);
+        return true;
+      }
+
       if (req.method === 'GET' && pathname === '/api/live/status') {
         return sendJson(res, 200, { ok: true, ...liveProvider.getStatus() });
       }
