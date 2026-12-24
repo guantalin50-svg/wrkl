@@ -1,0 +1,936 @@
+/**
+ * MBB-Grade AI Management & Product Consulting Firm Engine (80/20 Shared Core).
+ *
+ * Strictly Read-Only Private Sandbox — NEVER wakes up your dev team, NEVER edits code,
+ * NEVER creates tasks or mutates decisions until the CEO explicitly clicks "Promote to My Team ->".
+ *
+ * 7-Persona MBB Pod (individually toggleable & assignable to ANY Azure Foundry or Google Gemini model):
+ *  1. Managing Partner (Engagement Lead — SCQA, MECE Issue Tree, Day-1 Hypothesis, Final Board Memo)
+ *  2. Strategy & Market Associate (Live Searlo web research, competitor teardowns, cited Fact Base)
+ *  3. Consultant CPO (Product & UX craft, entry/exit friction, DESIGN.md & Bible critique)
+ *  4. Consultant CTO (Read-Only Codebase Diligence — real files/routes/schemas, effort & risk)
+ *  5. Growth, Pricing & Unit Economics Analyst (COGS, credit pricing, ROI & 80/20 sizing)
+ *  6. Red-Team Devil's Advocate ("The Bake" — cross-model anti-sycophancy & AI Brain contradiction check)
+ *  7. Presentation & Deck Architect (BCG Deckster-style interactive slide deck with Action Titles)
+ */
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { extname, join, relative } from 'node:path';
+import { readRepoContracts } from './artifacts.mjs';
+import { getAzureEntraToken } from './live-provider.mjs';
+import { webSearch, webBrowse } from './web-search.mjs';
+
+export const MODEL_CATALOG = [
+  // Azure AI Foundry (Entra ID / API Key — Zero Anthropic/Mistral)
+  { provider: 'azure-foundry', model: 'gpt-6.2-sol', label: 'GPT-6.2 Sol (Flagship Strategy)', tier: 'flagship', reasoning: true },
+  { provider: 'azure-foundry', model: 'gpt-6.1-sol', label: 'GPT-6.1 Sol (Deep Reasoning)', tier: 'flagship', reasoning: true },
+  { provider: 'azure-foundry', model: 'gpt-6.1-terra', label: 'GPT-6.1 Terra (Broad Synthesis)', tier: 'flagship', reasoning: true },
+  { provider: 'azure-foundry', model: 'gpt-6-sol', label: 'GPT-6 Sol (Balanced Reasoning)', tier: 'standard', reasoning: true },
+  { provider: 'azure-foundry', model: 'gpt-5.3-codex', label: 'GPT-5.3 Codex (Code Diligence)', tier: 'specialist', reasoning: true },
+  { provider: 'azure-foundry', model: 'kimi-k3.1-pro', label: 'Kimi K3.1 Pro (Long-Context Research)', tier: 'specialist', reasoning: false },
+  { provider: 'azure-foundry', model: 'kimi-k2.7-code', label: 'Kimi K2.7 Code (Code Audit)', tier: 'specialist', reasoning: false },
+  { provider: 'azure-foundry', model: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro (Quant & Modeling)', tier: 'specialist', reasoning: false },
+  { provider: 'azure-foundry', model: 'gpt-6-luna', label: 'GPT-6 Luna (Fast Reasoning)', tier: 'fast', reasoning: true },
+  { provider: 'azure-foundry', model: 'deepseek-v4.1-flash-1017', label: 'DeepSeek V4.1 Flash (Ultra-Fast)', tier: 'fast', reasoning: false },
+  { provider: 'azure-foundry', model: 'gpt-5.4-mini', label: 'GPT-5.4 Mini (Low-Cost)', tier: 'fast', reasoning: false },
+  // Google Gemini / Vertex AI (API Key or ADC)
+  { provider: 'google-gemini', model: 'gemini-3.1-pro-preview', label: 'Gemini 3.1 Pro (High Thinking · Multimodal)', tier: 'flagship', reasoning: true },
+  { provider: 'google-gemini', model: 'gemini-3-flash-preview', label: 'Gemini 3 Flash (Fast Multimodal)', tier: 'fast', reasoning: false },
+  { provider: 'google-gemini', model: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (1M Context Synthesis)', tier: 'standard', reasoning: true },
+  { provider: 'google-gemini', model: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Low-Cost Speed)', tier: 'fast', reasoning: false },
+];
+
+export const CONSULTANT_PERSONAS = [
+  {
+    id: 'managing_partner',
+    name: 'Managing Partner',
+    mbbRole: 'Senior Partner & Engagement Lead',
+    focus: 'SCQA framing, MECE issue trees, Day-1 hypothesis, final Pyramid-Principle Board Memo & SteerCo readout',
+    defaultProvider: 'azure-foundry',
+    defaultModel: 'gpt-6.2-sol',
+    required: true,
+    accent: '#4450BE',
+  },
+  {
+    id: 'market_associate',
+    name: 'Strategy & Market Associate',
+    mbbRole: 'McKinsey Associate / Bain CDD',
+    focus: 'Live Searlo web research, competitor teardowns, positioning, switching barriers & cited Fact Base',
+    defaultProvider: 'azure-foundry',
+    defaultModel: 'kimi-k3.1-pro',
+    required: false,
+    accent: '#0284C7',
+  },
+  {
+    id: 'consultant_cpo',
+    name: 'Consultant CPO',
+    mbbRole: 'BCG X Product & UX Lead',
+    focus: 'User psychology, entry/exit friction audit, progressive disclosure & Stripe/Apple/Google AI Studio craft',
+    defaultProvider: 'google-gemini',
+    defaultModel: 'gemini-3.1-pro-preview',
+    required: false,
+    accent: '#7C3AED',
+  },
+  {
+    id: 'consultant_cto',
+    name: 'Consultant CTO',
+    mbbRole: 'McKinsey Digital Tech Diligence',
+    focus: 'Read-only codebase inspection (real files, routes, schemas), latency/security risks & honest effort sizing',
+    defaultProvider: 'azure-foundry',
+    defaultModel: 'gpt-5.3-codex',
+    required: false,
+    accent: '#0F766E',
+  },
+  {
+    id: 'economics_analyst',
+    name: 'Growth & Economics Analyst',
+    mbbRole: 'Bain Commercial & Quant Analyst',
+    focus: 'Unit economics, COGS/token/credit margins, pricing tiers, conversion math & 80/20 ROI modeling',
+    defaultProvider: 'azure-foundry',
+    defaultModel: 'deepseek-v4-pro',
+    required: false,
+    accent: '#B45309',
+  },
+  {
+    id: 'red_team_critic',
+    name: 'Red-Team Devil\'s Advocate',
+    mbbRole: 'Independent Partner ("The Bake")',
+    focus: 'Cross-model anti-sycophancy challenge, citation verification, 6-month AI Brain contradiction audit & So-What test',
+    defaultProvider: 'google-gemini',
+    defaultModel: 'gemini-3.1-pro-preview',
+    required: false,
+    accent: '#BE123C',
+  },
+  {
+    id: 'deck_architect',
+    name: 'Deck & Storyboard Architect',
+    mbbRole: 'BCG Deckster Presentation Lead',
+    focus: 'Interactive HTML/SVG executive consulting slide deck with Action Titles, MECE trees & Options Matrix',
+    defaultProvider: 'azure-foundry',
+    defaultModel: 'gpt-6.1-sol',
+    required: false,
+    accent: '#334155',
+  },
+];
+
+export const MODEL_PRESETS = {
+  max_rigor: {
+    label: 'Max Rigor (Flagship Cross-Provider)',
+    assignments: {
+      managing_partner: { provider: 'azure-foundry', model: 'gpt-6.2-sol' },
+      market_associate: { provider: 'azure-foundry', model: 'kimi-k3.1-pro' },
+      consultant_cpo: { provider: 'google-gemini', model: 'gemini-3.1-pro-preview' },
+      consultant_cto: { provider: 'azure-foundry', model: 'gpt-5.3-codex' },
+      economics_analyst: { provider: 'azure-foundry', model: 'deepseek-v4-pro' },
+      red_team_critic: { provider: 'google-gemini', model: 'gemini-3.1-pro-preview' },
+      deck_architect: { provider: 'azure-foundry', model: 'gpt-6.1-sol' },
+    },
+  },
+  balanced: {
+    label: 'Balanced (High Quality · Fast)',
+    assignments: {
+      managing_partner: { provider: 'azure-foundry', model: 'gpt-6.1-sol' },
+      market_associate: { provider: 'azure-foundry', model: 'kimi-k3.1-pro' },
+      consultant_cpo: { provider: 'google-gemini', model: 'gemini-3.1-pro-preview' },
+      consultant_cto: { provider: 'azure-foundry', model: 'kimi-k2.7-code' },
+      economics_analyst: { provider: 'azure-foundry', model: 'deepseek-v4-pro' },
+      red_team_critic: { provider: 'azure-foundry', model: 'gpt-6-sol' },
+      deck_architect: { provider: 'google-gemini', model: 'gemini-3-flash-preview' },
+    },
+  },
+  fast: {
+    label: 'Rapid Sprint (< 90s · Low Cost)',
+    assignments: {
+      managing_partner: { provider: 'azure-foundry', model: 'gpt-6-luna' },
+      market_associate: { provider: 'azure-foundry', model: 'deepseek-v4.1-flash-1017' },
+      consultant_cpo: { provider: 'google-gemini', model: 'gemini-3-flash-preview' },
+      consultant_cto: { provider: 'azure-foundry', model: 'kimi-k2.7-code' },
+      economics_analyst: { provider: 'azure-foundry', model: 'deepseek-v4.1-flash-1017' },
+      red_team_critic: { provider: 'google-gemini', model: 'gemini-2.5-flash' },
+      deck_architect: { provider: 'azure-foundry', model: 'gpt-5.4-mini' },
+    },
+  },
+};
+
+const MBB_RIGOR_RULES = [
+  'MBB CONSULTING RIGOR CONTRACT (NON-NEGOTIABLE):',
+  '1. PYRAMID PRINCIPLE (ANSWER FIRST): Lead with the governing conclusion, followed by 3-4 MECE supporting pillars backed by hard evidence.',
+  '2. ACTION TITLES ONLY: Every heading/slide title MUST state the concrete takeaway ("Consolidating 8 tabs into 3 entry doors cuts time-to-action by ~60%"), NEVER a generic label ("Dashboard Overview").',
+  '3. ZERO UNSUPPORTED CLAIMS: Cite exact URLs from web research, exact file paths from codebase inspection, or exact AI Brain IDs (dec-xxx / PRD-xxx). If data is missing, state "[Estimate — verify]" explicitly.',
+  '4. ANTI-SYCOPHANCY ("SO WHAT?"): Do NOT flatter the CEO. Explicitly challenge weak premises, hidden costs, or bloat, and propose sharper alternatives.',
+].join('\n');
+
+function safeReadJson(filePath, fallback) {
+  if (!filePath || !existsSync(filePath)) return fallback;
+  try { return JSON.parse(readFileSync(filePath, 'utf8')); } catch { return fallback; }
+}
+
+function safeWriteJson(filePath, value) {
+  if (!filePath) return;
+  mkdirSync(join(filePath, '..'), { recursive: true });
+  const tmp = `${filePath}.tmp`;
+  writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n', 'utf8');
+  renameSync(tmp, filePath);
+}
+
+/**
+ * Strictly Read-Only Codebase Diligence Inspector.
+ * Scans top-level architecture, docs/costs, decisions, and targeted source files matching keywords.
+ */
+export function inspectCodebaseReadOnly(repoDir, keywords = []) {
+  if (!repoDir || !existsSync(repoDir)) {
+    return { available: false, summary: 'No repository directory attached.', files: [], costDocs: [], matches: [] };
+  }
+  const IGNORE = new Set(['node_modules', '.git', '.next', 'dist', 'build', 'coverage', '.wrkl', '.turbo', 'tmp']);
+  const CODE_EXT = new Set(['.ts', '.tsx', '.js', '.mjs', '.jsx', '.json', '.md', '.sql', '.css']);
+
+  const topEntries = [];
+  try {
+    for (const name of readdirSync(repoDir).slice(0, 40)) {
+      if (IGNORE.has(name) || name.startsWith('.env')) continue;
+      const full = join(repoDir, name);
+      const st = statSync(full);
+      topEntries.push({ name, type: st.isDirectory() ? 'dir' : 'file' });
+    }
+  } catch { /* ignore */ }
+
+  // Read package.json & key sub-packages
+  let pkgSummary = null;
+  const pkgPath = join(repoDir, 'package.json');
+  if (existsSync(pkgPath)) {
+    try {
+      const p = JSON.parse(readFileSync(pkgPath, 'utf8'));
+      pkgSummary = { name: p.name, scripts: Object.keys(p.scripts || {}), workspaces: p.workspaces || null };
+    } catch { /* ignore */ }
+  }
+
+  // Read docs/costs/ summaries if present
+  const costDocs = [];
+  const costsDir = join(repoDir, 'docs', 'costs');
+  if (existsSync(costsDir)) {
+    try {
+      for (const f of readdirSync(costsDir).slice(0, 8)) {
+        const full = join(costsDir, f);
+        if (statSync(full).isFile() && f.endsWith('.md')) {
+          costDocs.push({ file: `docs/costs/${f}`, excerpt: readFileSync(full, 'utf8').slice(0, 1200) });
+        }
+      }
+    } catch { /* ignore */ }
+  }
+
+  // Bounded recursive keyword grep across src/ & apps/ & packages/
+  const cleanKw = [...new Set((keywords || []).map((k) => String(k || '').toLowerCase().trim()).filter((k) => k.length >= 3))].slice(0, 8);
+  const scanRoots = ['src', 'apps', 'packages'].map((d) => join(repoDir, d)).filter((d) => existsSync(d));
+  if (!scanRoots.length) scanRoots.push(repoDir);
+
+  const matches = [];
+  let filesScanned = 0;
+  const MAX_FILES = 240;
+
+  function walk(dir, depth = 0) {
+    if (depth > 4 || filesScanned >= MAX_FILES || matches.length >= 16) return;
+    let names = [];
+    try { names = readdirSync(dir); } catch { return; }
+    for (const name of names) {
+      if (filesScanned >= MAX_FILES || matches.length >= 16) break;
+      if (IGNORE.has(name) || name.startsWith('.')) continue;
+      const full = join(dir, name);
+      let st;
+      try { st = statSync(full); } catch { continue; }
+      if (st.isDirectory()) {
+        walk(full, depth + 1);
+      } else if (CODE_EXT.has(extname(name).toLowerCase()) && st.size <= 180_000) {
+        filesScanned++;
+        const rel = relative(repoDir, full);
+        let text = '';
+        try { text = readFileSync(full, 'utf8'); } catch { continue; }
+        const lower = text.toLowerCase();
+        const hitKw = cleanKw.filter((k) => lower.includes(k));
+        if (hitKw.length > 0) {
+          const lines = text.split('\n');
+          const firstIdx = lines.findIndex((ln) => hitKw.some((k) => ln.toLowerCase().includes(k)));
+          const snippet = lines.slice(Math.max(0, firstIdx - 2), Math.min(lines.length, firstIdx + 12)).join('\n');
+          matches.push({
+            path: rel,
+            matchedKeywords: hitKw,
+            line: Math.max(1, firstIdx + 1),
+            snippet: snippet.slice(0, 650),
+          });
+        }
+      }
+    }
+  }
+  for (const r of scanRoots) walk(r, 0);
+
+  return {
+    available: true,
+    repoName: pkgSummary?.name || repoDir.split('/').pop(),
+    topEntries,
+    pkgSummary,
+    costDocs,
+    filesScanned,
+    matches,
+  };
+}
+
+function getProviderStatus() {
+  const azureConfigured = Boolean(process.env.AZURE_FOUNDRY_ENDPOINT);
+  const geminiConfigured = Boolean(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY);
+  return {
+    'azure-foundry': { configured: azureConfigured, label: 'Azure AI Foundry (Entra ID)', authMode: 'entra-id' },
+    'google-gemini': { configured: geminiConfigured, label: 'Google Gemini / Vertex AI', authMode: geminiConfigured ? 'api-key' : 'unset' },
+  };
+}
+
+async function callAzureFoundry({ model, system, user, maxTokens = 12000 }) {
+  const ep = (process.env.AZURE_FOUNDRY_ENDPOINT || '').replace(/\/+$/, '');
+  if (!ep) throw new Error('AZURE_FOUNDRY_ENDPOINT not configured');
+  const entra = await getAzureEntraToken();
+  const apiKey = process.env.AZURE_FOUNDRY_API_KEY || '';
+  if (!entra && !apiKey) throw new Error('Azure Foundry authentication unavailable');
+
+  const headers = { 'Content-Type': 'application/json' };
+  if (entra) headers.Authorization = `Bearer ${entra}`;
+  else headers['api-key'] = apiKey;
+
+  const isReasoning = /^gpt-(5|6)/.test(model);
+  const fallbacks = [model, 'gpt-6.1-sol', 'gpt-6-sol', 'kimi-k3.1-pro', 'deepseek-v4-pro'].filter((v, i, a) => a.indexOf(v) === i);
+  let lastErr = null;
+
+  for (const m of fallbacks) {
+    const body = {
+      model: m,
+      messages: [
+        { role: 'system', content: system },
+        { role: 'user', content: user },
+      ],
+      max_completion_tokens: Math.max(4000, maxTokens),
+    };
+    if (/^gpt-(5|6)/.test(m)) body.reasoning_effort = 'low';
+    try {
+      const res = await fetch(`${ep}/openai/v1/chat/completions`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => ({}));
+      const content = data?.choices?.[0]?.message?.content;
+      if (res.ok && content && String(content).trim()) {
+        return { ok: true, provider: 'azure-foundry', model: m, requestedModel: model, text: String(content).trim() };
+      }
+      lastErr = data?.error?.message || `HTTP ${res.status}`;
+      if (res.status !== 429 && res.status !== 503 && !(res.ok && !content)) break;
+    } catch (e) {
+      lastErr = e.message;
+    }
+  }
+  throw new Error(`Azure Foundry (${model}) failed: ${lastErr || 'unknown'}`);
+}
+
+async function callGoogleGemini({ model, system, user, maxTokens = 8192 }) {
+  const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '';
+  if (!apiKey) throw new Error('GEMINI_API_KEY not configured on Studio host');
+
+  const fallbacks = [model, 'gemini-3.1-pro-preview', 'gemini-2.5-pro', 'gemini-3-flash-preview'].filter((v, i, a) => a.indexOf(v) === i);
+  let lastErr = null;
+
+  for (const m of fallbacks) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const payload = {
+      systemInstruction: { parts: [{ text: system }] },
+      contents: [{ role: 'user', parts: [{ text: user }] }],
+      generationConfig: {
+        maxOutputTokens: Math.max(2048, maxTokens),
+        temperature: 0.4,
+      },
+    };
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      const parts = data?.candidates?.[0]?.content?.parts || [];
+      const text = parts.map((p) => p.text || '').join('').trim();
+      if (res.ok && text) {
+        return { ok: true, provider: 'google-gemini', model: m, requestedModel: model, text };
+      }
+      lastErr = data?.error?.message || `HTTP ${res.status}`;
+      if (res.status !== 429 && res.status !== 503 && res.status !== 404) break;
+    } catch (e) {
+      lastErr = e.message;
+    }
+  }
+  throw new Error(`Google Gemini (${model}) failed: ${lastErr || 'unknown'}`);
+}
+
+async function callConsultantModel({ provider, model, system, user, maxTokens = 10000 }) {
+  const prov = String(provider || 'azure-foundry').toLowerCase();
+  try {
+    if (prov === 'google-gemini') {
+      return await callGoogleGemini({ model, system, user, maxTokens });
+    }
+    return await callAzureFoundry({ model, system, user, maxTokens });
+  } catch (primaryErr) {
+    // Graceful cross-provider failover if one backend is unconfigured or throttled
+    const altProv = prov === 'google-gemini' ? 'azure-foundry' : 'google-gemini';
+    const altModel = altProv === 'google-gemini' ? 'gemini-3.1-pro-preview' : 'gpt-6.1-sol';
+    const pSt = getProviderStatus();
+    if (pSt[altProv]?.configured) {
+      try {
+        const res = altProv === 'google-gemini'
+          ? await callGoogleGemini({ model: altModel, system, user, maxTokens })
+          : await callAzureFoundry({ model: altModel, system, user, maxTokens });
+        return { ...res, failoverFrom: `${prov}/${model} (${primaryErr.message})` };
+      } catch { /* fall through to deterministic fallback */ }
+    }
+    return {
+      ok: false,
+      provider: 'offline-fallback',
+      model: 'structured-fallback',
+      error: primaryErr.message,
+      text: `### Offline Consulting Analysis (${model})\n\nLive LLM backend was unreachable (${primaryErr.message}). Review the attached Fact Base, Codebase Diligence, and AI Brain context directly or configure Azure Foundry / Gemini credentials.`,
+    };
+  }
+}
+
+function escHtml(s) {
+  return String(s || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+
+function buildInteractiveDeckHtml({ engagement, slides }) {
+  const safeSlides = Array.isArray(slides) && slides.length ? slides : [
+    {
+      kicker: 'EXECUTIVE SUMMARY · SCQA',
+      actionTitle: engagement.title || 'Strategic Recommendation Ready for CEO Review',
+      bullets: ['Grounded in live web benchmarks, read-only codebase inspection, and AI Brain history.'],
+      callout: 'Navigate slides with Left / Right arrow keys.',
+      metrics: [],
+    },
+  ];
+  const slidesJson = JSON.stringify(safeSlides).replace(/<\/script/gi, '<\\/script');
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>${escHtml(engagement.title)} — MBB Consulting Deck</title>
+<style>
+  :root { --bg:#F6F7F9; --card:#FFFFFF; --ink:#111827; --muted:#5F6B7A; --line:rgba(15,23,42,.10); --accent:#4450BE; --accent-soft:rgba(68,80,190,.09); --good:#0A7950; --warn:#B45309; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,'Inter',sans-serif; background:var(--bg); color:var(--ink); display:flex; flex-direction:column; min-height:100vh; }
+  header { height:54px; background:var(--card); border-bottom:1px solid var(--line); display:flex; align-items:center; justify-content:space-between; padding:0 22px; gap:12px; }
+  .brand { font-weight:700; font-size:13.5px; display:flex; align-items:center; gap:8px; }
+  .pill { font-size:11px; font-weight:600; padding:3px 9px; border-radius:999px; background:var(--accent-soft); color:var(--accent); }
+  main { flex:1; display:flex; align-items:center; justify-content:center; padding:24px; }
+  .slide { width:100%; max-width:1040px; min-height:560px; background:var(--card); border:1px solid var(--line); border-radius:16px; padding:38px 44px; box-shadow:0 16px 40px rgba(15,23,42,.07); display:flex; flex-direction:column; justify-content:space-between; }
+  .kicker { font-size:11.5px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--accent); margin-bottom:10px; }
+  h1 { margin:0 0 22px; font-size:26px; line-height:1.25; letter-spacing:-0.025em; }
+  .metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; margin-bottom:22px; }
+  .metric { background:#F8FAFC; border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+  .metric-val { font-size:22px; font-weight:700; color:var(--accent); }
+  .metric-lbl { font-size:12px; color:var(--muted); margin-top:3px; }
+  ul { margin:0; padding-left:20px; display:flex; flex-direction:column; gap:11px; font-size:15px; line-height:1.55; color:#1F2937; }
+  .callout { margin-top:22px; padding:13px 16px; border-left:3px solid var(--accent); background:var(--accent-soft); border-radius:0 10px 10px 0; font-size:13.5px; font-weight:500; }
+  .foot { margin-top:26px; padding-top:14px; border-top:1px solid var(--line); display:flex; justify-content:space-between; align-items:center; font-size:12px; color:var(--muted); }
+  .controls { display:flex; gap:8px; align-items:center; }
+  button { border:1px solid var(--line); background:var(--card); color:var(--ink); padding:7px 14px; border-radius:8px; font-size:12.5px; font-weight:600; cursor:pointer; }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button:disabled { opacity:.4; cursor:not-allowed; }
+  @media print { header, .controls { display:none !important; } .slide { box-shadow:none; border:none; } }
+</style>
+</head>
+<body>
+  <header>
+    <div class="brand">Workloom Advisory Practice <span class="pill">Private Sandbox · ${escHtml(engagement.id)}</span></div>
+    <div class="controls">
+      <button id="prev-btn" type="button">← Previous</button>
+      <span id="counter" style="font-size:12.5px;font-weight:600;min-width:64px;text-align:center">1 / ${safeSlides.length}</span>
+      <button id="next-btn" class="primary" type="button">Next →</button>
+      <button onclick="window.print()" type="button">Print / PDF</button>
+    </div>
+  </header>
+  <main>
+    <article class="slide" id="slide-stage"></article>
+  </main>
+<script>
+  const SLIDES = ${slidesJson};
+  let idx = 0;
+  function esc(s){return String(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+  function render(){
+    const s = SLIDES[idx] || SLIDES[0];
+    document.getElementById('counter').textContent = (idx+1) + ' / ' + SLIDES.length;
+    document.getElementById('prev-btn').disabled = idx === 0;
+    document.getElementById('next-btn').disabled = idx === SLIDES.length - 1;
+    const metricsHtml = (s.metrics||[]).length ? '<div class="metrics">' + s.metrics.map(m => '<div class="metric"><div class="metric-val">' + esc(m.value) + '</div><div class="metric-lbl">' + esc(m.label) + '</div></div>').join('') + '</div>' : '';
+    const bulletsHtml = (s.bullets||[]).length ? '<ul>' + s.bullets.map(b => '<li>' + esc(b) + '</li>').join('') + '</ul>' : '';
+    const calloutHtml = s.callout ? '<div class="callout">' + esc(s.callout) + '</div>' : '';
+    document.getElementById('slide-stage').innerHTML =
+      '<div><div class="kicker">' + esc(s.kicker || 'CONSULTING BRIEF') + '</div><h1>' + esc(s.actionTitle || s.title) + '</h1>' + metricsHtml + bulletsHtml + calloutHtml + '</div>' +
+      '<div class="foot"><span>CONFIDENTIAL · PRIVATE CEO SANDBOX (TEAM NOT NOTIFIED)</span><span>Slide ' + (idx+1) + ' of ' + SLIDES.length + ' · ' + esc(s.source || 'Cited Evidence') + '</span></div>';
+  }
+  document.getElementById('prev-btn').onclick = () => { if (idx > 0) { idx--; render(); } };
+  document.getElementById('next-btn').onclick = () => { if (idx < SLIDES.length - 1) { idx++; render(); } };
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowRight' || e.key === ' ') { if (idx < SLIDES.length - 1) { idx++; render(); } }
+    if (e.key === 'ArrowLeft') { if (idx > 0) { idx--; render(); } }
+  });
+  render();
+</script>
+</body>
+</html>`;
+}
+
+function tryParseJsonBlock(text) {
+  if (!text) return null;
+  const fenced = text.match(/```json\s*([\s\S]*?)```/i);
+  const raw = fenced ? fenced[1] : text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1);
+  if (!raw || raw.length < 2) return null;
+  try { return JSON.parse(raw); } catch { return null; }
+}
+
+export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = null, cpoRunner = null } = {}) {
+  const configFile = dataDir ? join(dataDir, 'consultancy-config.json') : null;
+  const engagementsFile = dataDir ? join(dataDir, 'consultancy-engagements.json') : null;
+  const decksDir = dataDir ? join(dataDir, 'consultancy-decks') : null;
+
+  function loadModelConfig() {
+    const saved = safeReadJson(configFile, null);
+    const defaults = {};
+    for (const p of CONSULTANT_PERSONAS) {
+      defaults[p.id] = { provider: p.defaultProvider, model: p.defaultModel, enabled: true };
+    }
+    if (!saved || !saved.assignments) return { preset: 'max_rigor', assignments: defaults };
+    const merged = { ...defaults };
+    for (const [id, val] of Object.entries(saved.assignments)) {
+      if (merged[id] && val) {
+        merged[id] = {
+          provider: val.provider || merged[id].provider,
+          model: val.model || merged[id].model,
+          enabled: val.enabled !== false,
+        };
+      }
+    }
+    return { preset: saved.preset || 'custom', assignments: merged, updatedAt: saved.updatedAt || null };
+  }
+
+  function saveModelConfig({ preset = 'custom', assignments = {} } = {}) {
+    const cur = loadModelConfig();
+    if (preset && MODEL_PRESETS[preset]) {
+      const next = {};
+      for (const p of CONSULTANT_PERSONAS) {
+        const pa = MODEL_PRESETS[preset].assignments[p.id];
+        next[p.id] = { provider: pa.provider, model: pa.model, enabled: cur.assignments[p.id]?.enabled !== false };
+      }
+      const out = { preset, assignments: next, updatedAt: new Date().toISOString() };
+      safeWriteJson(configFile, out);
+      return out;
+    }
+    const next = { ...cur.assignments };
+    for (const [id, val] of Object.entries(assignments || {})) {
+      if (!next[id]) continue;
+      next[id] = {
+        provider: val.provider || next[id].provider,
+        model: val.model || next[id].model,
+        enabled: val.enabled !== undefined ? Boolean(val.enabled) : next[id].enabled,
+      };
+    }
+    const out = { preset: 'custom', assignments: next, updatedAt: new Date().toISOString() };
+    safeWriteJson(configFile, out);
+    return out;
+  }
+
+  function loadEngagements() {
+    return safeReadJson(engagementsFile, []);
+  }
+
+  function saveEngagements(list) {
+    safeWriteJson(engagementsFile, list.slice(-30));
+  }
+
+  function updateEngagement(id, mutator) {
+    const list = loadEngagements();
+    const idx = list.findIndex((e) => e.id === id);
+    if (idx < 0) return null;
+    mutator(list[idx]);
+    list[idx].updatedAt = new Date().toISOString();
+    saveEngagements(list);
+    return list[idx];
+  }
+
+  function getRosterAndModels() {
+    const cfg = loadModelConfig();
+    const providers = getProviderStatus();
+    return {
+      ok: true,
+      sandboxNotice: 'Private Consulting Firm Sandbox — strictly read-only. Never wakes up or modifies your active engineering/product team.',
+      providers,
+      presets: Object.entries(MODEL_PRESETS).map(([id, v]) => ({ id, label: v.label })),
+      catalog: MODEL_CATALOG.map((m) => ({ ...m, configured: Boolean(providers[m.provider]?.configured) })),
+      preset: cfg.preset,
+      personas: CONSULTANT_PERSONAS.map((p) => ({
+        ...p,
+        assignment: cfg.assignments[p.id] || { provider: p.defaultProvider, model: p.defaultModel, enabled: true },
+      })),
+    };
+  }
+
+  async function runEngagementPipeline(engId) {
+    const eng = loadEngagements().find((e) => e.id === engId);
+    if (!eng) return;
+    const cfg = eng.modelSnapshot || loadModelConfig().assignments;
+    const activeIds = new Set(eng.selectedPersonas || CONSULTANT_PERSONAS.map((p) => p.id));
+    activeIds.add('managing_partner');
+
+    const logStep = (stage, label, status, detail = '', modelUsed = '') => {
+      updateEngagement(engId, (e) => {
+        e.currentStage = stage;
+        e.stages = e.stages || [];
+        const existing = e.stages.find((s) => s.stage === stage);
+        if (existing) {
+          existing.status = status;
+          existing.detail = detail || existing.detail;
+          if (modelUsed) existing.modelUsed = modelUsed;
+          existing.updatedAt = new Date().toISOString();
+        } else {
+          e.stages.push({ stage, label, status, detail, modelUsed, startedAt: new Date().toISOString() });
+        }
+      });
+    };
+
+    try {
+      const contracts = readRepoContracts(repoDir);
+      const brainHits = aiBrain ? await aiBrain.queryBrain({ query: eng.problem, topK: 8 }) : { hits: [], graphConnections: [] };
+      const brainSummary = (brainHits.hits || []).map((h) => `[${h.id}] ${h.title}: ${h.excerpt.slice(0, 180)}`).join('\n');
+
+      // ─── STAGE 1: Managing Partner Problem Framing (SCQA + MECE Issue Tree + Day-1 Hypothesis) ───
+      logStep('stage_1_framing', '1. Partner Framing (SCQA & MECE Tree)', 'running', 'Decomposing problem into MECE branches & search queries');
+      const mpAssign = cfg.managing_partner || { provider: 'azure-foundry', model: 'gpt-6.2-sol' };
+      const framingPrompt = [
+        `CLIENT PROBLEM:\n${eng.problem}`,
+        eng.contextHint ? `\nEXTRA CEO CONTEXT:\n${eng.contextHint}` : '',
+        `\nEXISTING PRODUCT BIBLE:\n${(contracts.productBible?.excerpt || '(none)').slice(0, 1400)}`,
+        `\nEXISTING DESIGN.md:\n${(contracts.designSystem?.excerpt || '(none)').slice(0, 1000)}`,
+        `\nACTIVE 4-LAYER AI BRAIN MEMORY:\n${brainSummary || '(none)'}`,
+        `\nReturn ONLY a JSON object with keys: "title" (crisp 6-10 word engagement title), "scqa" ({situation, complication, question, day1Hypothesis}), "meceBranches" (array of 3-4 {branch, keyQuestion, metric}), "webQueries" (array of 3 sharp competitor/market search queries), "codeKeywords" (array of 5 codebase search keywords).`,
+      ].join('\n');
+
+      const framingRes = await callConsultantModel({
+        provider: mpAssign.provider,
+        model: mpAssign.model,
+        system: `You are the Managing Partner of an elite McKinsey/BCG/Bain-grade technology & product consultancy.\n${MBB_RIGOR_RULES}`,
+        user: framingPrompt,
+        maxTokens: 5000,
+      });
+      const framing = tryParseJsonBlock(framingRes.text) || {
+        title: eng.problem.slice(0, 72),
+        scqa: {
+          situation: 'Workloom operates an ambitious AI-native platform and executive studio.',
+          complication: eng.problem,
+          question: 'What is the highest-leverage strategic, UX, and architectural path forward?',
+          day1Hypothesis: 'Radical simplification of entry/exit workflows paired with phased engineering beats feature sprawl.',
+        },
+        meceBranches: [
+          { branch: 'Market & Competitive Positioning', keyQuestion: 'What sets category leaders apart?', metric: 'Conversion & retention benchmarks' },
+          { branch: 'Product & Customer UX Friction', keyQuestion: 'Where do busy users stall or abandon?', metric: 'Clicks & seconds to first value' },
+          { branch: 'Technical & Unit Economics Reality', keyQuestion: 'What is the cleanest shippable architecture & margin?', metric: 'Build weeks & cost per user action' },
+        ],
+        webQueries: [eng.problem.slice(0, 80) + ' best practices benchmarks 2026', 'Stripe Linear Google AI Studio UX patterns'],
+        codeKeywords: eng.problem.split(/\W+/).filter((w) => w.length >= 4).slice(0, 5),
+      };
+      updateEngagement(engId, (e) => {
+        if (framing.title) e.title = String(framing.title).slice(0, 110);
+        e.framing = framing;
+      });
+      logStep('stage_1_framing', '1. Partner Framing (SCQA & MECE Tree)', 'done', `Framed ${(framing.meceBranches || []).length} MECE branches`, `${framingRes.provider}/${framingRes.model}`);
+
+      // ─── STAGE 2: Parallel Fact-Finding Workstreams (Web + Codebase + Product + Economics) ───
+      logStep('stage_2_workstreams', '2. Parallel Fact-Finding Workstreams', 'running', 'Running live Searlo web research, read-only codebase diligence, UX & economics');
+
+      const webResults = [];
+      const webQueries = (framing.webQueries || []).slice(0, 3);
+      if (activeIds.has('market_associate') || activeIds.has('economics_analyst')) {
+        for (const q of webQueries) {
+          try {
+            const sr = await webSearch({ query: q, limit: 4 });
+            if (sr?.results?.length) webResults.push({ query: q, results: sr.results.slice(0, 4) });
+          } catch { /* ignore */ }
+        }
+      }
+      const citations = webResults.flatMap((w) => (w.results || []).map((r) => ({ title: r.title, url: r.url, snippet: (r.snippet || '').slice(0, 240) }))).slice(0, 14);
+
+      const codeDiligence = activeIds.has('consultant_cto')
+        ? inspectCodebaseReadOnly(repoDir, framing.codeKeywords || [])
+        : { available: false, matches: [], costDocs: [] };
+
+      // Run enabled workstream consultants in parallel!
+      const workstreamTasks = [];
+
+      if (activeIds.has('market_associate')) {
+        const a = cfg.market_associate || { provider: 'azure-foundry', model: 'kimi-k3.1-pro' };
+        workstreamTasks.push((async () => {
+          const r = await callConsultantModel({
+            provider: a.provider,
+            model: a.model,
+            system: `You are a Strategy & Market Associate (McKinsey/Bain CDD caliber). Produce a concise, cited Competitor & Market Fact Base (<=650 words). Every benchmark MUST cite a real URL from the provided live web results.\n${MBB_RIGOR_RULES}`,
+            user: JSON.stringify({ problem: eng.problem, scqa: framing.scqa, liveWebCitations: citations }),
+            maxTokens: 7000,
+          });
+          return { id: 'market_associate', name: 'Strategy & Market Fact Base', modelUsed: `${r.provider}/${r.model}`, content: r.text };
+        })());
+      }
+
+      if (activeIds.has('consultant_cpo')) {
+        const a = cfg.consultant_cpo || { provider: 'google-gemini', model: 'gemini-3.1-pro-preview' };
+        workstreamTasks.push((async () => {
+          const r = await callConsultantModel({
+            provider: a.provider,
+            model: a.model,
+            system: `You are an External Consultant CPO (ex-Stripe / Linear / Apple). Deliver a sharp Product & Customer UX Critique (<=650 words) using Action Titles, progressive disclosure, entry/exit clarity, and concrete UX options.\n${MBB_RIGOR_RULES}`,
+            user: JSON.stringify({ problem: eng.problem, scqa: framing.scqa, mece: framing.meceBranches, productBible: (contracts.productBible?.excerpt || '').slice(0, 1200), designMd: (contracts.designSystem?.excerpt || '').slice(0, 1200), citations: citations.slice(0, 6) }),
+            maxTokens: 7000,
+          });
+          return { id: 'consultant_cpo', name: 'Product & UX Craft Assessment', modelUsed: `${r.provider}/${r.model}`, content: r.text };
+        })());
+      }
+
+      if (activeIds.has('consultant_cto')) {
+        const a = cfg.consultant_cto || { provider: 'azure-foundry', model: 'gpt-5.3-codex' };
+        workstreamTasks.push((async () => {
+          const r = await callConsultantModel({
+            provider: a.provider,
+            model: a.model,
+            system: `You are an External Consultant CTO performing strictly read-only Technical Due Diligence (<=650 words). Cite ONLY actual file paths from the Codebase Diligence input — never invent files. Give honest effort ranges, architectural bottlenecks, security/boundary risks, and a simpler technical path.\n${MBB_RIGOR_RULES}`,
+            user: JSON.stringify({ problem: eng.problem, scqa: framing.scqa, codebaseDiligence: codeDiligence, brainMemory: brainSummary }),
+            maxTokens: 7000,
+          });
+          return { id: 'consultant_cto', name: 'Technical Codebase Diligence', modelUsed: `${r.provider}/${r.model}`, content: r.text };
+        })());
+      }
+
+      if (activeIds.has('economics_analyst')) {
+        const a = cfg.economics_analyst || { provider: 'azure-foundry', model: 'deepseek-v4-pro' };
+        workstreamTasks.push((async () => {
+          const r = await callConsultantModel({
+            provider: a.provider,
+            model: a.model,
+            system: `You are a Growth, Pricing & Unit Economics Analyst (Bain commercial diligence caliber). Deliver a sharp Quantitative Impact & Unit Economics Memo (<=550 words): COGS/margin impact, effort vs. ROI 80/20 prioritization, pricing/conversion levers, and clear assumptions.\n${MBB_RIGOR_RULES}`,
+            user: JSON.stringify({ problem: eng.problem, scqa: framing.scqa, costDocs: codeDiligence.costDocs || [], citations: citations.slice(0, 6) }),
+            maxTokens: 6000,
+          });
+          return { id: 'economics_analyst', name: 'Unit Economics & ROI Model', modelUsed: `${r.provider}/${r.model}`, content: r.text };
+        })());
+      }
+
+      const workstreams = await Promise.all(workstreamTasks);
+      updateEngagement(engId, (e) => {
+        e.citations = citations;
+        e.codeFilesInspected = (codeDiligence.matches || []).map((m) => m.path);
+        e.workstreams = workstreams;
+      });
+      logStep('stage_2_workstreams', '2. Parallel Fact-Finding Workstreams', 'done', `${workstreams.length} workstreams · ${citations.length} web citations · ${(codeDiligence.matches || []).length} code files inspected`);
+
+      // ─── STAGE 3: "The Bake" — Internal Red-Team Devil's Advocate Challenge ───
+      let redTeamCritique = null;
+      if (activeIds.has('red_team_critic')) {
+        logStep('stage_3_bake', '3. "The Bake" (Red-Team Critique)', 'running', 'Cross-model partner challenging claims, blind spots & AI Brain conflicts');
+        const rtAssign = cfg.red_team_critic || { provider: 'google-gemini', model: 'gemini-3.1-pro-preview' };
+        const brainAudit = aiBrain ? aiBrain.auditContradictions() : { warnings: [], explicitConflicts: [] };
+        const rtRes = await callConsultantModel({
+          provider: rtAssign.provider,
+          model: rtAssign.model,
+          system: `You are the Independent Red-Team Partner running "The Bake" before a CEO SteerCo presentation. Be ruthless, constructive, and 100% anti-sycophantic (<=500 words). Flag: (1) any claim lacking citation/evidence, (2) where we must disagree with the CEO's initial premise, (3) 6-month AI Brain decision conflicts, (4) hidden execution risks or scope creep.\n${MBB_RIGOR_RULES}`,
+          user: JSON.stringify({ problem: eng.problem, framing, workstreams, brainAudit, brainMemory: brainSummary }),
+          maxTokens: 6000,
+        });
+        redTeamCritique = { modelUsed: `${rtRes.provider}/${rtRes.model}`, content: rtRes.text };
+        updateEngagement(engId, (e) => { e.redTeamCritique = redTeamCritique; });
+        logStep('stage_3_bake', '3. "The Bake" (Red-Team Critique)', 'done', 'Red-Team challenge completed', redTeamCritique.modelUsed);
+      }
+
+      // ─── STAGE 4: Managing Partner Final Pyramid-Principle Board Memo ───
+      logStep('stage_4_synthesis', '4. Partner Synthesis (Board Memo)', 'running', 'Writing Answer-First Board Memo & 3 Strategic Options');
+      const synthRes = await callConsultantModel({
+        provider: mpAssign.provider,
+        model: mpAssign.model,
+        system: [
+          'You are the Managing Partner delivering the final Board-Level Consulting Report to the CEO.',
+          'Write clean, executive Markdown structured STRICTLY with:',
+          '1. **Executive Summary (Answer First · SCQA)**',
+          '2. **Where We Push Back on the Initial Premise** (honest, respectful, evidence-backed)',
+          '3. **3 Concrete Strategic Options** (Option A: Pragmatic 80/20 · Option B: Bold Category Leader · Option C: Minimal / Defer) with a Markdown comparison table (Effort, Risk, Cost/ROI, Recommendation)',
+          '4. **Synthesized Fact Base** (Market Citations + Codebase Reality + Product/UX + Economics)',
+          '5. **30 / 60 / 90-Day Execution Roadmap** (ready for handoff ONLY if the CEO approves)',
+          MBB_RIGOR_RULES,
+        ].join('\n'),
+        user: JSON.stringify({ problem: eng.problem, framing, workstreams, redTeamCritique, citations }),
+        maxTokens: 12000,
+      });
+      updateEngagement(engId, (e) => {
+        e.boardMemoMarkdown = synthRes.text;
+        e.boardMemoModel = `${synthRes.provider}/${synthRes.model}`;
+      });
+      logStep('stage_4_synthesis', '4. Partner Synthesis (Board Memo)', 'done', 'Board Memo finalized', `${synthRes.provider}/${synthRes.model}`);
+
+      // ─── STAGE 5: Interactive Consulting Slide Deck (BCG Deckster-style) ───
+      if (activeIds.has('deck_architect')) {
+        logStep('stage_5_deck', '5. Interactive Consulting Slide Deck', 'running', 'Building Action-Title slide presentation');
+        const dkAssign = cfg.deck_architect || { provider: 'azure-foundry', model: 'gpt-6.1-sol' };
+        const deckRes = await callConsultantModel({
+          provider: dkAssign.provider,
+          model: dkAssign.model,
+          system: `You are a BCG Deckster Presentation Architect. Convert the Consulting Board Memo into a crisp 8-slide JSON deck. EVERY slide MUST have an Action Title stating the insight (not a generic topic label).\nReturn ONLY JSON: { "slides": [ { "kicker": "string", "actionTitle": "string", "metrics": [{"value":"string","label":"string"}], "bullets": ["string"], "callout": "string", "source": "string" } ] }`,
+          user: JSON.stringify({ title: framing.title, scqa: framing.scqa, mece: framing.meceBranches, boardMemo: synthRes.text.slice(0, 9000), citationsCount: citations.length, codeFilesCount: (codeDiligence.matches || []).length }),
+          maxTokens: 8000,
+        });
+        const parsedDeck = tryParseJsonBlock(deckRes.text);
+        const slides = parsedDeck?.slides?.length ? parsedDeck.slides : [
+          { kicker: 'EXECUTIVE SUMMARY · SCQA', actionTitle: framing.scqa?.day1Hypothesis || framing.title, metrics: [{ value: String(citations.length), label: 'Live Web Citations' }, { value: String((codeDiligence.matches || []).length), label: 'Codebase Files Audited' }, { value: String(workstreams.length), label: 'Specialist Workstreams' }], bullets: [framing.scqa?.situation, framing.scqa?.complication, framing.scqa?.question].filter(Boolean), callout: 'Private Sandbox Recommendation — zero impact on active team until promoted.', source: 'Managing Partner' },
+          ...(framing.meceBranches || []).map((b, i) => ({ kicker: `MECE PILLAR ${i + 1}`, actionTitle: b.branch, bullets: [b.keyQuestion, `Success metric: ${b.metric}`], callout: 'Grounded in multi-specialist workstream findings.', source: 'Workstream Analysis' })),
+          { kicker: 'RED-TEAM CHALLENGE ("THE BAKE")', actionTitle: 'Key Risks & Where Advisors Challenge the Initial Premise', bullets: [(redTeamCritique?.content || 'Independent challenge completed.').slice(0, 360)], callout: 'Cross-provider model review prevents sycophantic blind spots.', source: 'Red-Team Partner' },
+        ];
+        const latest = loadEngagements().find((e) => e.id === engId) || eng;
+        const deckHtml = buildInteractiveDeckHtml({ engagement: latest, slides });
+        if (decksDir) {
+          mkdirSync(decksDir, { recursive: true });
+          writeFileSync(join(decksDir, `${engId}.html`), deckHtml, 'utf8');
+        }
+        updateEngagement(engId, (e) => {
+          e.slides = slides;
+          e.deckUrl = `/api/consultancy/engagements/${encodeURIComponent(engId)}/deck`;
+          e.deckModel = `${deckRes.provider}/${deckRes.model}`;
+        });
+        logStep('stage_5_deck', '5. Interactive Consulting Slide Deck', 'done', `${slides.length}-slide interactive deck ready`, `${deckRes.provider}/${deckRes.model}`);
+      }
+
+      updateEngagement(engId, (e) => {
+        e.status = 'completed';
+        e.completedAt = new Date().toISOString();
+      });
+    } catch (err) {
+      updateEngagement(engId, (e) => {
+        e.status = 'failed';
+        e.error = err.message || String(err);
+      });
+    }
+  }
+
+  function startEngagement({ problem, contextHint = '', selectedPersonas = null, modelOverrides = null, projectId = null } = {}) {
+    const cleanProblem = String(problem || '').trim();
+    if (!cleanProblem) throw new Error('Problem statement is required to start a consulting engagement.');
+    const id = `CASE-${randomBytes(3).toString('hex')}`;
+    const baseCfg = loadModelConfig().assignments;
+    const modelSnapshot = { ...baseCfg };
+    for (const [k, v] of Object.entries(modelOverrides || {})) {
+      if (modelSnapshot[k] && v) {
+        modelSnapshot[k] = { ...modelSnapshot[k], provider: v.provider || modelSnapshot[k].provider, model: v.model || modelSnapshot[k].model };
+      }
+    }
+    const chosen = Array.isArray(selectedPersonas) && selectedPersonas.length
+      ? [...new Set(['managing_partner', ...selectedPersonas])]
+      : CONSULTANT_PERSONAS.filter((p) => modelSnapshot[p.id]?.enabled !== false).map((p) => p.id);
+
+    const eng = {
+      id,
+      projectId: projectId || 'default',
+      title: cleanProblem.slice(0, 96),
+      problem: cleanProblem,
+      contextHint: String(contextHint || ''),
+      selectedPersonas: chosen,
+      modelSnapshot,
+      status: 'running',
+      currentStage: 'stage_1_framing',
+      stages: [],
+      workstreams: [],
+      citations: [],
+      codeFilesInspected: [],
+      redTeamCritique: null,
+      boardMemoMarkdown: '',
+      slides: [],
+      deckUrl: null,
+      promotedTo: null,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    const all = loadEngagements();
+    all.push(eng);
+    saveEngagements(all);
+
+    // Fire asynchronous MBB 5-stage pipeline without blocking HTTP response
+    setTimeout(() => { runEngagementPipeline(id).catch(() => {}); }, 20);
+    return { ok: true, engagement: eng };
+  }
+
+  function listEngagements() {
+    return loadEngagements().slice().reverse();
+  }
+
+  function getEngagement(id) {
+    return loadEngagements().find((e) => e.id === id) || null;
+  }
+
+  function getDeckHtml(id) {
+    const eng = getEngagement(id);
+    if (!eng) return null;
+    const f = decksDir ? join(decksDir, `${id}.html`) : null;
+    if (f && existsSync(f)) return readFileSync(f, 'utf8');
+    if (eng.slides?.length) return buildInteractiveDeckHtml({ engagement: eng, slides: eng.slides });
+    return null;
+  }
+
+  function deleteEngagement(id) {
+    const all = loadEngagements();
+    const next = all.filter((e) => e.id !== id);
+    saveEngagements(next);
+    return { ok: true, removed: all.length - next.length };
+  }
+
+  async function promoteEngagement({ id, target = 'cpo_full_flow', selectedOption = '' } = {}) {
+    const eng = getEngagement(id);
+    if (!eng) return { ok: false, error: `Case '${id}' not found.` };
+    const optionNote = selectedOption ? `\nCEO Selected Option: ${selectedOption}\n` : '';
+    const brief = `${eng.title}${optionNote}\n--- Promoted from Private Consulting Case (${eng.id}) ---\n${(eng.boardMemoMarkdown || eng.problem).slice(0, 3200)}`;
+    let result = null;
+
+    if (target === 'cpo_full_flow' && cpoRunner?.startFullFlow) {
+      result = cpoRunner.startFullFlow({ goal: brief, contextHint: `Promoted from MBB Consulting Case ${eng.id}`, projectId: eng.projectId });
+    } else if (target === 'fast_track_story' && mcpPlane) {
+      result = mcpPlane.callTool('wl_story_create', {
+        title: eng.title,
+        why: `Promoted from Private Consulting Case ${eng.id}: ${selectedOption || eng.problem.slice(0, 200)}`,
+        lane: 'fast_track',
+        tasks: [{ title: `Execute recommendation: ${eng.title}`, paths: eng.codeFilesInspected?.slice(0, 5)?.length ? eng.codeFilesInspected.slice(0, 5) : ['src/'] }],
+      });
+      if (aiBrain) aiBrain.syncFromWorkspace();
+    } else if (target === 'lock_decision' && mcpPlane) {
+      result = mcpPlane.callTool('wl_decision_add', {
+        scope: 'strategy',
+        title: eng.title,
+        decision: (selectedOption || eng.framing?.scqa?.day1Hypothesis || eng.problem).slice(0, 220),
+        rationale: `Locked by CEO from Consulting Case ${eng.id}`,
+        decidedBy: 'ceo',
+      });
+      if (aiBrain) aiBrain.syncFromWorkspace();
+    } else {
+      return { ok: false, error: `Unsupported promotion target '${target}'.` };
+    }
+
+    const updated = updateEngagement(id, (e) => {
+      e.promotedTo = { target, selectedOption, at: new Date().toISOString(), ref: result?.run?.id || result?.story?.id || result?.entry?.id || 'created' };
+    });
+    return { ok: true, engagement: updated, promotion: updated?.promotedTo, result };
+  }
+
+  return {
+    getRosterAndModels,
+    saveModelConfig,
+    startEngagement,
+    listEngagements,
+    getEngagement,
+    getDeckHtml,
+    deleteEngagement,
+    promoteEngagement,
+    inspectCodebaseReadOnly: (keywords) => inspectCodebaseReadOnly(repoDir, keywords),
+  };
+}

@@ -112,10 +112,10 @@
           <h2 class="v2-door-title">1. Consult Privately</h2>
           <p class="v2-door-desc">Think out loud, share your screen, and get honest pushback &amp; options from an external Consultant CPO, Consultant CTO, or both on the same call — zero tasks created until you say so.</p>
           <div class="v2-door-actions">
-            <button class="btn-primary" id="door-roundtable" type="button" style="width:100%;padding:10px 14px">Joint Roundtable (CPO + CTO) →</button>
+            <button class="btn-primary" id="door-roundtable" type="button" style="width:100%;padding:10px 14px">Joint Roundtable Call (CPO + CTO) →</button>
             <div class="v2-door-row">
-              <button class="btn-secondary" id="door-ccpo" type="button" style="font-size:12px;padding:8px">Consultant CPO</button>
-              <button class="btn-secondary" id="door-ccto" type="button" style="font-size:12px;padding:8px">Consultant CTO</button>
+              <button class="btn-secondary" id="door-mbb-case" type="button" style="font-size:12px;padding:8px">MBB Consulting Case</button>
+              <button class="btn-secondary" id="door-mbb-models" type="button" style="font-size:12px;padding:8px">Firm Roster &amp; Models</button>
             </div>
           </div>
         </div>
@@ -155,8 +155,8 @@
 
     document.getElementById('home-cmd-btn').onclick = openCommandPalette;
     document.getElementById('door-roundtable').onclick = () => window.startConsultantCall?.({ mode: 'consult', format: 'roundtable' });
-    document.getElementById('door-ccpo').onclick = () => window.startConsultantCall?.({ mode: 'consult', format: 'cpo' });
-    document.getElementById('door-ccto').onclick = () => window.startConsultantCall?.({ mode: 'consult', format: 'cto' });
+    document.getElementById('door-mbb-case').onclick = () => window.openConsultancyCases?.();
+    document.getElementById('door-mbb-models').onclick = () => window.openConsultancyModels?.();
     document.getElementById('door-full-flow').onclick = () => openActionDrawer('cpo-flow');
     document.getElementById('door-open-plan').onclick = () => switchView('departments');
     document.getElementById('door-fast-track').onclick = () => openActionDrawer('fast-track-story');

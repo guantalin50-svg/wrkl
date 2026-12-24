@@ -550,6 +550,59 @@ test('Build 1 & 2 & 3: Bi-Temporal AI Brain, Workloom Meet LiveKit Bridge, Dual-
     }).then((r) => r.json());
     assert.equal(promRes.ok, true);
     assert.equal(promRes.memo.status, 'promoted');
+
+    // 6. MBB Consulting Firm: 7-Persona Roster, Per-Consultant Model Picker (Azure + Gemini), Read-Only Code Diligence & Case Lifecycle
+    const roster = await fetch(`${srv.url}/api/consultancy/roster`).then((r) => r.json());
+    assert.equal(roster.ok, true);
+    assert.equal(roster.personas.length, 7);
+    assert.ok(roster.catalog.some((m) => m.provider === 'azure-foundry' && m.model === 'gpt-6.2-sol'));
+    assert.ok(roster.catalog.some((m) => m.provider === 'google-gemini' && m.model === 'gemini-3.1-pro-preview'));
+
+    // Per-consultant model assignment & preset switching
+    const modSave = await fetch(`${srv.url}/api/consultancy/models`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        preset: 'custom',
+        assignments: {
+          consultant_cpo: { provider: 'google-gemini', model: 'gemini-3.1-pro-preview', enabled: true },
+          consultant_cto: { provider: 'azure-foundry', model: 'gpt-5.3-codex', enabled: true },
+        },
+      }),
+    }).then((r) => r.json());
+    assert.equal(modSave.ok, true);
+    assert.equal(modSave.assignments.consultant_cpo.model, 'gemini-3.1-pro-preview');
+    assert.equal(modSave.assignments.consultant_cto.model, 'gpt-5.3-codex');
+
+    // Read-only codebase diligence finds real files without mutating anything
+    fs.mkdirSync(path.join(tmp, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'src', 'billing.ts'), 'export function calculateCredits(usd: number) { return usd * 300; }\n');
+    const { inspectCodebaseReadOnly } = await import('../src/departments/consultancy.mjs');
+    const dil = inspectCodebaseReadOnly(tmp, ['calculateCredits', 'billing']);
+    assert.equal(dil.available, true);
+    assert.ok(dil.matches.some((m) => m.path.includes('billing.ts')));
+
+    // Start private MBB engagement (sandboxed) -> verify promotion & cleanup
+    const engRes = await fetch(`${srv.url}/api/consultancy/engagements`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        problem: 'Optimize pricing tiers and billing onboarding conversion',
+        selectedPersonas: ['managing_partner', 'consultant_cto'],
+      }),
+    }).then((r) => r.json());
+    assert.equal(engRes.ok, true);
+    assert.ok(engRes.engagement.id.startsWith('CASE-'));
+
+    const engProm = await fetch(`${srv.url}/api/consultancy/engagements/${engRes.engagement.id}/promote`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ target: 'lock_decision', selectedOption: 'Option A: Pragmatic 80/20' }),
+    }).then((r) => r.json());
+    assert.equal(engProm.ok, true);
+    assert.equal(engProm.promotion.target, 'lock_decision');
+
+    assert.equal((await fetch(`${srv.url}/consultancy.js`)).status, 200);
   } finally {
     await srv.close();
     fs.rmSync(tmp, { recursive: true, force: true });

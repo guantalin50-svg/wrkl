@@ -546,5 +546,7 @@ body.v2-console .mobile-nav .m-tab.active {
   margin-bottom: 8px;
 }
 @media (max-width: 960px) {
-  .v2-doors-grid, .v2-format-grid, .v2-grid-call-inputs { grid-template-columns: 1fr !important; }
+  .v2-doors-grid, .v2-format-grid, .v2-grid-call-inputs, .v2-case-layout { grid-template-columns: 1fr !important; }
+  .v2-persona-row { grid-template-columns: 24px 1fr !important; }
+  .v2-persona-row select { grid-column: 1 / -1; }
 }

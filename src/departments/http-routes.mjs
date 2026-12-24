@@ -15,6 +15,7 @@ import { getWebSearchStatus, webSearch, webBrowse } from './web-search.mjs';
 import { createCpoRunner } from './cpo-runner.mjs';
 import { createAiBrain } from './brain.mjs';
 import { createMeetBridge } from './meet-bridge.mjs';
+import { createConsultancyEngine } from './consultancy.mjs';
 
 const MEDIA_MIME = {
   '.png': 'image/png',
@@ -40,6 +41,7 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
   try { aiBrain.syncFromWorkspace(); } catch {}
   const cpoRunner = createCpoRunner({ mcpPlane, repoDir: effectiveRepoDir, artifactsDir: effectiveArtifactsDir });
   const meetBridge = mcpPlane._meetBridge || (mcpPlane._meetBridge = createMeetBridge({ mcpPlane, dataDir: mcpPlane.dataDir, aiBrain, cpoRunner }));
+  const consultancy = mcpPlane._consultancy || (mcpPlane._consultancy = createConsultancyEngine({ mcpPlane, dataDir: mcpPlane.dataDir, repoDir: effectiveRepoDir, aiBrain, cpoRunner }));
   const liveProvider = createLiveProvider({ config, repoDir: effectiveRepoDir, mcpPlane, aiBrain, webSearchFn: webSearch });
 
   function resolveLiveKitClientBundle() {
@@ -300,6 +302,57 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
       const delConsultMatch = pathname.match(/^\/api\/consultations\/([A-Za-z0-9._-]+)$/);
       if (req.method === 'DELETE' && delConsultMatch) {
         return sendJson(res, 200, meetBridge.deleteConsultation(delConsultMatch[1]));
+      }
+
+      // 2C. MBB Consulting Firm Practice (7-Persona Pod, Per-Consultant Model Picker, 5-Stage Case Lifecycle & Interactive Deck)
+      if (req.method === 'GET' && pathname === '/api/consultancy/roster') {
+        return sendJson(res, 200, consultancy.getRosterAndModels());
+      }
+      if (req.method === 'POST' && pathname === '/api/consultancy/models') {
+        const body = await readJsonBody(req, 65536);
+        const saved = consultancy.saveModelConfig({ preset: body.preset || 'custom', assignments: body.assignments || {} });
+        return sendJson(res, 200, { ok: true, ...saved, roster: consultancy.getRosterAndModels() });
+      }
+      if (req.method === 'GET' && pathname === '/api/consultancy/engagements') {
+        return sendJson(res, 200, { ok: true, engagements: consultancy.listEngagements() });
+      }
+      if (req.method === 'POST' && pathname === '/api/consultancy/engagements') {
+        const body = await readJsonBody(req, 262144);
+        const out = consultancy.startEngagement({
+          problem: body.problem || body.goal || '',
+          contextHint: body.contextHint || '',
+          selectedPersonas: body.selectedPersonas || null,
+          modelOverrides: body.modelOverrides || null,
+          projectId: body.projectId || null,
+        });
+        return sendJson(res, 200, out);
+      }
+      const engDeckMatch = pathname.match(/^\/api\/consultancy\/engagements\/([A-Za-z0-9._-]+)\/deck$/);
+      if (req.method === 'GET' && engDeckMatch) {
+        const html = consultancy.getDeckHtml(engDeckMatch[1]);
+        if (!html) return sendJson(res, 404, { error: 'Consulting deck not ready or not found' });
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(html);
+        return true;
+      }
+      const engPromoteMatch = pathname.match(/^\/api\/consultancy\/engagements\/([A-Za-z0-9._-]+)\/promote$/);
+      if (req.method === 'POST' && engPromoteMatch) {
+        const body = await readJsonBody(req, 65536);
+        const out = await consultancy.promoteEngagement({
+          id: engPromoteMatch[1],
+          target: body.target || 'cpo_full_flow',
+          selectedOption: body.selectedOption || '',
+        });
+        return sendJson(res, out.ok ? 200 : 400, out);
+      }
+      const engGetMatch = pathname.match(/^\/api\/consultancy\/engagements\/([A-Za-z0-9._-]+)$/);
+      if (req.method === 'GET' && engGetMatch) {
+        const eng = consultancy.getEngagement(engGetMatch[1]);
+        if (!eng) return sendJson(res, 404, { error: 'Consulting engagement not found' });
+        return sendJson(res, 200, { ok: true, engagement: eng });
+      }
+      if (req.method === 'DELETE' && engGetMatch) {
+        return sendJson(res, 200, consultancy.deleteEngagement(engGetMatch[1]));
       }
       if (req.method === 'POST' && pathname === '/api/memory/decisions') {
         const body = await readJsonBody(req, 65536);

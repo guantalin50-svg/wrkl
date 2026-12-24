@@ -610,11 +610,20 @@
     root.innerHTML = `
       <div class="v2-view-bar">
         <button class="btn-secondary v2-back-home" type="button">${SVG.back}Back to Home</button>
+        <div class="v2-seg" role="tablist" aria-label="Consult workspace">
+          <button class="v2-seg-btn active" data-consult-tab="call" type="button">Live Advisory Call</button>
+          <button class="v2-seg-btn" data-consult-tab="cases" type="button">Consulting Firm (MBB Case)</button>
+          <button class="v2-seg-btn" data-consult-tab="models" type="button">Firm Roster &amp; Models</button>
+        </div>
+        <span class="v2-pill-live" id="live-lk-badge" style="margin-left:auto">Workloom Meet LiveKit Ready</span>
+      </div>
+
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap">
         <div class="v2-seg" role="tablist" aria-label="Call mode">
           <button class="v2-seg-btn ${isSandbox ? 'active' : ''}" data-mode="consult" type="button">Private Consultant (Sandbox)</button>
           <button class="v2-seg-btn ${!isSandbox ? 'active' : ''}" data-mode="team" type="button">Active Team Call</button>
         </div>
-        <span class="v2-pill-live" id="live-lk-badge" style="margin-left:auto">Workloom Meet LiveKit Ready</span>
+        <span class="muted" style="font-size:12px">${isSandbox ? 'Strictly read-only · active team stays asleep' : 'Connected to your active CPO / CTO team'}</span>
       </div>
 
       <div id="live-summons-slot"></div>
@@ -728,7 +737,14 @@
     `;
 
     root.querySelector('.v2-back-home').onclick = () => window.wrklSwitchView?.('home');
-    root.querySelectorAll('.v2-seg-btn').forEach((b) => {
+    root.querySelectorAll('[data-consult-tab]').forEach((b) => {
+      b.onclick = () => {
+        if (b.dataset.consultTab === 'call') return;
+        if (isInCall) return appendLog('End the live call before switching tabs.', 'warn');
+        window.renderConsultancyHub?.(b.dataset.consultTab);
+      };
+    });
+    root.querySelectorAll('.v2-seg-btn[data-mode]').forEach((b) => {
       b.onclick = () => {
         if (isInCall) return appendLog('End the current call before switching between Sandbox and Active Team.', 'warn');
         callMode = b.dataset.mode;
