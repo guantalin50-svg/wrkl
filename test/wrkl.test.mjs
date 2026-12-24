@@ -619,9 +619,30 @@ test('Build 1 & 2 & 3: Bi-Temporal AI Brain, Workloom Meet LiveKit Bridge, Dual-
     };
     const tList = await mcpCall('tools/list');
     const tNames = (tList.result?.tools || []).map((t) => t.name);
-    for (const reqTool of ['wl_projects_summary', 'wl_consult_start', 'wl_consult_list', 'wl_consult_get', 'wl_consult_ask', 'wl_consult_promote', 'wl_cpo_start', 'wl_cpo_status', 'wl_cpo_reconcile', 'wl_call_create']) {
+    for (const reqTool of ['wl_projects_summary', 'wl_consult_start', 'wl_consult_list', 'wl_consult_get', 'wl_consult_ask', 'wl_consult_promote', 'wl_consult_rebake', 'wl_consult_approve', 'wl_cpo_start', 'wl_cpo_status', 'wl_cpo_reconcile', 'wl_call_create']) {
       assert.ok(tNames.includes(reqTool), `Missing CXO MCP tool: ${reqTool}`);
     }
+    // Live voice toolbelt includes deep_web_research, inspect_codebase & consult_case_context
+    assert.ok(liveSt.consultantTools.includes('deep_web_research'));
+    assert.ok(liveSt.consultantTools.includes('inspect_codebase'));
+    assert.ok(liveSt.consultantTools.includes('consult_case_context'));
+    const liveCodeTc = await fetch(`${srv.url}/api/live/tool-call`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'inspect_codebase', sandbox: true, args: { keywords: ['calculateCredits'] } }),
+    }).then((r) => r.json());
+    assert.equal(liveCodeTc.result.ok, true);
+    assert.equal(liveCodeTc.result.readOnly, true);
+    assert.ok(liveCodeTc.result.diligence.matches.some((m) => m.path.includes('billing.ts')));
+
+    // Approve consulting brief via MCP + verify per-project scoping
+    const appRes = await mcpCall('tools/call', {
+      name: 'wl_consult_approve',
+      arguments: { caseId: engRes.engagement.id, selectedOption: 'Option A: Pragmatic 80/20', notes: 'Approved for handoff' },
+    });
+    const appData = JSON.parse(appRes.result.content[0].text);
+    assert.equal(appData.ok, true);
+    assert.equal(appData.engagement.status, 'approved');
     const summaryRes = await mcpCall('tools/call', { name: 'wl_projects_summary', arguments: {} });
     const summaryData = JSON.parse(summaryRes.result.content[0].text);
     assert.equal(summaryData.ok, true);

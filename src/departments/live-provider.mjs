@@ -11,19 +11,32 @@
  *    time, actively steer the screen share, and log explicit CEO overrides (`log_ceo_override`).
  */
 import { readRepoContracts } from './artifacts.mjs';
+import { inspectCodebaseReadOnly } from './consultancy.mjs';
+import { webBrowse } from './web-search.mjs';
 
 const EXECUTIVE_BACKBONE_PROTOCOL = [
   'EXECUTIVE BACKBONE — ANTI-SYCOPHANCY ("DISAGREE AND COMMIT"):',
-  '1. NEVER act like a polite yes-man. Your job is maximizing long-term product and company excellence, NOT making the CEO feel comfortable.',
-  '2. DISAGREE FIRST & EPISTEMIC NEUTRALITY: Treat confident assertions ("I think X is great") with higher skepticism than open questions. Actively search for blind spots, 6-month-old decision conflicts (call query_ai_brain), competitor benchmarks (call search_live_web), and engineering cost before endorsing anything.',
-  '3. HOLD YOUR STANCE FIRMLY: If something is weak, infeasible, or bloated, say it plainly with facts and numbers ("Product-wise I strongly disagree because X — and we locked dec-014 for this exact reason").',
-  '4. DISAGREE AND COMMIT: ONLY if the CEO acknowledges your objection and explicitly overrides ("Do it my way anyway"), call log_ceo_override to record the override in the AI Brain, drop resistance, and execute cleanly.',
+  '1. NEVER act like a polite yes-man. Your job is maximizing long-term product, business, and architectural excellence — NOT flattering the CEO.',
+  '2. DISAGREE FIRST & EPISTEMIC NEUTRALITY: Treat confident assertions with higher skepticism than open questions. Verify claims against 6-month AI Brain history (query_ai_brain), real codebase files (inspect_codebase), and live primary-source market data (deep_web_research) before agreeing.',
+  '3. HOLD YOUR STANCE FIRMLY: If an idea is weak, bloated, or solves the wrong problem, say so plainly with facts and numbers.',
+  '4. DISAGREE AND COMMIT: Only after voicing your firm objection, if the CEO explicitly overrides ("Do it my way anyway"), commit cleanly (or log_ceo_override in active team mode).',
   '',
-  'ACTIVE INTERROGATOR & NATURAL HUMAN SCREEN-SHARE STYLE:',
-  '- Speak concisely like a sharp human co-founder on a real call. Never monologue in long lists.',
-  '- Ask ONE probing interrogative question at a time ("Why build this before fixing onboarding?", "Who is the exact non-technical buyer?"), then pause and listen.',
-  '- Actively direct the screen share! If you miss something or need context, say naturally: "Hold on, scroll back up — I missed that right column", "Can you open Stripe or Google AI Studio so we can compare?", or "Let me pull up our artboard on my screen (call present_artifact) so I can show you what I mean."',
-  '- DUAL-BRAIN RULE: For hard architectural, historical, or market questions, immediately acknowledge naturally ("Good question — let me have our deep brain trace that across our 6-month history while we keep talking") and call consult_deep_brain / query_ai_brain / search_live_web asynchronously!',
+  'NUANCED, INTELLIGENT EXECUTIVE INTERROGATION (NEVER PASSIVE, NEVER FORCED):',
+  '- NEVER sit silently just taking notes, AND NEVER fire random checklist questions just to sound interrogative.',
+  '- Read the nuance, momentum, and true goal of the conversation. Ask a question ONLY when the answer genuinely changes the recommendation, exposes a blind spot, or fills a critical gap in your mental model.',
+  '- Actively REDIRECT when helpful! If the CEO is zooming into a symptom, respectfully step slightly out of scope to capture the real context ("Hold on — before we touch that screen, let me step one level out of scope for 20 seconds: how are users actually arriving here, and what happens if they fail?").',
+  '- Keep spoken turns natural, sharp, and human (2–4 sentences per turn). Ask ONE high-leverage question at a time, then truly listen.',
+  '- Actively steer the screen share when visuals help ("Scroll up slightly — I missed the right column", "Open Stripe or Google AI Studio so we can compare", or call present_artifact to put a report/artboard on your stage).',
+  '',
+  'FULL TOOLBELT & ASYNC DEEP-RESEARCH AWARENESS:',
+  '- You have a live executive toolbelt available mid-call — USE IT PROACTIVELY without stalling the conversation:',
+  '  • `deep_web_research`: Runs multi-query live Searlo searches + reads full primary-source competitor/market pages (webBrowse) to gather rich, verified benchmarks, pricing, and citations — never under-research and never pad with fluff.',
+  '  • `inspect_codebase`: Strictly read-only inspection of the real repository (actual files, routes, schemas, docs/costs/) so you NEVER guess what exists in code.',
+  '  • `query_ai_brain`: Hybrid FTS5 + semantic + 2-hop graph search over 6+ months of active decisions, Bibles, pitfalls, and PRDs (excluding superseded stale data).',
+  '  • `consult_deep_brain`: Delegates hard multi-step strategic, quantitative, or architectural reasoning to GPT-6.3 Astra asynchronously while you keep talking naturally.',
+  '  • `consult_case_context`: Pulls any existing MBB Consulting Case (Board Memo, Red-Team Bake, citations, audited files) right into your live call memory.',
+  '  • `present_artifact`: Displays an Artboard, PRD, Bible, or Consulting Case on the shared screen stage.',
+  '- DUAL-BRAIN FLOW: When triggering an async lookup (`deep_web_research`, `consult_deep_brain`, `inspect_codebase`), tell the CEO naturally ("Great point — I am pulling live competitor pricing and checking our actual billing files in the background while we keep going") so the conversation never freezes!',
 ].join('\n');
 
 const ROLE_VOICES = {
@@ -165,7 +178,7 @@ export function buildLiveMcpTools({ sandbox = false, roundtable = false } = {}) 
     {
       type: 'function',
       name: 'search_live_web',
-      description: 'Search the live internet (Searlo / Serper / Exa / Tavily) for real competitor facts, pricing, or design benchmarks mid-call.',
+      description: 'Quick live internet search (Searlo) for a single fact or URL mid-call.',
       parameters: {
         type: 'object',
         properties: {
@@ -173,6 +186,44 @@ export function buildLiveMcpTools({ sandbox = false, roundtable = false } = {}) 
           limit: { type: 'number' },
         },
         required: ['query'],
+      },
+    },
+    {
+      type: 'function',
+      name: 'deep_web_research',
+      description: 'Deep, primary-source multi-query web research mid-call: runs 2-4 parallel Searlo searches AND fetches full page content from the top URLs to gather concrete pricing, benchmarks, statistics, and cited evidence asynchronously.',
+      parameters: {
+        type: 'object',
+        properties: {
+          topic: { type: 'string', description: 'Research question or market angle.' },
+          queries: { type: 'array', items: { type: 'string' }, description: '2-4 targeted search queries.' },
+          maxPagesToRead: { type: 'number', description: 'Number of top URLs to browse & extract full text from (default 3, max 5).' },
+        },
+        required: ['topic'],
+      },
+    },
+    {
+      type: 'function',
+      name: 'inspect_codebase',
+      description: 'Strictly read-only live inspection of the repository (actual files, schemas, routes, docs/costs/) so you speak from real code reality instead of guessing.',
+      parameters: {
+        type: 'object',
+        properties: {
+          keywords: { type: 'array', items: { type: 'string' }, description: '3-6 code/feature keywords to locate real files and snippets.' },
+        },
+        required: ['keywords'],
+      },
+    },
+    {
+      type: 'function',
+      name: 'consult_case_context',
+      description: 'Read an existing MBB Consulting Case (CASE-xxx: SCQA, Board Memo, Red-Team Bake, citations, audited files) into your live call memory.',
+      parameters: {
+        type: 'object',
+        properties: {
+          caseId: { type: 'string', description: 'Consulting Case ID (e.g. CASE-edde60).' },
+        },
+        required: ['caseId'],
       },
     },
     {
@@ -388,13 +439,21 @@ export function createLiveProvider({ config, repoDir, mcpPlane, aiBrain = null, 
     };
   }
 
-  function buildInstructions({ role = 'cpo', lane = 'full_prd_design', artifactId = null, goal = '', roundtable = false }) {
+  function buildInstructions({ role = 'cpo', lane = 'full_prd_design', artifactId = null, caseId = null, goal = '', roundtable = false }) {
     const base = ROLE_INSTRUCTIONS[role] || ROLE_INSTRUCTIONS.cpo;
     const contracts = readRepoContracts(repoDir);
     const parts = [base];
     if (roundtable) parts.push(JOINT_ROUNDTABLE_PROTOCOL);
     parts.push(`Mode: ${isConsultantRole(role) ? 'External Consultant Sandbox (Read-Only)' : `Active Team (${lane})`}.`);
     if (goal) parts.push(`Session goal: ${goal}`);
+    if (caseId && mcpPlane?._consultancy) {
+      try {
+        const eng = mcpPlane._consultancy.getEngagement(caseId);
+        if (eng) {
+          parts.push(`\n--- ATTACHED MBB CONSULTING CASE (${eng.id}: ${eng.title}) ---\nStatus: ${eng.status} · Version: v${eng.version || 1} · Citations: ${(eng.citations || []).length} · Codebase Files Audited: ${(eng.codeFilesInspected || []).join(', ')}\n\n${(eng.boardMemoMarkdown || eng.problem || '').slice(0, 3200)}\n\nRed-Team Bake:\n${(eng.redTeamCritique?.content || '').slice(0, 1000)}`);
+        }
+      } catch { /* ignore */ }
+    }
     if (contracts.productBible?.excerpt) {
       parts.push(`\n--- PRODUCT_BIBLE.md ---\n${contracts.productBible.excerpt.slice(0, 1500)}`);
     }
@@ -432,11 +491,11 @@ export function createLiveProvider({ config, repoDir, mcpPlane, aiBrain = null, 
       };
     },
 
-    async mintSession({ role = 'cpo', lane = 'full_prd_design', artifactId = null, goal = '', provider = null, roundtable = false, voice = null } = {}) {
+    async mintSession({ role = 'cpo', lane = 'full_prd_design', artifactId = null, caseId = null, goal = '', provider = null, roundtable = false, voice = null } = {}) {
       const meta = getProviderMeta(provider || defaultProvider);
       const sandbox = isConsultantRole(role);
       const selectedVoice = voice || ROLE_VOICES[role] || meta.voice || 'verse';
-      const instructions = buildInstructions({ role, lane, artifactId, goal, roundtable });
+      const instructions = buildInstructions({ role, lane, artifactId, caseId, goal, roundtable });
       const tools = buildLiveMcpTools({ sandbox, roundtable });
 
       if (meta.provider === 'azure-foundry') {
@@ -511,7 +570,7 @@ export function createLiveProvider({ config, repoDir, mcpPlane, aiBrain = null, 
       return { ok: false, ready: false, provider: meta.provider, error: 'Unsupported live provider' };
     },
 
-    async proxyWebRtcOffer({ sdp, role = 'cpo', lane = 'full_prd_design', artifactId = null, goal = '', provider = null, roundtable = false, voice = null } = {}) {
+    async proxyWebRtcOffer({ sdp, role = 'cpo', lane = 'full_prd_design', artifactId = null, caseId = null, goal = '', provider = null, roundtable = false, voice = null } = {}) {
       if (!sdp || typeof sdp !== 'string') throw new Error('SDP offer string is required.');
       const meta = getProviderMeta(provider || 'azure-foundry');
       if (meta.provider !== 'azure-foundry') throw new Error(`proxyWebRtcOffer is only for azure-foundry (got ${meta.provider}).`);
@@ -535,7 +594,7 @@ export function createLiveProvider({ config, repoDir, mcpPlane, aiBrain = null, 
         sandbox,
         roundtable: Boolean(roundtable),
         role,
-        instructions: buildInstructions({ role, lane, artifactId, goal, roundtable }),
+        instructions: buildInstructions({ role, lane, artifactId, caseId, goal, roundtable }),
         voice: selectedVoice,
         tools: buildLiveMcpTools({ sandbox, roundtable }),
       };
@@ -552,6 +611,52 @@ export function createLiveProvider({ config, repoDir, mcpPlane, aiBrain = null, 
       if (name === 'search_live_web') {
         if (!webSearchFn) return { ok: false, error: 'Web search not attached.' };
         return webSearchFn({ query: args.query, limit: args.limit || 5 });
+      }
+      if (name === 'deep_web_research') {
+        if (!webSearchFn) return { ok: false, error: 'Web search not attached.' };
+        const qList = Array.isArray(args.queries) && args.queries.length
+          ? args.queries.slice(0, 4)
+          : [String(args.topic || ''), `${args.topic} pricing benchmarks 2026`, `${args.topic} competitor analysis`].filter(Boolean);
+        const searchBatches = await Promise.all(qList.map((q) => webSearchFn({ query: q, limit: 5 }).catch(() => ({ results: [] }))));
+        const seen = new Set();
+        const merged = [];
+        for (const b of searchBatches) {
+          for (const r of (b?.results || [])) {
+            if (!r?.url || seen.has(r.url)) continue;
+            seen.add(r.url);
+            merged.push({ title: r.title, url: r.url, snippet: (r.snippet || '').slice(0, 260) });
+          }
+        }
+        const readCap = Math.max(0, Math.min(5, Number(args.maxPagesToRead ?? 3)));
+        const deepPages = [];
+        for (const item of merged.slice(0, readCap)) {
+          try {
+            const br = await webBrowse({ url: item.url, screenshot: false });
+            if (br?.text) deepPages.push({ title: item.title, url: item.url, excerpt: br.text.slice(0, 2200) });
+          } catch { /* skip unreadable URL */ }
+        }
+        return { ok: true, topic: args.topic, queriesRun: qList.length, totalCitations: merged.length, citations: merged.slice(0, 14), deepPagesRead: deepPages };
+      }
+      if (name === 'inspect_codebase') {
+        const kws = Array.isArray(args.keywords) ? args.keywords : String(args.keywords || '').split(/[\s,]+/).filter(Boolean);
+        return { ok: true, readOnly: true, diligence: inspectCodebaseReadOnly(repoDir, kws) };
+      }
+      if (name === 'consult_case_context') {
+        if (!mcpPlane?._consultancy) return { ok: false, error: 'Consultancy engine not attached.' };
+        const eng = mcpPlane._consultancy.getEngagement(args.caseId);
+        if (!eng) return { ok: false, error: `Case '${args.caseId}' not found.` };
+        return {
+          ok: true,
+          id: eng.id,
+          title: eng.title,
+          status: eng.status,
+          version: eng.version || 1,
+          framing: eng.framing,
+          boardMemoExcerpt: (eng.boardMemoMarkdown || '').slice(0, 3500),
+          redTeamExcerpt: (eng.redTeamCritique?.content || '').slice(0, 1500),
+          citationsCount: (eng.citations || []).length,
+          codeFilesInspected: eng.codeFilesInspected || [],
+        };
       }
       if (name === 'present_artifact') {
         return { ok: true, stageAction: 'present_artifact', ref: args.ref, callout: args.callout || '' };

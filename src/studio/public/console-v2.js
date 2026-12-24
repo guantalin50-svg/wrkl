@@ -204,12 +204,14 @@
     document.getElementById('door-open-build').onclick = () => switchView('briefing');
     document.getElementById('home-open-memos').onclick = () => window.openConsultancyCases?.();
 
-    // 2. Async live data hydration
+    // 2. Async live data hydration (scoped cleanly to active project!)
+    const selPid = document.getElementById('project-select')?.value || 'all';
+    const pq = selPid && selPid !== 'all' ? `?projectId=${encodeURIComponent(selPid)}` : '';
     const [brief, meetSt, consultData, engData, brainSt] = await Promise.all([
-      apiJson('/api/brief').catch(() => ({})),
+      apiJson(`/api/brief${pq}`).catch(() => ({})),
       apiJson('/api/meet/status').catch(() => ({ callRequests: [] })),
-      apiJson('/api/consultations').catch(() => ({ consultations: [] })),
-      apiJson('/api/consultancy/engagements').catch(() => ({ engagements: [] })),
+      apiJson(`/api/consultations${pq}`).catch(() => ({ consultations: [] })),
+      apiJson(`/api/consultancy/engagements${pq}`).catch(() => ({ engagements: [] })),
       apiJson('/api/brain/status').catch(() => ({ stats: {} })),
     ]);
     const calls = meetSt.callRequests || [];
@@ -754,10 +756,54 @@
     shell.appendChild(rail);
     shell.appendChild(main);
 
-    // Move project selector cleanly into the DES-9af39c left rail workspace switcher slot!
+    // Move project selector cleanly into the DES-9af39c left rail workspace switcher slot + add "+ New Project" drawer trigger!
     const projSel = document.getElementById('project-select');
     const wsSlot = document.getElementById('v2-rail-ws-slot');
-    if (projSel && wsSlot) wsSlot.appendChild(projSel);
+    if (projSel && wsSlot) {
+      wsSlot.appendChild(projSel);
+      const addProjBtn = document.createElement('button');
+      addProjBtn.type = 'button';
+      addProjBtn.id = 'v2-new-project-btn';
+      addProjBtn.className = 'btn-secondary';
+      addProjBtn.style.cssText = 'width:100%;margin-top:6px;padding:6px 10px;font-size:12px;justify-content:center';
+      addProjBtn.textContent = '+ New Project';
+      addProjBtn.onclick = () => openDrawer({
+        title: 'Create Project Workspace',
+        subtitle: 'Each project scopes its own Consulting Cases, Call Memos, PRDs, and Engineering Waves.',
+        submitLabel: 'Create Project',
+        bodyHtml: `
+          <label class="v2-field">Project Name<input name="name" required class="v2-input" placeholder="e.g. Dashboard Go Live Sprint" /></label>
+          <label class="v2-field">Short ID (slug)<input name="id" class="v2-input" placeholder="e.g. dashboard-go-live (auto-generated if blank)" /></label>
+        `,
+        onSubmit: async (fd) => {
+          const name = String(fd.name || '').trim();
+          const slug = String(fd.id || name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 32) || 'proj');
+          const res = await apiJson('/api/projects', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: slug, name, allowedPaths: ['*'] }),
+          });
+          if (res.project && projSel) {
+            const opt = document.createElement('option');
+            opt.value = res.project.id;
+            opt.textContent = res.project.name || res.project.id;
+            projSel.appendChild(opt);
+            projSel.value = res.project.id;
+            projSel.dispatchEvent(new Event('change'));
+          }
+          return `Created workspace "${name}" — scoped cleanly!`;
+        },
+      });
+      wsSlot.appendChild(addProjBtn);
+      projSel.addEventListener('change', () => {
+        const activeSec = document.querySelector('main.stage > section.view.active');
+        if (activeSec?.id === 'view-home') renderHomeView();
+        else if (activeSec?.id === 'view-live') {
+          if (document.getElementById('consultancy-body')) window.renderConsultancyHub?.();
+          else window.renderLiveRoom?.();
+        }
+      });
+    }
 
     rail.querySelectorAll('.v2-nav-btn').forEach((btn) => {
       btn.onclick = () => switchView(btn.dataset.view);

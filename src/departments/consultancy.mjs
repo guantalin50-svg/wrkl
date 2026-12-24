@@ -606,10 +606,12 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
       const framingPrompt = [
         `CLIENT PROBLEM:\n${eng.problem}`,
         eng.contextHint ? `\nEXTRA CEO CONTEXT:\n${eng.contextHint}` : '',
+        eng.kickoffNotes?.length ? `\nLIVE KICKOFF CALL NOTES CAPTURED WITH CEO:\n${eng.kickoffNotes.map((n) => `- [${n.category}] (${n.author}): ${n.note}`).join('\n')}` : '',
+        eng.kickoffTranscript ? `\nLIVE KICKOFF CALL TRANSCRIPT WITH CEO:\n${String(eng.kickoffTranscript).slice(-6000)}` : '',
         `\nEXISTING PRODUCT BIBLE:\n${(contracts.productBible?.excerpt || '(none)').slice(0, 1400)}`,
         `\nEXISTING DESIGN.md:\n${(contracts.designSystem?.excerpt || '(none)').slice(0, 1000)}`,
         `\nACTIVE 4-LAYER AI BRAIN MEMORY:\n${brainSummary || '(none)'}`,
-        `\nReturn ONLY a JSON object with keys: "title" (crisp 6-10 word engagement title), "scqa" ({situation, complication, question, day1Hypothesis}), "meceBranches" (array of 3-4 {branch, keyQuestion, metric}), "webQueries" (array of 3 sharp competitor/market search queries), "codeKeywords" (array of 5 codebase search keywords).`,
+        `\nReturn ONLY a JSON object with keys: "title" (crisp 6-10 word engagement title), "scqa" ({situation, complication, question, day1Hypothesis}), "meceBranches" (array of 3-4 {branch, keyQuestion, metric}), "webQueries" (array of 4 deep competitor, pricing, market & UX search queries), "codeKeywords" (array of 6 codebase search keywords).`,
       ].join('\n');
 
       const framingRes = await callConsultantModel({
@@ -641,20 +643,33 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
       });
       logStep('stage_1_framing', '1. Partner Framing (SCQA & MECE Tree)', 'done', `Framed ${(framing.meceBranches || []).length} MECE branches`, `${framingRes.provider}/${framingRes.model}`);
 
-      // ─── STAGE 2: Parallel Fact-Finding Workstreams (Web + Codebase + Product + Economics) ───
-      logStep('stage_2_workstreams', '2. Parallel Fact-Finding Workstreams', 'running', 'Running live Searlo web research, read-only codebase diligence, UX & economics');
+      // ─── STAGE 2: Parallel Deep-Deep Fact-Finding Workstreams (Multi-Query Searlo + Full Primary-Source Page Browse + Codebase + UX + Economics) ───
+      logStep('stage_2_workstreams', '2. Deep Fact-Finding Workstreams', 'running', 'Running multi-query Searlo web research, full primary-source page browsing, read-only codebase diligence, UX & economics');
 
-      const webResults = [];
-      const webQueries = (framing.webQueries || []).slice(0, 3);
+      const webQueries = (framing.webQueries || []).slice(0, 4);
+      const citations = [];
+      const deepWebPages = [];
       if (activeIds.has('market_associate') || activeIds.has('economics_analyst')) {
-        for (const q of webQueries) {
-          try {
-            const sr = await webSearch({ query: q, limit: 4 });
-            if (sr?.results?.length) webResults.push({ query: q, results: sr.results.slice(0, 4) });
-          } catch { /* ignore */ }
+        const batches = await Promise.all(webQueries.map((q) => webSearch({ query: q, limit: 5 }).catch(() => ({ results: [] }))));
+        const seenUrls = new Set();
+        for (const sr of batches) {
+          for (const r of (sr?.results || [])) {
+            if (!r?.url || seenUrls.has(r.url)) continue;
+            seenUrls.add(r.url);
+            citations.push({ title: r.title, url: r.url, snippet: (r.snippet || '').slice(0, 260) });
+          }
+        }
+        // Deep-read full primary-source text from top 4 distinct URLs in parallel (pricing, benchmarks, specs)
+        const browseTargets = citations.slice(0, 4);
+        const browsed = await Promise.all(browseTargets.map((c) => webBrowse({ url: c.url, screenshot: false }).catch(() => null)));
+        for (let bi = 0; bi < browsed.length; bi++) {
+          const br = browsed[bi];
+          if (br?.text && br.text.length > 120) {
+            deepWebPages.push({ title: browseTargets[bi].title, url: browseTargets[bi].url, textExcerpt: br.text.slice(0, 2400) });
+          }
         }
       }
-      const citations = webResults.flatMap((w) => (w.results || []).map((r) => ({ title: r.title, url: r.url, snippet: (r.snippet || '').slice(0, 240) }))).slice(0, 14);
+      const boundedCitations = citations.slice(0, 18);
 
       const codeDiligence = activeIds.has('consultant_cto')
         ? inspectCodebaseReadOnly(repoDir, framing.codeKeywords || [])
@@ -669,9 +684,9 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
           const r = await callConsultantModel({
             provider: a.provider,
             model: a.model,
-            system: `You are a Strategy & Market Associate (McKinsey/Bain CDD caliber). Produce a concise, cited Competitor & Market Fact Base (<=650 words). Every benchmark MUST cite a real URL from the provided live web results.\n${MBB_RIGOR_RULES}`,
-            user: JSON.stringify({ problem: eng.problem, scqa: framing.scqa, liveWebCitations: citations }),
-            maxTokens: 7000,
+            system: `You are a Strategy & Market Associate (McKinsey/Bain CDD caliber). Produce a deep, evidence-rich Competitor & Market Fact Base (<=850 words). Mine concrete numbers, pricing tiers, UX patterns, and positioning from the full primary-source browsed pages and cited URLs — NEVER settle for vague generalities.\n${MBB_RIGOR_RULES}`,
+            user: JSON.stringify({ problem: eng.problem, scqa: framing.scqa, liveWebCitations: boundedCitations, primarySourcePagesRead: deepWebPages }),
+            maxTokens: 8000,
           });
           return { id: 'market_associate', name: 'Strategy & Market Fact Base', modelUsed: `${r.provider}/${r.model}`, content: r.text };
         })());
@@ -683,8 +698,8 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
           const r = await callConsultantModel({
             provider: a.provider,
             model: a.model,
-            system: `You are an External Consultant CPO (ex-Stripe / Linear / Apple). Deliver a sharp Product & Customer UX Critique (<=650 words) using Action Titles, progressive disclosure, entry/exit clarity, and concrete UX options.\n${MBB_RIGOR_RULES}`,
-            user: JSON.stringify({ problem: eng.problem, scqa: framing.scqa, mece: framing.meceBranches, productBible: (contracts.productBible?.excerpt || '').slice(0, 1200), designMd: (contracts.designSystem?.excerpt || '').slice(0, 1200), citations: citations.slice(0, 6) }),
+            system: `You are an External Consultant CPO (ex-Stripe / Linear / Apple). Deliver a sharp Product & Customer UX Critique (<=700 words) using Action Titles, progressive disclosure, entry/exit clarity, and concrete UX options.\n${MBB_RIGOR_RULES}`,
+            user: JSON.stringify({ problem: eng.problem, scqa: framing.scqa, mece: framing.meceBranches, productBible: (contracts.productBible?.excerpt || '').slice(0, 1200), designMd: (contracts.designSystem?.excerpt || '').slice(0, 1200), citations: boundedCitations.slice(0, 8), primarySourcePagesRead: deepWebPages.slice(0, 2) }),
             maxTokens: 7000,
           });
           return { id: 'consultant_cpo', name: 'Product & UX Craft Assessment', modelUsed: `${r.provider}/${r.model}`, content: r.text };
@@ -697,7 +712,7 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
           const r = await callConsultantModel({
             provider: a.provider,
             model: a.model,
-            system: `You are an External Consultant CTO performing strictly read-only Technical Due Diligence (<=650 words). Cite ONLY actual file paths from the Codebase Diligence input — never invent files. Give honest effort ranges, architectural bottlenecks, security/boundary risks, and a simpler technical path.\n${MBB_RIGOR_RULES}`,
+            system: `You are an External Consultant CTO performing strictly read-only Technical Due Diligence (<=700 words). Cite ONLY actual file paths from the Codebase Diligence input — never invent files. Give honest effort ranges, architectural bottlenecks, security/boundary risks, and a simpler technical path.\n${MBB_RIGOR_RULES}`,
             user: JSON.stringify({ problem: eng.problem, scqa: framing.scqa, codebaseDiligence: codeDiligence, brainMemory: brainSummary }),
             maxTokens: 7000,
           });
@@ -711,9 +726,9 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
           const r = await callConsultantModel({
             provider: a.provider,
             model: a.model,
-            system: `You are a Growth, Pricing & Unit Economics Analyst (Bain commercial diligence caliber). Deliver a sharp Quantitative Impact & Unit Economics Memo (<=550 words): COGS/margin impact, effort vs. ROI 80/20 prioritization, pricing/conversion levers, and clear assumptions.\n${MBB_RIGOR_RULES}`,
-            user: JSON.stringify({ problem: eng.problem, scqa: framing.scqa, costDocs: codeDiligence.costDocs || [], citations: citations.slice(0, 6) }),
-            maxTokens: 6000,
+            system: `You are a Growth, Pricing & Unit Economics Analyst (Bain commercial diligence caliber). Deliver a sharp Quantitative Impact & Unit Economics Memo (<=650 words): COGS/margin impact, effort vs. ROI 80/20 prioritization, pricing/conversion levers, and clear assumptions grounded in the primary-source pricing pages read.\n${MBB_RIGOR_RULES}`,
+            user: JSON.stringify({ problem: eng.problem, scqa: framing.scqa, costDocs: codeDiligence.costDocs || [], citations: boundedCitations.slice(0, 8), primarySourcePagesRead: deepWebPages }),
+            maxTokens: 6500,
           });
           return { id: 'economics_analyst', name: 'Unit Economics & ROI Model', modelUsed: `${r.provider}/${r.model}`, content: r.text };
         })());
@@ -721,11 +736,12 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
 
       const workstreams = await Promise.all(workstreamTasks);
       updateEngagement(engId, (e) => {
-        e.citations = citations;
+        e.citations = boundedCitations;
+        e.deepPagesReadCount = deepWebPages.length;
         e.codeFilesInspected = (codeDiligence.matches || []).map((m) => m.path);
         e.workstreams = workstreams;
       });
-      logStep('stage_2_workstreams', '2. Parallel Fact-Finding Workstreams', 'done', `${workstreams.length} workstreams · ${citations.length} web citations · ${(codeDiligence.matches || []).length} code files inspected`);
+      logStep('stage_2_workstreams', '2. Deep Fact-Finding Workstreams', 'done', `${workstreams.length} workstreams · ${boundedCitations.length} citations (${deepWebPages.length} full pages read) · ${(codeDiligence.matches || []).length} code files`);
 
       // ─── STAGE 3: "The Bake" — Internal Red-Team Devil's Advocate Challenge ───
       let redTeamCritique = null;
@@ -831,7 +847,7 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
     }
   }
 
-  function startEngagement({ problem, contextHint = '', selectedPersonas = null, modelOverrides = null, projectId = null } = {}) {
+  function startEngagement({ problem, contextHint = '', selectedPersonas = null, modelOverrides = null, projectId = null, kickoffTranscript = '', kickoffNotes = [] } = {}) {
     const cleanProblem = String(problem || '').trim();
     if (!cleanProblem) throw new Error('Problem statement is required to start a consulting engagement.');
     const id = `CASE-${randomBytes(3).toString('hex')}`;
@@ -848,10 +864,13 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
 
     const eng = {
       id,
-      projectId: projectId || 'default',
+      projectId: projectId && projectId !== 'all' ? projectId : 'default',
+      version: 1,
       title: cleanProblem.slice(0, 96),
       problem: cleanProblem,
       contextHint: String(contextHint || ''),
+      kickoffTranscript: String(kickoffTranscript || '').slice(-12000),
+      kickoffNotes: Array.isArray(kickoffNotes) ? kickoffNotes : [],
       selectedPersonas: chosen,
       modelSnapshot,
       status: 'running',
@@ -864,6 +883,10 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
       boardMemoMarkdown: '',
       slides: [],
       deckUrl: null,
+      followUps: [],
+      revisions: [],
+      approvedAt: null,
+      approvedOption: null,
       promotedTo: null,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -877,8 +900,10 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
     return { ok: true, engagement: eng };
   }
 
-  function listEngagements() {
-    return loadEngagements().slice().reverse();
+  function listEngagements(projectId = null) {
+    const all = loadEngagements().slice().reverse();
+    if (!projectId || projectId === 'all') return all;
+    return all.filter((e) => (e.projectId || 'default') === projectId);
   }
 
   function getEngagement(id) {
@@ -978,6 +1003,114 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
     return { ok: true, entry, engagement: updated };
   }
 
+  async function rebakeEngagement({ id, clarifications = '', followUpTranscript = '' } = {}) {
+    const eng = getEngagement(id);
+    if (!eng) return { ok: false, error: `Case '${id}' not found.` };
+    const cfg = loadModelConfig().assignments;
+    const mpAssign = cfg.managing_partner || { provider: 'azure-foundry', model: 'gpt-6.3-astra' };
+    const rtAssign = cfg.red_team_critic || { provider: 'google-gemini', model: 'gemini-4-neon' };
+    const dkAssign = cfg.deck_architect || { provider: 'azure-foundry', model: 'deepseek-v4.1-flash-1017' };
+
+    const nextVer = (eng.version || 1) + 1;
+    const prevMemo = eng.boardMemoMarkdown || '';
+
+    // 1. Red-Team checks the new CEO clarifications for tradeoffs/blind spots
+    const rtRes = await callConsultantModel({
+      provider: rtAssign.provider,
+      model: rtAssign.model,
+      system: `You are the Independent Red-Team Partner re-baking Case ${eng.id} (v${nextVer}) after CEO clarifications/follow-up discussion. Be crisp (<=350 words), highlight what changed, any new tradeoffs, and whether any AI Brain conflict remains.\n${MBB_RIGOR_RULES}`,
+      user: JSON.stringify({
+        caseTitle: eng.title,
+        previousBoardMemo: prevMemo.slice(0, 5000),
+        ceoClarifications: clarifications,
+        followUpCallTranscript: String(followUpTranscript || '').slice(-6000),
+        steerCoFollowUps: (eng.followUps || []).slice(-6),
+      }),
+      maxTokens: 4500,
+    });
+
+    // 2. Managing Partner synthesizes v2+ Executive Board Memo
+    const synthRes = await callConsultantModel({
+      provider: mpAssign.provider,
+      model: mpAssign.model,
+      system: [
+        `You are the Managing Partner publishing Revision v${nextVer} of the Executive Board Memo for Case ${eng.id}.`,
+        'Incorporate every valid CEO clarification, SteerCo Q&A insight, and Follow-Up Call decision directly into the updated Answer-First Board Memo.',
+        'Include a short top callout (> **What Changed in v' + nextVer + '**: ...) followed by the full clean Executive Summary, Where We Still Push Back, Updated 3 Strategic Options comparison table, Evidence, and 30/60/90-Day Roadmap.',
+        MBB_RIGOR_RULES,
+      ].join('\n'),
+      user: JSON.stringify({
+        caseTitle: eng.title,
+        previousBoardMemo: prevMemo.slice(0, 7000),
+        ceoClarifications: clarifications,
+        followUpCallTranscript: String(followUpTranscript || '').slice(-6000),
+        steerCoFollowUps: (eng.followUps || []).slice(-8),
+        updatedRedTeamBake: rtRes.text,
+        citations: eng.citations || [],
+        codeFilesInspected: eng.codeFilesInspected || [],
+      }),
+      maxTokens: 12000,
+    });
+
+    // 3. Refresh Interactive Slide Deck for v2+
+    const deckRes = await callConsultantModel({
+      provider: dkAssign.provider,
+      model: dkAssign.model,
+      system: `Convert this Revision v${nextVer} Executive Board Memo into a crisp 8-slide JSON deck with Action Titles. Return ONLY JSON: { "slides": [ { "kicker": "string", "actionTitle": "string", "metrics": [{"value":"string","label":"string"}], "bullets": ["string"], "callout": "string", "source": "string" } ] }`,
+      user: JSON.stringify({ title: `${eng.title} (v${nextVer})`, boardMemo: synthRes.text.slice(0, 9000) }),
+      maxTokens: 7000,
+    });
+    const parsedDeck = tryParseJsonBlock(deckRes.text);
+    const slides = parsedDeck?.slides?.length ? parsedDeck.slides : (eng.slides || []);
+
+    const updated = updateEngagement(id, (e) => {
+      e.revisions = Array.isArray(e.revisions) ? e.revisions : [];
+      e.revisions.push({ version: e.version || 1, savedAt: new Date().toISOString(), clarifications: String(clarifications || '').slice(0, 500), memoExcerpt: prevMemo.slice(0, 400) });
+      e.version = nextVer;
+      e.boardMemoMarkdown = synthRes.text;
+      e.boardMemoModel = `${synthRes.provider}/${synthRes.model}`;
+      e.redTeamCritique = { modelUsed: `${rtRes.provider}/${rtRes.model}`, content: rtRes.text };
+      e.slides = slides;
+      e.status = 'completed';
+    });
+    if (decksDir && updated && slides.length) {
+      mkdirSync(decksDir, { recursive: true });
+      writeFileSync(join(decksDir, `${id}.html`), buildInteractiveDeckHtml({ engagement: updated, slides }), 'utf8');
+    }
+    return { ok: true, version: nextVer, engagement: updated };
+  }
+
+  function approveEngagement({ id, selectedOption = '', notes = '' } = {}) {
+    const eng = getEngagement(id);
+    if (!eng) return { ok: false, error: `Case '${id}' not found.` };
+    const updated = updateEngagement(id, (e) => {
+      e.status = 'approved';
+      e.approvedAt = new Date().toISOString();
+      e.approvedOption = String(selectedOption || e.approvedOption || 'Recommended Option').slice(0, 240);
+      e.approvalNotes = String(notes || '').slice(0, 1000);
+    });
+    if (mcpPlane?.mutate && updated) {
+      try {
+        mcpPlane.mutate((st) => {
+          st.mail = Array.isArray(st.mail) ? st.mail : [];
+          st.mail.push({
+            id: `msg-${randomBytes(4).toString('hex')}`,
+            projectId: updated.projectId || 'default',
+            threadId: `case-${updated.id}`,
+            subject: `[APPROVED BRIEF] ${updated.id} v${updated.version || 1} · ${updated.title}`,
+            from: 'ceo',
+            to: 'ceo',
+            body: `Approved Consulting Brief ${updated.id} (v${updated.version || 1}).\nSelected Option: ${updated.approvedOption}\nNotes: ${updated.approvalNotes || '(none)'}\nReady for CXO terminal handoff to CPO Full Flow or CTO Engineering.`,
+            at: updated.approvedAt,
+            acked: false,
+          });
+        });
+      } catch { /* ignore */ }
+    }
+    if (aiBrain) try { aiBrain.syncFromWorkspace(); } catch {}
+    return { ok: true, engagement: updated };
+  }
+
   return {
     getRosterAndModels,
     saveModelConfig,
@@ -988,6 +1121,8 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
     deleteEngagement,
     promoteEngagement,
     askCaseFollowUp,
+    rebakeEngagement,
+    approveEngagement,
     inspectCodebaseReadOnly: (keywords) => inspectCodebaseReadOnly(repoDir, keywords),
   };
 }

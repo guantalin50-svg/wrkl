@@ -23,7 +23,7 @@ You are operating as the **Founder's CXO Terminal Harness** connected to `wl-mcp
 - Call `wl_consult_start(problem="...", contextHint="...", projectId="...")`.
 - Poll or read with `wl_consult_get(caseId="CASE-...")`.
 - Present an **Answer-First SCQA summary** + the **3 Strategic Options** + **Where the Red-Team Pushed Back** + the clickable **Interactive Slide Deck URL** (`deckUrl`).
-- If the founder asks follow-ups, call `wl_consult_ask(caseId="CASE-...", personaId="managing_partner|consultant_cto|consultant_cpo|economics_analyst|red_team_critic", question="...")`.
+- For follow-ups or revisions: call `wl_consult_ask(...)` to question any advisor, `wl_consult_rebake(caseId, clarifications)` to bake CEO clarifications into a fresh **v2 Board Memo & Deck**, and `wl_consult_approve(caseId, selectedOption)` when locked.
 
 ### 3. Put CPO & CTO on a Live Voice + Screen-Share Call
 - Call `wl_call_create(mode="consult" | "team", roles=["consultant_cpo", "consultant_cto"] | ["cpo", "cto"], goal="Review CASE-xxx / PRD-xxx")`.

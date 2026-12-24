@@ -190,6 +190,12 @@
     });
   }
 
+  function activeProjectId() {
+    const sel = document.getElementById('project-select');
+    const v = sel?.value || 'all';
+    return v === 'all' ? null : v;
+  }
+
   async function renderConsultancyHub(tab = activeSubTab) {
     activeSubTab = tab === 'models' ? 'models' : 'cases';
     const root = document.getElementById('live-root') || document.getElementById('view-live');
@@ -202,9 +208,11 @@
     `;
     bindConsultTopBar(root);
 
+    const pid = activeProjectId();
+    const pq = pid ? `?projectId=${encodeURIComponent(pid)}` : '';
     const [roster, engData] = await Promise.all([
       fetch('/api/consultancy/roster').then((r) => r.json()).catch(() => ({ personas: [], catalog: [], presets: [] })),
-      fetch('/api/consultancy/engagements').then((r) => r.json()).catch(() => ({ engagements: [] })),
+      fetch(`/api/consultancy/engagements${pq}`).then((r) => r.json()).catch(() => ({ engagements: [] })),
     ]);
 
     const body = document.getElementById('consultancy-body');
@@ -405,7 +413,7 @@
         const res = await fetch('/api/consultancy/engagements', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ problem, contextHint, selectedPersonas }),
+          body: JSON.stringify({ problem, contextHint, selectedPersonas, projectId: activeProjectId() }),
         }).then((r) => r.json());
         if (!res.ok) throw new Error(res.error || 'Launch failed');
         expandedCaseId = res.engagement.id;
@@ -428,7 +436,9 @@
     if (hasRunning) {
       pollTimer = setInterval(async () => {
         if (!document.getElementById('case-detail-pane')) { stopPolling(); return; }
-        const fresh = await fetch('/api/consultancy/engagements').then((r) => r.json()).catch(() => null);
+        const pid = activeProjectId();
+        const pq = pid ? `?projectId=${encodeURIComponent(pid)}` : '';
+        const fresh = await fetch(`/api/consultancy/engagements${pq}`).then((r) => r.json()).catch(() => null);
         if (fresh?.engagements) renderCasesWorkspace(container, roster, fresh.engagements);
       }, 3500);
     }
@@ -442,12 +452,13 @@
       <div style="border:1px solid var(--v2-line);border-radius:10px;background:var(--v2-surface);overflow:hidden">
         <div style="padding:20px 24px;border-bottom:1px solid var(--v2-line);display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap">
           <div style="min-width:0;flex:1">
-            <div class="eyebrow">${esc(c.id)} · ${c.promotedTo ? `PROMOTED TO ${esc(c.promotedTo.target)}` : 'PRIVATE SANDBOX CASE · TEAM NOT NOTIFIED'}</div>
+            <div class="eyebrow">${esc(c.id)} · v${c.version || 1} · ${c.status === 'approved' ? 'APPROVED BRIEF (READY FOR TEAM HANDOFF)' : c.promotedTo ? `PROMOTED TO ${esc(c.promotedTo.target)}` : 'PRIVATE SANDBOX CASE · TEAM NOT NOTIFIED'}</div>
             <h2 style="margin:4px 0 6px;font-size:20px;line-height:1.28;letter-spacing:-0.02em">${esc(c.title)}</h2>
-            <div class="muted" style="font-size:12.5px">Status: <strong>${esc(c.status)}</strong> · ${(c.citations || []).length} live web citations · ${(c.codeFilesInspected || []).length} real codebase files audited</div>
+            <div class="muted" style="font-size:12.5px">Status: <strong>${esc(c.status)}</strong> · ${(c.citations || []).length} live web citations${c.deepPagesReadCount ? ` (${c.deepPagesReadCount} full pages read)` : ''} · ${(c.codeFilesInspected || []).length} real codebase files audited</div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             ${c.boardMemoMarkdown ? `<button class="btn-secondary" id="case-copy-btn" type="button" style="font-size:12px;padding:7px 12px">Copy Brief</button>` : ''}
+            ${c.status !== 'approved' && c.boardMemoMarkdown ? `<button class="btn-secondary" id="case-approve-btn" type="button" style="font-size:12px;padding:7px 12px;color:var(--v2-good);border-color:var(--v2-good) !important">Approve Brief ✓</button>` : ''}
             ${c.deckUrl ? `<a href="${esc(c.deckUrl)}" target="_blank" class="btn-primary" style="text-decoration:none;font-size:12px;padding:7px 13px">Full-Screen Slide Deck ↗</a>` : ''}
           </div>
         </div>
@@ -494,12 +505,18 @@
           ${renderCasePaneBody(c, personas)}
         </div>
 
-        <div style="padding:14px 24px;border-top:1px solid var(--v2-line);background:var(--v2-sunken);display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-          <button class="btn-secondary" id="case-steerco-btn" type="button" style="font-size:12px;padding:7px 12px">Live SteerCo Call (CPO + CTO)</button>
-          <button class="btn-primary case-promote-btn" data-target="cpo_full_flow" type="button" style="font-size:12px;padding:7px 12px">Promote to CPO Full Flow →</button>
-          <button class="btn-secondary case-promote-btn" data-target="fast_track_story" type="button" style="font-size:12px;padding:7px 12px">Send to Fast-Track Build →</button>
-          <button class="btn-secondary case-promote-btn" data-target="lock_decision" type="button" style="font-size:12px;padding:7px 12px">Lock as Decision</button>
-          <button class="btn-secondary" id="case-del-btn" type="button" style="font-size:12px;padding:7px 10px;margin-left:auto;color:var(--v2-bad)">Discard Case</button>
+        <div style="padding:14px 24px;border-top:1px solid var(--v2-line);background:var(--v2-sunken);display:flex;flex-direction:column;gap:10px">
+          <form id="case-rebake-form" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <input id="case-rebake-input" class="v2-input" style="flex:1;min-width:240px;background:var(--v2-surface)" placeholder="Add clarifications or extra CEO constraints to re-bake into v${(c.version || 1) + 1} Board Memo &amp; Slide Deck..." />
+            <button class="btn-secondary" id="case-rebake-btn" type="submit" style="font-size:12px;padding:8px 13px">Re-Bake Report (v${(c.version || 1) + 1})</button>
+          </form>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <button class="btn-secondary" id="case-steerco-btn" type="button" style="font-size:12px;padding:7px 12px">Follow-Up Review Call (Case Pre-Loaded)</button>
+            <button class="btn-primary case-promote-btn" data-target="cpo_full_flow" type="button" style="font-size:12px;padding:7px 12px">Promote to CPO Full Flow →</button>
+            <button class="btn-secondary case-promote-btn" data-target="fast_track_story" type="button" style="font-size:12px;padding:7px 12px">Send to Fast-Track Build →</button>
+            <button class="btn-secondary case-promote-btn" data-target="lock_decision" type="button" style="font-size:12px;padding:7px 12px">Lock as Decision</button>
+            <button class="btn-secondary" id="case-del-btn" type="button" style="font-size:12px;padding:7px 10px;margin-left:auto;color:var(--v2-bad)">Discard Case</button>
+          </div>
         </div>
       </div>
     `;
@@ -621,9 +638,34 @@
         }
       };
     }
+    const approveBtn = document.getElementById('case-approve-btn');
+    if (approveBtn) {
+      approveBtn.onclick = async () => {
+        approveBtn.disabled = true; approveBtn.textContent = 'Approving...';
+        await fetch(`/api/consultancy/engagements/${encodeURIComponent(c.id)}/approve`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ selectedOption: 'CEO Approved Brief' }),
+        });
+        renderConsultancyHub('cases');
+      };
+    }
+    const rebakeForm = document.getElementById('case-rebake-form');
+    if (rebakeForm) {
+      rebakeForm.onsubmit = async (ev) => {
+        ev.preventDefault();
+        const txt = document.getElementById('case-rebake-input').value.trim();
+        if (!txt) return;
+        const btn = document.getElementById('case-rebake-btn');
+        btn.disabled = true; btn.textContent = 'Re-Baking v' + ((c.version || 1) + 1) + '...';
+        const r = await fetch(`/api/consultancy/engagements/${encodeURIComponent(c.id)}/rebake`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clarifications: txt }),
+        }).then((x) => x.json());
+        if (r.ok && r.engagement) renderConsultancyHub('cases');
+        else { btn.disabled = false; btn.textContent = 'Re-Bake Failed'; }
+      };
+    }
     const steerBtn = document.getElementById('case-steerco-btn');
     if (steerBtn) {
-      steerBtn.onclick = () => window.startConsultantCall?.({ mode: 'consult', format: 'roundtable', goal: `SteerCo Review of Case ${c.id}: ${c.title}` });
+      steerBtn.onclick = () => window.startConsultantCall?.({ mode: 'consult', format: 'roundtable', caseId: c.id, goal: `Follow-Up Review of ${c.id}: ${c.title}` });
     }
     container.querySelectorAll('.case-promote-btn').forEach((btn) => {
       btn.onclick = async () => {
@@ -649,7 +691,8 @@
 
   window.renderExecutiveDoc = renderExecutiveDoc;
   window.renderConsultancyHub = renderConsultancyHub;
-  window.openConsultancyCases = () => {
+  window.openConsultancyCases = (caseId = null) => {
+    if (caseId) expandedCaseId = caseId;
     window.wrklSwitchView?.('live');
     setTimeout(() => renderConsultancyHub('cases'), 20);
   };

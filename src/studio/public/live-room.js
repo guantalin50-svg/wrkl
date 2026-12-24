@@ -17,6 +17,7 @@
   };
 
   const ROLE_META = {
+    consultant_partner: { short: 'Managing Partner', voice: 'ash', badge: 'SCQA & Scoping · Sandbox', accent: '#1E293B' },
     consultant_cpo: { short: 'Consultant CPO', voice: 'coral', badge: 'Product & UX · Sandbox', accent: '#4450BE' },
     consultant_cto: { short: 'Consultant CTO', voice: 'verse', badge: 'Tech & Architecture · Sandbox', accent: '#0F766E' },
     cpo: { short: 'My CPO', voice: 'coral', badge: 'Active Team · Product', accent: '#4450BE' },
@@ -26,7 +27,8 @@
 
   // Live call state
   let callMode = 'consult'; // 'consult' (private sandbox) | 'team' (active team)
-  let callFormat = 'roundtable'; // 'roundtable' | 'cpo' | 'cto'
+  let callFormat = 'roundtable'; // 'roundtable' | 'partner' | 'cpo' | 'cto'
+  let attachedCaseId = null;
   let activeFloorRole = null;
   let sessions = {}; // role -> { pc, dc, audioEl, role, voice, sandbox, speaking }
   let localMicStream = null;
@@ -39,9 +41,16 @@
   let sandboxNotes = [];
   let isInCall = false;
 
+  function activeProjectId() {
+    const sel = document.getElementById('project-select');
+    const v = sel?.value || 'all';
+    return v === 'all' ? null : v;
+  }
+
   function selectedRoles() {
     if (callMode === 'consult') {
       if (callFormat === 'roundtable') return ['consultant_cpo', 'consultant_cto'];
+      if (callFormat === 'partner') return ['consultant_partner'];
       return [callFormat === 'cto' ? 'consultant_cto' : 'consultant_cpo'];
     }
     if (callFormat === 'roundtable') return ['cpo', 'cto'];
@@ -220,7 +229,7 @@
     const minted = await fetch('/api/live/session', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ role, lane, goal, provider, roundtable, voice }),
+      body: JSON.stringify({ role, lane, goal, provider, roundtable, voice, caseId: attachedCaseId }),
     }).then((r) => r.json());
     if (!minted.ready) throw new Error(minted.reason || minted.error || 'Voice provider is not ready.');
 
@@ -335,6 +344,12 @@
           if (toolRes?.result?.backendModel) {
             appendLog(`Deep Brain (${toolRes.result.backendModel}): ${String(toolRes.result.answer || '').slice(0, 220)}`, 'ok', speakerLabel);
           }
+          if (toolRes?.result?.deepPagesRead) {
+            appendLog(`Deep Web Research: ${toolRes.result.totalCitations} citations · ${toolRes.result.deepPagesRead.length} full pages read`, 'ok', speakerLabel);
+          }
+          if (toolRes?.result?.diligence) {
+            appendLog(`Codebase Diligence (read-only): ${(toolRes.result.diligence.matches || []).length} matching files inspected`, 'ok', speakerLabel);
+          }
           dc.send(JSON.stringify({
             type: 'conversation.item.create',
             item: { type: 'function_call_output', call_id: msg.call_id, output: JSON.stringify(toolRes.result || toolRes) },
@@ -351,7 +366,7 @@
       const proxyRes = await fetch(minted.sdpProxyUrl || '/api/live/webrtc-offer', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sdp: offer.sdp, role, lane, goal, provider, roundtable, voice: minted.voice || voice }),
+        body: JSON.stringify({ sdp: offer.sdp, role, lane, goal, provider, roundtable, voice: minted.voice || voice, caseId: attachedCaseId }),
       }).then((r) => r.json());
       if (!proxyRes.ok || !proxyRes.sdpAnswer) {
         throw new Error(proxyRes.error || 'Voice signaling failed');
@@ -470,10 +485,14 @@
     }
   }
 
-  async function stopLiveSession({ skipMemo = false } = {}) {
+  async function stopLiveSession({ skipMemo = false, launchDeepResearch = false, rebakeAttachedCase = false } = {}) {
     const wasInCall = isInCall;
     const roles = selectedRoles();
     const goal = document.getElementById('live-goal')?.value.trim() || '';
+    const savedTranscript = transcriptLines.join('\n');
+    const savedNotes = [...sandboxNotes];
+    const pid = activeProjectId();
+    const linkedCase = attachedCaseId;
 
     isInCall = false;
     activeFloorRole = null;
@@ -497,7 +516,47 @@
     if (controls) controls.style.display = 'none';
     updateFloorUI();
 
-    if (wasInCall && !skipMemo && callMode === 'consult' && (transcriptLines.length > 1 || sandboxNotes.length > 0)) {
+    if (rebakeAttachedCase && linkedCase) {
+      appendLog(`Re-baking Case ${linkedCase} with your follow-up call clarifications...`, 'ok');
+      try {
+        const res = await fetch(`/api/consultancy/engagements/${encodeURIComponent(linkedCase)}/rebake`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            clarifications: goal || 'Incorporate follow-up review call feedback and clarifications.',
+            followUpTranscript: savedTranscript,
+          }),
+        }).then((r) => r.json());
+        if (res.ok) {
+          attachedCaseId = null;
+          window.openConsultancyCases?.(linkedCase);
+          return;
+        }
+      } catch (e) { appendLog(`Re-bake error: ${e.message}`, 'err'); }
+    }
+
+    if (launchDeepResearch) {
+      appendLog('Handing call transcript & notes to the 7-persona MBB Deep Research Engine...', 'ok');
+      try {
+        const res = await fetch('/api/consultancy/engagements', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            problem: goal || 'Deep consulting research from live CEO kickoff call',
+            contextHint: `Initiated from live Kickoff Call (${roles.join(', ')}).`,
+            projectId: pid,
+            kickoffTranscript: savedTranscript,
+            kickoffNotes: savedNotes,
+          }),
+        }).then((r) => r.json());
+        if (res.ok && res.engagement) {
+          window.openConsultancyCases?.(res.engagement.id);
+          return;
+        }
+      } catch (e) { appendLog(`Deep research launch failed: ${e.message}`, 'err'); }
+    }
+
+    if (wasInCall && !skipMemo && callMode === 'consult' && (transcriptLines.length > 1 || savedNotes.length > 0)) {
       appendLog('Generating private Consultation Memo (your active team stays untouched)...', 'ok');
       try {
         const res = await fetch('/api/consultations/memo', {
@@ -507,8 +566,9 @@
             title: goal || `Consultation (${roles.map((r) => ROLE_META[r]?.short || r).join(' + ')})`,
             roles,
             goal,
-            transcript: transcriptLines.join('\n'),
-            notes: sandboxNotes,
+            projectId: pid,
+            transcript: savedTranscript,
+            notes: savedNotes,
           }),
         }).then((r) => r.json());
         if (res.ok && res.memo) {
@@ -540,7 +600,9 @@
     const el = document.getElementById('live-memos-list');
     if (!el) return;
     try {
-      const data = await fetch('/api/consultations').then((r) => r.json());
+      const pid = activeProjectId();
+      const q = pid ? `?projectId=${encodeURIComponent(pid)}` : '';
+      const data = await fetch(`/api/consultations${q}`).then((r) => r.json());
       const list = data.consultations || [];
       if (!list.length) {
         el.innerHTML = '<div class="muted" style="font-size:12.5px">No private consultation memos yet. Start a Consultant call above — when you end it, a crisp summary with options & 1-click Team Handoff buttons appears right here.</div>';
@@ -602,6 +664,7 @@
     if (!root) return;
     if (preset?.mode) callMode = preset.mode;
     if (preset?.format) callFormat = preset.format;
+    if (preset?.caseId !== undefined) attachedCaseId = preset.caseId;
 
     const roles = selectedRoles();
     const isSandbox = callMode === 'consult';
@@ -649,18 +712,30 @@
           </div>
         </div>
 
-        <div class="v2-format-grid" style="margin-bottom:14px">
+        ${attachedCaseId ? `
+          <div style="margin-bottom:14px;padding:10px 14px;border-radius:8px;background:var(--v2-soft);border:1px solid rgba(68,80,190,.25);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+            <span style="font-size:12.5px;color:var(--v2-accent-ink)"><strong>Follow-Up Review Call Attached:</strong> <span class="mono">${esc(attachedCaseId)}</span> — your consultants have the full Board Memo &amp; Red-Team Bake loaded in voice memory!</span>
+            <button class="btn-secondary" id="live-detach-case" type="button" style="font-size:11.5px;padding:4px 9px">Detach</button>
+          </div>
+        ` : ''}
+
+        <div class="v2-format-grid" style="margin-bottom:14px;grid-template-columns:repeat(auto-fit,minmax(210px,1fr))">
           <button class="v2-format-card ${callFormat === 'roundtable' ? 'active' : ''}" data-format="roundtable" type="button">
             <div class="v2-format-title">Joint Roundtable (CPO + CTO)</div>
-            <div class="muted" style="font-size:12px">Two distinct voices on the same call — CPO covers product/UX, CTO covers architecture, and they listen to each other.</div>
+            <div class="muted" style="font-size:12px">Two distinct voices on the same call — CPO covers product/UX, CTO inspects real code, and they listen to each other.</div>
           </button>
+          ${isSandbox ? `
+          <button class="v2-format-card ${callFormat === 'partner' ? 'active' : ''}" data-format="partner" type="button">
+            <div class="v2-format-title">Managing Partner (Kickoff)</div>
+            <div class="muted" style="font-size:12px">SCQA scoping, sharp clarifying interrogation, redirects &amp; deep research framing before launching the 7-persona pod.</div>
+          </button>` : ''}
           <button class="v2-format-card ${callFormat === 'cpo' ? 'active' : ''}" data-format="cpo" type="button">
             <div class="v2-format-title">${isSandbox ? 'Consultant CPO' : 'My CPO'}</div>
-            <div class="muted" style="font-size:12px">Product strategy, customer simplicity, UX critiques, and competitor research.</div>
+            <div class="muted" style="font-size:12px">Product strategy, customer simplicity, UX critiques, and live deep competitor research.</div>
           </button>
           <button class="v2-format-card ${callFormat === 'cto' ? 'active' : ''}" data-format="cto" type="button">
             <div class="v2-format-title">${isSandbox ? 'Consultant CTO' : 'My CTO'}</div>
-            <div class="muted" style="font-size:12px">Architecture, feasibility, latency, security, and simpler technical paths.</div>
+            <div class="muted" style="font-size:12px">Live read-only codebase inspection, architecture feasibility, latency, and security tradeoffs.</div>
           </button>
         </div>
 
@@ -689,7 +764,9 @@
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
           <button class="btn-primary" id="live-start-btn" type="button" style="padding:10px 18px;font-size:13.5px">${SVG.mic}Start Live Call</button>
           <button class="btn-secondary" id="live-screen-btn" type="button" style="padding:10px 14px">${SVG.screen}Share My Screen</button>
-          <button class="btn-secondary" id="live-stop-btn" type="button" style="padding:10px 14px;color:var(--v2-bad)">${SVG.phoneOff}${isSandbox ? 'End & Create Memo' : 'End Call'}</button>
+          ${isSandbox && !attachedCaseId ? `<button class="btn-primary" id="live-launch-research-btn" type="button" style="padding:10px 14px;background:var(--v2-good) !important">End Call &amp; Launch Deep MBB Research →</button>` : ''}
+          ${isSandbox && attachedCaseId ? `<button class="btn-primary" id="live-rebake-case-btn" type="button" style="padding:10px 14px;background:var(--v2-good) !important">End Call &amp; Re-Bake ${esc(attachedCaseId)} v2 →</button>` : ''}
+          <button class="btn-secondary" id="live-stop-btn" type="button" style="padding:10px 14px;color:var(--v2-bad)">${SVG.phoneOff}${isSandbox ? 'End & Save Memo' : 'End Call'}</button>
           <button class="btn-secondary" id="live-copy-meet-btn" type="button" style="display:none;padding:10px 12px">${SVG.link}Copy Workloom Meet Link</button>
           <select id="live-stage-pick" class="v2-select" style="width:auto;min-width:210px;margin-left:auto">
             <option value="">Show an Artifact on Stage...</option>
@@ -772,6 +849,12 @@
     const emptyScrBtn = document.getElementById('live-screen-empty-btn');
     if (emptyScrBtn) emptyScrBtn.onclick = () => shareScreen();
     document.getElementById('live-stop-btn').onclick = () => stopLiveSession();
+    const launchResBtn = document.getElementById('live-launch-research-btn');
+    if (launchResBtn) launchResBtn.onclick = () => stopLiveSession({ skipMemo: true, launchDeepResearch: true });
+    const rebakeCallBtn = document.getElementById('live-rebake-case-btn');
+    if (rebakeCallBtn) rebakeCallBtn.onclick = () => stopLiveSession({ skipMemo: true, rebakeAttachedCase: true });
+    const detachBtn = document.getElementById('live-detach-case');
+    if (detachBtn) detachBtn.onclick = () => { attachedCaseId = null; renderLiveRoom(); };
     document.getElementById('live-stage-pick').onchange = (e) => { if (e.target.value) renderAgentStage(e.target.value, 'Shared on Stage'); };
 
     const copyMeetBtn = document.getElementById('live-copy-meet-btn');
@@ -846,9 +929,10 @@
   }
 
   window.renderLiveRoom = renderLiveRoom;
-  window.startConsultantCall = ({ mode = 'consult', format = 'roundtable', goal = '' } = {}) => {
+  window.startConsultantCall = ({ mode = 'consult', format = 'roundtable', goal = '', caseId = null } = {}) => {
     callMode = mode;
     callFormat = format;
+    attachedCaseId = caseId;
     window.wrklSwitchView?.('live');
     if (goal) setTimeout(() => { const g = document.getElementById('live-goal'); if (g) g.value = goal; }, 40);
   };

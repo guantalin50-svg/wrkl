@@ -96,6 +96,32 @@ export const CXO_TOOLS = [
     },
   },
   {
+    name: 'wl_consult_rebake',
+    description: 'Weave CEO clarifications, SteerCo Q&A points, or follow-up call feedback back through Managing Partner + Red-Team + Deck Architect to produce an updated v2+ Executive Board Memo & refreshed Slide Deck.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        caseId: { type: 'string' },
+        clarifications: { type: 'string', description: 'CEO feedback, new constraints, or clarifications to bake into v2.' },
+        followUpTranscript: { type: 'string' },
+      },
+      required: ['caseId', 'clarifications'],
+    },
+  },
+  {
+    name: 'wl_consult_approve',
+    description: 'Formally approve a finalized Consulting Brief (status -> approved), recording the chosen option & CEO notes for clean handoff to CPO/CTO.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        caseId: { type: 'string' },
+        selectedOption: { type: 'string' },
+        notes: { type: 'string' },
+      },
+      required: ['caseId'],
+    },
+  },
+  {
     name: 'wl_cpo_start',
     description: 'Launch the autonomous 4-pass CPO pipeline (Live Web Research -> CPO PRD -> Interactive UI Artboard -> Independent CTO Feasibility Gate).',
     inputSchema: {
@@ -286,6 +312,22 @@ export async function handleCxoToolCall({ name, args = {}, plane }) {
       id: args.caseId,
       target: args.target || 'cpo_full_flow',
       selectedOption: args.selectedOption || '',
+    });
+  }
+
+  if (name === 'wl_consult_rebake') {
+    return consultancy.rebakeEngagement({
+      id: args.caseId,
+      clarifications: args.clarifications || '',
+      followUpTranscript: args.followUpTranscript || '',
+    });
+  }
+
+  if (name === 'wl_consult_approve') {
+    return consultancy.approveEngagement({
+      id: args.caseId,
+      selectedOption: args.selectedOption || '',
+      notes: args.notes || '',
     });
   }
 

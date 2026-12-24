@@ -311,8 +311,10 @@ export function createMeetBridge({ mcpPlane, dataDir = null, aiBrain = null, cpo
     return { ok: true, memo };
   }
 
-  function listConsultations() {
-    return loadConsultations().slice().reverse();
+  function listConsultations(projectId = null) {
+    const all = loadConsultations().slice().reverse();
+    if (!projectId || projectId === 'all') return all;
+    return all.filter((m) => (m.projectId || 'default') === projectId);
   }
 
   function deleteConsultation(id) {

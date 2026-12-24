@@ -282,7 +282,8 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
         return true;
       }
       if (req.method === 'GET' && pathname === '/api/consultations') {
-        return sendJson(res, 200, { ok: true, consultations: meetBridge.listConsultations() });
+        const pid = url.searchParams.get('projectId') || null;
+        return sendJson(res, 200, { ok: true, consultations: meetBridge.listConsultations(pid) });
       }
       if (req.method === 'POST' && pathname === '/api/consultations/memo') {
         const body = await readJsonBody(req, 524288);
@@ -314,16 +315,19 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
         return sendJson(res, 200, { ok: true, ...saved, roster: consultancy.getRosterAndModels() });
       }
       if (req.method === 'GET' && pathname === '/api/consultancy/engagements') {
-        return sendJson(res, 200, { ok: true, engagements: consultancy.listEngagements() });
+        const pid = url.searchParams.get('projectId') || null;
+        return sendJson(res, 200, { ok: true, engagements: consultancy.listEngagements(pid) });
       }
       if (req.method === 'POST' && pathname === '/api/consultancy/engagements') {
-        const body = await readJsonBody(req, 262144);
+        const body = await readJsonBody(req, 524288);
         const out = consultancy.startEngagement({
           problem: body.problem || body.goal || '',
           contextHint: body.contextHint || '',
           selectedPersonas: body.selectedPersonas || null,
           modelOverrides: body.modelOverrides || null,
           projectId: body.projectId || null,
+          kickoffTranscript: body.kickoffTranscript || '',
+          kickoffNotes: body.kickoffNotes || [],
         });
         return sendJson(res, 200, out);
       }
@@ -352,6 +356,26 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
           id: engAskMatch[1],
           question: body.question || '',
           personaId: body.personaId || 'managing_partner',
+        });
+        return sendJson(res, out.ok ? 200 : 400, out);
+      }
+      const engRebakeMatch = pathname.match(/^\/api\/consultancy\/engagements\/([A-Za-z0-9._-]+)\/rebake$/);
+      if (req.method === 'POST' && engRebakeMatch) {
+        const body = await readJsonBody(req, 524288);
+        const out = await consultancy.rebakeEngagement({
+          id: engRebakeMatch[1],
+          clarifications: body.clarifications || '',
+          followUpTranscript: body.followUpTranscript || '',
+        });
+        return sendJson(res, out.ok ? 200 : 400, out);
+      }
+      const engApproveMatch = pathname.match(/^\/api\/consultancy\/engagements\/([A-Za-z0-9._-]+)\/approve$/);
+      if (req.method === 'POST' && engApproveMatch) {
+        const body = await readJsonBody(req, 65536);
+        const out = consultancy.approveEngagement({
+          id: engApproveMatch[1],
+          selectedOption: body.selectedOption || '',
+          notes: body.notes || '',
         });
         return sendJson(res, out.ok ? 200 : 400, out);
       }
@@ -477,6 +501,7 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
           role: body.role || 'consultant_cpo',
           lane: body.lane || 'full_prd_design',
           artifactId: body.artifactId || null,
+          caseId: body.caseId || null,
           goal: body.goal || '',
           provider: body.provider || null,
           roundtable: Boolean(body.roundtable),
