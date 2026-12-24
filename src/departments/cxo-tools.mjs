@@ -9,6 +9,9 @@
  *  - Mint live Workloom Meet LiveKit rooms (Joint Roundtable CPO + CTO) pre-loaded with any CASE/PRD
  *  - Pull a 1-call cross-project Executive Digest & delegate overnight waves to persisted Project CTOs
  */
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { join } from 'node:path';
 import { createAiBrain } from './brain.mjs';
 import { createMeetBridge } from './meet-bridge.mjs';
 import { createCpoRunner } from './cpo-runner.mjs';
@@ -170,6 +173,16 @@ export const CXO_TOOLS = [
           description: 'Participants on the call (2 roles = Joint Roundtable with Floor Control).',
         },
         goal: { type: 'string', description: 'Agenda or Case/PRD reference to discuss on the call.' },
+      },
+    },
+  },
+  {
+    name: 'wl_docs_sync',
+    description: 'Run automated Post-Wave Doc-Sync: regenerates code-derived reference docs (docs/costs/PRICE_SHEET.generated.md, docs/apps/CATALOG.generated.md via engineering/quality/docs-gen.mjs), exports active non-superseded decisions to docs/decisions/ACTIVE_DECISIONS.md, verifies handbook links & generated-doc freshness, and re-indexes the 4-Layer AI Brain.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        checkOnly: { type: 'boolean', description: 'If true, only check for drift without writing files.' },
       },
     },
   },
@@ -397,6 +410,63 @@ export async function handleCxoToolCall({ name, args = {}, plane }) {
       workloomMeetUrl: room.meetUrl || null,
       note: 'Open studioCallUrl in your browser and click "Start Live Call" (or share workloomMeetUrl with human guests).',
     };
+  }
+
+  if (name === 'wl_docs_sync') {
+    const repo = plane.repoDir || process.cwd();
+    const checkOnly = Boolean(args.checkOnly);
+    const steps = [];
+
+    // 1. Run repo's deterministic docs generator if present
+    const genScript = join(repo, 'engineering', 'quality', 'docs-gen.mjs');
+    if (existsSync(genScript)) {
+      const cmdArgs = checkOnly ? [genScript, '--check'] : [genScript];
+      try {
+        const out = execFileSync(process.execPath, cmdArgs, { cwd: repo, encoding: 'utf8', timeout: 30000 }).trim();
+        steps.push({ step: 'docs-gen', ok: true, output: out });
+      } catch (e) {
+        steps.push({ step: 'docs-gen', ok: false, error: String(e?.stderr || e?.message || e).slice(0, 400) });
+      }
+    }
+
+    // 2. Sync active (non-superseded) Decision Ledger to docs/decisions/ACTIVE_DECISIONS.md
+    const decFile = plane.regDir ? join(plane.regDir, 'decisions.json') : null;
+    const decTarget = join(repo, 'docs', 'decisions', 'ACTIVE_DECISIONS.md');
+    if (!checkOnly && decFile && existsSync(decFile) && existsSync(join(repo, 'docs'))) {
+      try {
+        const raw = JSON.parse(readFileSync(decFile, 'utf8'));
+        const list = Array.isArray(raw) ? raw : (raw.decisions || []);
+        const active = list.filter((d) => d && !d.superseded && !d.supersededBy);
+        const rows = active.map((d) => {
+          const dt = String(d.decidedAt || d.at || '').slice(0, 10) || 'active';
+          const title = String(d.title || d.id || '').replace(/\|/g, '/');
+          const rule = String(d.decision || '').replace(/\|/g, '/').replace(/\s+/g, ' ').trim();
+          return `| \`${d.id || ''}\` | ${dt} | ${d.scope || 'global'} | **${title}** — ${rule} |`;
+        });
+        const md = [
+          '<!-- SYNCED from wl-mcp active Decision Ledger via wl_docs_sync. Active rules only (superseded items excluded). -->',
+          '# Active Executive Decisions',
+          '',
+          `Source of truth: \`wl-mcp\` Decision Ledger (**${rows.length}** active rules). Superseded decisions are excluded so agents never act on reversed choices.`,
+          '',
+          '| ID | Date | Scope | Decision |',
+          '|---|---|---|---|',
+          ...rows,
+          '',
+        ].join('\n');
+        mkdirSync(join(repo, 'docs', 'decisions'), { recursive: true });
+        writeFileSync(decTarget, md, 'utf8');
+        steps.push({ step: 'active-decisions', ok: true, activeCount: rows.length, file: 'docs/decisions/ACTIVE_DECISIONS.md' });
+      } catch (e) {
+        steps.push({ step: 'active-decisions', ok: false, error: e.message });
+      }
+    }
+
+    // 3. Re-sync AI Brain so freshest canonical docs & approved briefs are indexed immediately
+    const brainSync = aiBrain ? aiBrain.syncFromWorkspace() : null;
+    steps.push({ step: 'ai-brain-sync', ok: true, indexedNodes: brainSync?.indexedNodes ?? 0 });
+
+    return { ok: steps.every((s) => s.ok), checkOnly, repoDir: repo, steps };
   }
 
   return null;

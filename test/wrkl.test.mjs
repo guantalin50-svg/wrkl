@@ -619,7 +619,7 @@ test('Build 1 & 2 & 3: Bi-Temporal AI Brain, Workloom Meet LiveKit Bridge, Dual-
     };
     const tList = await mcpCall('tools/list');
     const tNames = (tList.result?.tools || []).map((t) => t.name);
-    for (const reqTool of ['wl_projects_summary', 'wl_consult_start', 'wl_consult_list', 'wl_consult_get', 'wl_consult_ask', 'wl_consult_promote', 'wl_consult_rebake', 'wl_consult_approve', 'wl_cpo_start', 'wl_cpo_status', 'wl_cpo_reconcile', 'wl_call_create']) {
+    for (const reqTool of ['wl_projects_summary', 'wl_consult_start', 'wl_consult_list', 'wl_consult_get', 'wl_consult_ask', 'wl_consult_promote', 'wl_consult_rebake', 'wl_consult_approve', 'wl_cpo_start', 'wl_cpo_status', 'wl_cpo_reconcile', 'wl_call_create', 'wl_docs_sync']) {
       assert.ok(tNames.includes(reqTool), `Missing CXO MCP tool: ${reqTool}`);
     }
     // Live voice toolbelt includes deep_web_research, inspect_codebase & consult_case_context
