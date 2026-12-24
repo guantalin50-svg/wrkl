@@ -555,7 +555,7 @@
             </div>
             <span class="v2-nav-pill" style="${m.status === 'promoted' ? 'background:var(--v2-good-bg);color:var(--v2-good);border-color:transparent' : ''}">${m.status === 'promoted' ? 'Promoted' : 'Private'}</span>
           </summary>
-          <pre style="white-space:pre-wrap;font-size:12px;line-height:1.5;margin:12px 0;padding:12px;background:var(--v2-sunken);border-radius:8px;border:1px solid var(--v2-line);max-height:260px;overflow:auto">${esc(m.markdown || '')}</pre>
+          <div style="margin:12px 0;padding:16px 18px;background:var(--v2-sunken);border-radius:8px;border:1px solid var(--v2-line);max-height:360px;overflow:auto">${window.renderExecutiveDoc ? window.renderExecutiveDoc(m.markdown || '') : `<pre style="white-space:pre-wrap;font-size:12.5px">${esc(m.markdown || '')}</pre>`}</div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
             <button class="btn-primary memo-promote-btn" data-id="${esc(m.id)}" data-target="cpo_full_flow" type="button" style="font-size:12px;padding:7px 12px">Promote to CPO Full Flow →</button>
             <button class="btn-secondary memo-promote-btn" data-id="${esc(m.id)}" data-target="fast_track_story" type="button" style="font-size:12px;padding:7px 12px">Send to Fast-Track Build →</button>
@@ -608,17 +608,25 @@
 
     // 1. Instant 0ms paint — NEVER show a blank screen while fetching status/artifacts
     root.innerHTML = `
-      <div class="v2-view-bar">
-        <button class="btn-secondary v2-back-home" type="button">${SVG.back}Back to Home</button>
-        <div class="v2-seg" role="tablist" aria-label="Consult workspace">
-          <button class="v2-seg-btn active" data-consult-tab="call" type="button">Live Advisory Call</button>
-          <button class="v2-seg-btn" data-consult-tab="cases" type="button">Consulting Firm (MBB Case)</button>
-          <button class="v2-seg-btn" data-consult-tab="models" type="button">Firm Roster &amp; Models</button>
+      <div class="v2-page-head">
+        <div>
+          <div class="eyebrow">${isSandbox ? 'PRIVATE ADVISORY SANDBOX · TEAM STAYS ASLEEP' : 'ACTIVE EXECUTIVE SYNC · CONNECTED TO YOUR TEAM'}</div>
+          <h1>${isSandbox ? 'Live Advisory Call &amp; Roundtable' : 'Active Team Call Room'}</h1>
+          <p class="v2-lead">${isSandbox ? 'Share your screen and talk live with Consultant CPO &amp; Consultant CTO on the same call — zero tasks created until you promote a memo.' : 'Make live product &amp; architectural decisions with your active team.'}</p>
         </div>
-        <span class="v2-pill-live" id="live-lk-badge" style="margin-left:auto">Workloom Meet LiveKit Ready</span>
+        <div class="v2-head-actions">
+          <button class="btn-secondary v2-back-home" type="button">${SVG.back}Back to Home</button>
+          <span class="v2-status-pill is-good" id="live-lk-badge"><i class="v2-dot"></i>Workloom Meet LiveKit Ready</span>
+        </div>
       </div>
 
-      <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap">
+      <div class="v2-tabs" role="tablist" aria-label="Consult workspace">
+        <button class="v2-tab selected" data-consult-tab="call" type="button">Live Advisory Call</button>
+        <button class="v2-tab" data-consult-tab="cases" type="button">Consulting Cases (MBB)</button>
+        <button class="v2-tab" data-consult-tab="models" type="button">Firm Roster &amp; Models</button>
+      </div>
+
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap">
         <div class="v2-seg" role="tablist" aria-label="Call mode">
           <button class="v2-seg-btn ${isSandbox ? 'active' : ''}" data-mode="consult" type="button">Private Consultant (Sandbox)</button>
           <button class="v2-seg-btn ${!isSandbox ? 'active' : ''}" data-mode="team" type="button">Active Team Call</button>

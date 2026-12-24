@@ -25,42 +25,62 @@
     health: 'brain',
   };
 
+  const VIEW_LABELS = {
+    home: 'Home',
+    live: 'Consult & Advisory',
+    departments: 'Plan & Design',
+    briefing: 'Build & Ship',
+    stories: 'Tasks & Crew',
+    inbox: 'Inbox & Mail',
+    brain: 'AI Brain',
+    org: 'Organization & Files',
+    health: 'Budgets & Health',
+  };
+
   function ensureSectionBar(viewId) {
     const sec = document.getElementById(`view-${viewId}`);
     if (!sec || viewId === 'home' || viewId === 'live') return;
     if (sec.querySelector('.v2-auto-bar')) return;
 
     const bar = document.createElement('div');
-    bar.className = 'v2-view-bar v2-auto-bar';
-    const backSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="margin-right:5px;vertical-align:-2px"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>';
+    bar.className = 'v2-auto-bar';
+    const backSvg = '<svg class="v2-ico" viewBox="0 0 24 24"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>';
     let tabsHtml = '';
     if (['briefing', 'stories', 'inbox'].includes(viewId)) {
       tabsHtml = `
-        <div class="v2-seg" role="tablist">
-          <button class="v2-seg-btn ${viewId === 'briefing' ? 'active' : ''}" data-sub="briefing" type="button">Overview</button>
-          <button class="v2-seg-btn ${viewId === 'stories' ? 'active' : ''}" data-sub="stories" type="button">Tasks &amp; Crew</button>
-          <button class="v2-seg-btn ${viewId === 'inbox' ? 'active' : ''}" data-sub="inbox" type="button">Inbox &amp; Mail</button>
+        <div class="v2-view-bar">
+          <button class="btn-secondary v2-back-home" type="button">${backSvg}Back to Home</button>
+          <button class="btn-primary v2-bar-ft" type="button" style="margin-left:auto;font-size:12.5px;padding:7px 13px">+ Fast-Track Task</button>
         </div>
-        <button class="btn-primary v2-bar-ft" type="button" style="margin-left:auto;font-size:12px;padding:7px 12px">+ Fast-Track Task</button>
+        <div class="v2-tabs" role="tablist">
+          <button class="v2-tab ${viewId === 'briefing' ? 'selected' : ''}" data-sub="briefing" type="button">Overview</button>
+          <button class="v2-tab ${viewId === 'stories' ? 'selected' : ''}" data-sub="stories" type="button">Tasks &amp; Crew</button>
+          <button class="v2-tab ${viewId === 'inbox' ? 'selected' : ''}" data-sub="inbox" type="button">Inbox &amp; Mail</button>
+        </div>
       `;
     } else if (['brain', 'org', 'health'].includes(viewId)) {
       tabsHtml = `
-        <div class="v2-seg" role="tablist">
-          <button class="v2-seg-btn ${viewId === 'brain' ? 'active' : ''}" data-sub="brain" type="button">AI Brain</button>
-          <button class="v2-seg-btn ${viewId === 'org' ? 'active' : ''}" data-sub="org" type="button">Org &amp; Files</button>
-          <button class="v2-seg-btn ${viewId === 'health' ? 'active' : ''}" data-sub="health" type="button">Budgets &amp; Health</button>
+        <div class="v2-view-bar">
+          <button class="btn-secondary v2-back-home" type="button">${backSvg}Back to Home</button>
+        </div>
+        <div class="v2-tabs" role="tablist">
+          <button class="v2-tab ${viewId === 'brain' ? 'selected' : ''}" data-sub="brain" type="button">AI Brain</button>
+          <button class="v2-tab ${viewId === 'org' ? 'selected' : ''}" data-sub="org" type="button">Organization &amp; Files</button>
+          <button class="v2-tab ${viewId === 'health' ? 'selected' : ''}" data-sub="health" type="button">Budgets &amp; Health</button>
         </div>
       `;
     } else if (viewId === 'departments') {
       tabsHtml = `
-        <span style="font-size:13px;font-weight:600;color:var(--v2-ink)">Plan &amp; Design · Active CPO Pipeline</span>
-        <button class="btn-primary v2-bar-cpo" type="button" style="margin-left:auto;font-size:12px;padding:7px 12px">+ Start New Full Flow</button>
+        <div class="v2-view-bar">
+          <button class="btn-secondary v2-back-home" type="button">${backSvg}Back to Home</button>
+          <button class="btn-primary v2-bar-cpo" type="button" style="margin-left:auto;font-size:12.5px;padding:7px 13px">+ Start New Full Flow</button>
+        </div>
       `;
     }
-    bar.innerHTML = `<button class="btn-secondary v2-back-home" type="button">${backSvg}Back to Home</button>${tabsHtml}`;
+    bar.innerHTML = tabsHtml;
     sec.prepend(bar);
-    bar.querySelector('.v2-back-home').onclick = () => switchView('home');
-    bar.querySelectorAll('.v2-seg-btn').forEach((b) => { b.onclick = () => switchView(b.dataset.sub); });
+    bar.querySelector('.v2-back-home')?.addEventListener('click', () => switchView('home'));
+    bar.querySelectorAll('.v2-tab[data-sub]').forEach((b) => { b.onclick = () => switchView(b.dataset.sub); });
     const ft = bar.querySelector('.v2-bar-ft');
     if (ft) ft.onclick = () => openActionDrawer('fast-track-story');
     const cpoBtn = bar.querySelector('.v2-bar-cpo');
@@ -76,6 +96,8 @@
     document.querySelectorAll('.v2-nav-btn, .tab, .m-tab').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.view === navGroup || btn.dataset.view === target);
     });
+    const crumb = document.getElementById('v2-crumb-current');
+    if (crumb) crumb.textContent = VIEW_LABELS[target] || target;
     document.body.classList.remove('v2-mobile-rail-open');
     ensureSectionBar(target);
     try { history.replaceState(null, '', `#${target}`); } catch {}
@@ -90,27 +112,45 @@
     const root = document.getElementById('home-root') || document.getElementById('view-home');
     if (!root) return;
 
-    // 1. Instant 0ms paint of the 3 Entry Doors so the founder NEVER sees a blank loading screen
+    // 1. Instant 0ms paint in exact DES-9af39c visual hierarchy
     root.innerHTML = `
-      <div class="v2-home-hero">
-        <div style="flex:1 1 260px;min-width:0">
-          <span class="eyebrow">WORKLOOM STUDIO · CLEAR ENTRY &amp; EXIT</span>
-          <h1 style="margin:4px 0 4px;font-size:22px;letter-spacing:-0.025em">What would you like to do right now?</h1>
-          <div class="muted" id="home-status-line" style="font-size:13px">Loading live studio status...</div>
+      <div class="v2-page-head">
+        <div>
+          <div class="eyebrow">WORKSPACE / SHARED OPERATING CONTEXT</div>
+          <h1>Workloom Studio, in sync.</h1>
+          <p class="v2-lead" id="home-status-line">Consult privately with your 7-persona advisory firm, plan &amp; design features, or ship with your engineering team.</p>
         </div>
-        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <span class="v2-pill-live" id="home-lk-pill">Voice Ready</span>
-          <button class="btn-secondary" id="home-cmd-btn" type="button" style="font-size:12.5px">Search Everything (Ctrl K)</button>
+        <div class="v2-head-actions">
+          <button class="btn-secondary" id="home-cmd-btn" type="button">Search (⌘K)</button>
+          <button class="btn-primary" id="home-primary-case" type="button">+ New Consulting Case</button>
         </div>
       </div>
 
       <div id="home-summons-slot"></div>
 
+      <div class="v2-overview">
+        <div class="v2-stat">
+          <p class="v2-stat-lbl">Advisory Practice (Sandbox)</p>
+          <div class="v2-stat-val">07<span>MBB consultants ready</span></div>
+          <p class="v2-stat-sub">Astra · Neon · Helium · Kimi K3.1</p>
+        </div>
+        <div class="v2-stat">
+          <p class="v2-stat-lbl">Active Engineering</p>
+          <div class="v2-stat-val" id="home-stat-eng">--<span>standing by</span></div>
+          <p class="v2-stat-sub" id="home-stat-eng-sub">Reporting to CEO</p>
+        </div>
+        <div class="v2-stat">
+          <p class="v2-stat-lbl">Governing Knowledge &amp; Voice</p>
+          <div class="v2-stat-val" id="home-stat-brain">--<span>AI Brain memories</span></div>
+          <span class="v2-status-pill is-good" id="home-lk-pill"><i class="v2-dot"></i>Workloom Meet LiveKit Ready</span>
+        </div>
+      </div>
+
       <div class="v2-doors-grid">
         <div class="v2-door-card is-primary">
           <span class="v2-door-badge">Private Sandbox · Team Stays Asleep</span>
           <h2 class="v2-door-title">1. Consult Privately</h2>
-          <p class="v2-door-desc">Think out loud, share your screen, and get honest pushback &amp; options from an external Consultant CPO, Consultant CTO, or both on the same call — zero tasks created until you say so.</p>
+          <p class="v2-door-desc">Think out loud on a live voice + screen-share Roundtable (CPO + CTO), or run a full 7-persona McKinsey/BCG-grade case study with formatted Board Reports and Slide Decks.</p>
           <div class="v2-door-actions">
             <button class="btn-primary" id="door-roundtable" type="button" style="width:100%;padding:10px 14px">Joint Roundtable Call (CPO + CTO) →</button>
             <div class="v2-door-row">
@@ -123,7 +163,7 @@
         <div class="v2-door-card">
           <span class="v2-door-badge">Active CPO Team</span>
           <h2 class="v2-door-title">2. Plan &amp; Design a Feature</h2>
-          <p class="v2-door-desc">Run live competitor web research, synthesize a PRD, generate clickable UI artboards, and get an independent CTO feasibility check before engineering touches code.</p>
+          <p class="v2-door-desc">Run live competitor web research, write an EARS PRD, generate interactive UI artboards, and pass an independent CTO feasibility gate before engineering starts.</p>
           <div class="v2-door-actions">
             <button class="btn-primary" id="door-full-flow" type="button" style="width:100%;padding:10px 14px">Start Full PRD + Design Flow →</button>
             <button class="btn-secondary" id="door-open-plan" type="button" style="width:100%;font-size:12px;padding:8px">View Active PRDs &amp; Artboards</button>
@@ -133,7 +173,7 @@
         <div class="v2-door-card">
           <span class="v2-door-badge">Active CTO Engineering</span>
           <h2 class="v2-door-title">3. Build &amp; Ship Now</h2>
-          <p class="v2-door-desc">Already know what you want? Queue a scoped Fast-Track engineering task directly, check live worker status, or message your CTO.</p>
+          <p class="v2-door-desc">Already know what to build? Queue a Fast-Track task straight to Engineering, monitor active crew &amp; merges, or message your CTO.</p>
           <div class="v2-door-actions">
             <button class="btn-primary" id="door-fast-track" type="button" style="width:100%;padding:10px 14px">Fast-Track Engineering Task →</button>
             <button class="btn-secondary" id="door-open-build" type="button" style="width:100%;font-size:12px;padding:8px">Open Mission Control &amp; Crew</button>
@@ -141,19 +181,20 @@
         </div>
       </div>
 
-      <div class="panel" style="padding:18px">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap">
+      <section class="panel" style="overflow:hidden">
+        <div style="padding:18px 20px;border-bottom:1px solid var(--v2-line);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
           <div>
-            <span class="eyebrow">PRIVATE CONSULTATION MEMOS · SANDBOX TO TEAM BRIDGE</span>
-            <h3 style="margin:3px 0 0;font-size:15.5px">Recent Advisory Notes</h3>
+            <h2 style="margin:0;font-size:16px">Recent Private Consulting Cases &amp; Memos</h2>
+            <p class="small muted" style="margin:3px 0 0">Strictly sandboxed until you explicitly promote an option to your team</p>
           </div>
-          <button class="btn-secondary" id="home-open-memos" type="button" style="font-size:12px;padding:6px 12px">Open Consult Room</button>
+          <button class="btn-secondary" id="home-open-memos" type="button" style="font-size:12px;padding:6px 12px">View All Cases →</button>
         </div>
-        <div id="home-memos-slot" class="muted" style="font-size:13px">Loading saved consultation memos...</div>
-      </div>
+        <div id="home-memos-slot" style="padding:18px 20px" class="muted">Loading recent cases...</div>
+      </section>
     `;
 
     document.getElementById('home-cmd-btn').onclick = openCommandPalette;
+    document.getElementById('home-primary-case').onclick = () => window.openConsultancyCases?.();
     document.getElementById('door-roundtable').onclick = () => window.startConsultantCall?.({ mode: 'consult', format: 'roundtable' });
     document.getElementById('door-mbb-case').onclick = () => window.openConsultancyCases?.();
     document.getElementById('door-mbb-models').onclick = () => window.openConsultancyModels?.();
@@ -161,29 +202,34 @@
     document.getElementById('door-open-plan').onclick = () => switchView('departments');
     document.getElementById('door-fast-track').onclick = () => openActionDrawer('fast-track-story');
     document.getElementById('door-open-build').onclick = () => switchView('briefing');
-    document.getElementById('home-open-memos').onclick = () => switchView('live');
+    document.getElementById('home-open-memos').onclick = () => window.openConsultancyCases?.();
 
-    // 2. Hydrate live metrics, LiveKit badge, summons banner, and saved memos asynchronously
-    const [brief, meetSt, consultData, brainSt] = await Promise.all([
+    // 2. Async live data hydration
+    const [brief, meetSt, consultData, engData, brainSt] = await Promise.all([
       apiJson('/api/brief').catch(() => ({})),
       apiJson('/api/meet/status').catch(() => ({ callRequests: [] })),
       apiJson('/api/consultations').catch(() => ({ consultations: [] })),
+      apiJson('/api/consultancy/engagements').catch(() => ({ engagements: [] })),
       apiJson('/api/brain/status').catch(() => ({ stats: {} })),
     ]);
     const calls = meetSt.callRequests || [];
-    const memos = (consultData.consultations || []).slice(0, 4);
-    const headline = brief.headline || 'Your product & engineering studio is standing by.';
+    const cases = (engData.engagements || []).slice(0, 4);
+    const memos = (consultData.consultations || []).slice(0, 3);
     const brainNodes = brainSt.stats?.activeNodes || 0;
 
     const statusLine = document.getElementById('home-status-line');
-    if (statusLine) statusLine.textContent = `${headline} · ${brainNodes} memories indexed in AI Brain`;
+    if (statusLine && brief.headline) statusLine.textContent = brief.headline;
+    const statBrain = document.getElementById('home-stat-brain');
+    if (statBrain) statBrain.innerHTML = `${String(brainNodes).padStart(2, '0')}<span>AI Brain memories</span>`;
+    const statEng = document.getElementById('home-stat-eng');
+    if (statEng) statEng.innerHTML = `${String(cases.length).padStart(2, '0')}<span>consulting cases</span>`;
     const lkPill = document.getElementById('home-lk-pill');
-    if (lkPill) lkPill.textContent = meetSt.livekitConfigured ? 'Workloom Meet LiveKit Ready' : 'Voice Ready';
+    if (lkPill) lkPill.innerHTML = `<i class="v2-dot"></i>${meetSt.livekitConfigured ? 'Workloom Meet LiveKit Ready' : 'Voice Ready'}`;
 
     const summonsSlot = document.getElementById('home-summons-slot');
     if (summonsSlot && calls.length) {
       summonsSlot.innerHTML = `
-        <div class="panel" style="padding:14px 18px;margin-bottom:16px;background:var(--v2-warn-bg);border-color:rgba(180,83,9,.22);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+        <div class="panel" style="padding:14px 18px;margin-bottom:18px;background:var(--v2-warn-bg) !important;border-color:rgba(122,74,0,.22) !important;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
           <div>
             <strong style="color:var(--v2-warn);font-size:13.5px">Incoming Call Request from ${esc(calls[0].from.toUpperCase())}:</strong>
             <span style="font-size:13px;color:var(--v2-ink);margin-left:6px">${esc(calls[0].topic)}</span>
@@ -196,16 +242,34 @@
 
     const memosSlot = document.getElementById('home-memos-slot');
     if (memosSlot) {
-      memosSlot.innerHTML = memos.length ? memos.map((m) => `
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--v2-line);border-radius:10px;margin-bottom:8px;flex-wrap:wrap;background:var(--v2-sunken)">
-          <div>
-            <strong style="font-size:13px">${esc(m.title)}</strong>
-            <div class="muted" style="font-size:11.5px">${esc(m.id)} · ${m.status === 'promoted' ? 'Handed off to team' : 'Private sandbox (team untouched)'}</div>
-          </div>
-          <button class="btn-secondary home-memo-view" type="button" style="font-size:12px;padding:5px 10px">Review / Promote →</button>
-        </div>
-      `).join('') : '<div class="muted" style="font-size:13px">No private consultations saved yet. Click <strong>Joint Roundtable (CPO + CTO)</strong> above to brainstorm privately without waking your team.</div>';
-      memosSlot.querySelectorAll('.home-memo-view').forEach((b) => { b.onclick = () => switchView('live'); });
+      const rows = [
+        ...cases.map((c) => ({ id: c.id, kind: 'MBB Case', title: c.title, meta: `${(c.citations || []).length} citations · ${(c.codeFilesInspected || []).length} code files`, status: c.promotedTo ? 'Promoted' : c.status, open: 'case' })),
+        ...memos.map((m) => ({ id: m.id, kind: 'Call Memo', title: m.title, meta: (m.roles || []).join(', '), status: m.status === 'promoted' ? 'Promoted' : 'Private', open: 'memo' })),
+      ];
+      if (!rows.length) {
+        memosSlot.innerHTML = '<p class="muted" style="margin:0;font-size:13px">No private consulting cases or memos yet. Click <strong>MBB Consulting Case</strong> or <strong>Joint Roundtable Call</strong> above to begin.</p>';
+      } else {
+        memosSlot.style.padding = '0';
+        memosSlot.innerHTML = `
+          <table class="v2-clean-table">
+            <thead><tr><th>Advisory Item</th><th>Type</th><th>Evidence</th><th>Status</th><th></th></tr></thead>
+            <tbody>
+              ${rows.map((r) => `
+                <tr class="home-advisory-row" data-open="${r.open}" style="cursor:pointer">
+                  <td><strong>${esc(r.title)}</strong><div class="mono small muted">${esc(r.id)}</div></td>
+                  <td><span class="v2-nav-pill">${esc(r.kind)}</span></td>
+                  <td class="muted">${esc(r.meta)}</td>
+                  <td><span class="v2-status-pill ${r.status === 'completed' || r.status === 'Promoted' ? 'is-good' : 'is-warn'}"><i class="v2-dot"></i>${esc(r.status)}</span></td>
+                  <td style="text-align:right;color:var(--v2-muted)">→</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        `;
+        memosSlot.querySelectorAll('.home-advisory-row').forEach((tr) => {
+          tr.onclick = () => { if (tr.dataset.open === 'case') window.openConsultancyCases?.(); else switchView('live'); };
+        });
+      }
     }
   }
 
@@ -552,45 +616,44 @@
     const main = document.querySelector('main.stage');
     if (!topbar || !main || document.getElementById('v2-left-rail')) return;
 
-    // 1. Add Left Rail Toggle + Cmd+K Global Search + Live Pill + "+ Create" menu to Top Bar
+    // 1. DES-9af39c Airy 64px Sticky Topbar: Left Breadcrumb + Right Search/Create/Theme
+    const crumbWrap = document.createElement('div');
+    crumbWrap.className = 'v2-crumb-wrap';
     const toggleBtn = document.createElement('button');
     toggleBtn.className = 'v2-rail-toggle';
     toggleBtn.type = 'button';
     toggleBtn.title = 'Toggle Navigation Rail';
-    toggleBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></svg>';
+    toggleBtn.innerHTML = '<svg class="v2-ico" viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></svg>';
     toggleBtn.onclick = () => {
       if (window.innerWidth <= 960) document.body.classList.toggle('v2-mobile-rail-open');
       else document.body.classList.toggle('v2-rail-collapsed');
     };
-    topbar.prepend(toggleBtn);
+    crumbWrap.appendChild(toggleBtn);
+    crumbWrap.insertAdjacentHTML('beforeend', '<span class="muted">Workloom</span><span class="muted">/</span><strong id="v2-crumb-current" style="font-weight:600">Home</strong>');
+    topbar.prepend(crumbWrap);
 
+    const topActions = topbar.querySelector('.top-actions');
     const cmdBtn = document.createElement('button');
     cmdBtn.className = 'v2-cmd-trigger';
     cmdBtn.type = 'button';
-    cmdBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.65" y2="16.65"/></svg><span>Search AI Brain, tasks, Bibles, PRDs, workers...</span><span class="v2-kbd">Ctrl K</span>';
+    cmdBtn.innerHTML = '<svg class="v2-ico" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><span>Search or take action</span><span class="v2-kbd">⌘ K</span>';
     cmdBtn.onclick = openCommandPalette;
-    const topActions = topbar.querySelector('.top-actions');
-    if (topActions) topbar.insertBefore(cmdBtn, topActions);
-
     if (topActions) {
-      const ssePill = document.createElement('span');
-      ssePill.className = 'v2-sse-pill';
-      ssePill.innerHTML = '<i></i> Live Console';
-      topActions.prepend(ssePill);
+      topActions.prepend(cmdBtn);
 
       const createBtn = document.createElement('button');
       createBtn.className = 'btn-primary';
       createBtn.type = 'button';
-      createBtn.style.cssText = 'padding:6px 12px;font-size:12px';
-      createBtn.innerHTML = '+ Create<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" style="margin-left:3px;vertical-align:-1px"><polyline points="6 9 12 15 18 9"/></svg>';
+      createBtn.style.cssText = 'padding:7px 12px;font-size:12.5px';
+      createBtn.innerHTML = '+ Create<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>';
       topActions.insertBefore(createBtn, topActions.querySelector('#theme-btn'));
 
       const menu = document.createElement('div');
       menu.className = 'v2-create-menu';
       menu.innerHTML = `
-        <button class="v2-create-item" data-act="cpo-flow" type="button"><strong>Start CPO Full Flow</strong><span>Searlo Research → PRD → Design → CTO Feasibility</span></button>
-        <button class="v2-create-item" data-act="fast-track-story" type="button"><strong>Fast-Track Story</strong><span>Direct to Engineering (CEO lane)</span></button>
-        <button class="v2-create-item" data-act="call-request" type="button"><strong>Call CPO / CTO</strong><span>Workloom Meet / Executive Live Room</span></button>
+        <button class="v2-create-item" data-act="mbb-case" type="button"><strong>New MBB Consulting Case</strong><span>7-persona private sandbox engagement</span></button>
+        <button class="v2-create-item" data-act="cpo-flow" type="button"><strong>Start CPO Full Flow</strong><span>Research → PRD → Design → CTO Feasibility</span></button>
+        <button class="v2-create-item" data-act="fast-track-story" type="button"><strong>Fast-Track Engineering Story</strong><span>Direct to Engineering (CEO lane)</span></button>
         <button class="v2-create-item" data-act="decision" type="button"><strong>Lock Decision</strong><span>Evergreen rule in Bi-Temporal AI Brain</span></button>
         <button class="v2-create-item" data-act="fleet-policy" type="button"><strong>Fleet Policy</strong><span>Codex concurrency &amp; wave pipeline window</span></button>
       `;
@@ -598,7 +661,11 @@
       createBtn.onclick = (e) => { e.stopPropagation(); menu.classList.toggle('open'); };
       document.addEventListener('click', () => menu.classList.remove('open'));
       menu.querySelectorAll('.v2-create-item').forEach((it) => {
-        it.onclick = () => { menu.classList.remove('open'); openActionDrawer(it.dataset.act); };
+        it.onclick = () => {
+          menu.classList.remove('open');
+          if (it.dataset.act === 'mbb-case') window.openConsultancyCases?.();
+          else openActionDrawer(it.dataset.act);
+        };
       });
     }
 
@@ -637,23 +704,60 @@
       main.appendChild(sec);
     }
 
-    // 3. Wrap <main class="stage"> with a calm 5-item Executive Sidebar (clear Entry -> Work -> Exit)
+    // 3. Build Exact DES-9af39c Full-Height 224px Left Rail with Woven Edge & Workspace Switcher
     const shell = document.createElement('div');
     shell.className = 'v2-shell';
     const rail = document.createElement('aside');
     rail.id = 'v2-left-rail';
     rail.className = 'v2-left-rail';
     rail.innerHTML = `
+      <div class="v2-rail-brand"><div class="v2-rail-mark">w</div>workloom<small>Studio</small></div>
+      <div class="v2-rail-ws-wrap" id="v2-rail-ws-slot"></div>
       <div class="v2-rail-group">Workspace</div>
-      <button class="v2-nav-btn active" data-view="home" type="button"><span>Home</span></button>
-      <button class="v2-nav-btn" data-view="live" type="button" title="Private Consultant Sandbox &amp; Live Executive Calls"><span>Consult</span><span class="v2-nav-pill">Sandbox</span></button>
-      <button class="v2-nav-btn" data-view="departments" type="button" title="Active CPO Research, PRD, Artboard &amp; Feasibility"><span>Plan &amp; Design</span><span class="v2-nav-pill">Full Flow</span></button>
-      <button class="v2-nav-btn" data-view="briefing" type="button" title="Active CTO Mission Control, Tasks, Crew &amp; Inbox"><span>Build &amp; Ship</span></button>
-      <button class="v2-nav-btn" data-view="brain" type="button" title="4-Layer AI Brain, Org &amp; Files, Budgets &amp; Health"><span>Memory &amp; Files</span><span class="v2-nav-pill">Brain</span></button>
+      <button class="v2-nav-btn active" data-view="home" type="button">
+        <svg class="v2-ico" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+        <span>Home</span>
+      </button>
+      <button class="v2-nav-btn" data-view="live" type="button" title="Private MBB Consulting Firm &amp; Live Roundtable">
+        <svg class="v2-ico" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="22"/></svg>
+        <span>Consult</span><span class="v2-nav-pill">7</span>
+      </button>
+      <button class="v2-nav-btn" data-view="departments" type="button" title="Active CPO Research, PRD, Artboard &amp; Feasibility">
+        <svg class="v2-ico" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="5" rx="1"/><path d="M12 8v5M5 16v-3h14v3"/><rect x="2" y="16" width="6" height="5" rx="1"/><rect x="16" y="16" width="6" height="5" rx="1"/></svg>
+        <span>Plan &amp; Design</span>
+      </button>
+      <button class="v2-nav-btn" data-view="briefing" type="button" title="Active CTO Mission Control, Tasks, Crew &amp; Inbox">
+        <svg class="v2-ico" viewBox="0 0 24 24"><path d="m7 6-5 6 5 6M17 6l5 6-5 6M14 3l-4 18"/></svg>
+        <span>Build &amp; Ship</span>
+      </button>
+      <button class="v2-nav-btn" data-view="brain" type="button" title="4-Layer AI Brain, Org &amp; Files, Budgets &amp; Health">
+        <svg class="v2-ico" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M8 13h8M8 17h5"/></svg>
+        <span>Memory &amp; Files</span>
+      </button>
+
+      <div class="v2-rail-bottom">
+        <div class="v2-rail-group">Administration</div>
+        <button class="v2-nav-btn" data-view="health" type="button">
+          <svg class="v2-ico" viewBox="0 0 24 24"><path d="M2 12h5l3-7 4 14 3-7h5"/></svg>
+          <span>Health &amp; Quotas</span>
+        </button>
+        <div class="v2-rail-profile">
+          <span class="v2-avatar">CEO</span>
+          <div style="min-width:0">
+            <div style="font-size:12.5px;font-weight:650;color:var(--v2-ink)">Founder Console</div>
+            <div class="small muted">wrkl v2.1 · Live</div>
+          </div>
+        </div>
+      </div>
     `;
     main.parentNode.insertBefore(shell, main);
     shell.appendChild(rail);
     shell.appendChild(main);
+
+    // Move project selector cleanly into the DES-9af39c left rail workspace switcher slot!
+    const projSel = document.getElementById('project-select');
+    const wsSlot = document.getElementById('v2-rail-ws-slot');
+    if (projSel && wsSlot) wsSlot.appendChild(projSel);
 
     rail.querySelectorAll('.v2-nav-btn').forEach((btn) => {
       btn.onclick = () => switchView(btn.dataset.view);

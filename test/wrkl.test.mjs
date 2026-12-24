@@ -551,12 +551,16 @@ test('Build 1 & 2 & 3: Bi-Temporal AI Brain, Workloom Meet LiveKit Bridge, Dual-
     assert.equal(promRes.ok, true);
     assert.equal(promRes.memo.status, 'promoted');
 
-    // 6. MBB Consulting Firm: 7-Persona Roster, Per-Consultant Model Picker (Azure + Gemini), Read-Only Code Diligence & Case Lifecycle
+    // 6. MBB Consulting Firm: 7-Persona Roster, Late-2026 Frontier Model Picker (Astra/Neon/Helium/6.2 Sol/Kimi/DeepSeek Flash), Read-Only Code Diligence & SteerCo Q&A
     const roster = await fetch(`${srv.url}/api/consultancy/roster`).then((r) => r.json());
     assert.equal(roster.ok, true);
     assert.equal(roster.personas.length, 7);
-    assert.ok(roster.catalog.some((m) => m.provider === 'azure-foundry' && m.model === 'gpt-6.2-sol'));
-    assert.ok(roster.catalog.some((m) => m.provider === 'google-gemini' && m.model === 'gemini-3.1-pro-preview'));
+    assert.ok(roster.catalog.some((m) => m.provider === 'azure-foundry' && m.model === 'gpt-6.3-astra'));
+    assert.ok(roster.catalog.some((m) => m.provider === 'google-gemini' && m.model === 'gemini-4-neon'));
+    assert.ok(roster.catalog.some((m) => m.provider === 'google-gemini' && m.model === 'gemini-4-helium'));
+    assert.ok(roster.catalog.some((m) => m.provider === 'azure-foundry' && m.model === 'kimi-k3.1-pro'));
+    assert.ok(roster.catalog.some((m) => m.provider === 'azure-foundry' && m.model === 'deepseek-v4.1-flash-1017'));
+    assert.ok(!roster.catalog.some((m) => m.model === 'gpt-5.3-codex'), 'Deprecated 5.3 models must not appear in catalog');
 
     // Per-consultant model assignment & preset switching
     const modSave = await fetch(`${srv.url}/api/consultancy/models`, {
@@ -565,14 +569,14 @@ test('Build 1 & 2 & 3: Bi-Temporal AI Brain, Workloom Meet LiveKit Bridge, Dual-
       body: JSON.stringify({
         preset: 'custom',
         assignments: {
-          consultant_cpo: { provider: 'google-gemini', model: 'gemini-3.1-pro-preview', enabled: true },
-          consultant_cto: { provider: 'azure-foundry', model: 'gpt-5.3-codex', enabled: true },
+          consultant_cpo: { provider: 'google-gemini', model: 'gemini-4-helium', enabled: true },
+          consultant_cto: { provider: 'azure-foundry', model: 'gpt-6.3-astra', enabled: true },
         },
       }),
     }).then((r) => r.json());
     assert.equal(modSave.ok, true);
-    assert.equal(modSave.assignments.consultant_cpo.model, 'gemini-3.1-pro-preview');
-    assert.equal(modSave.assignments.consultant_cto.model, 'gpt-5.3-codex');
+    assert.equal(modSave.assignments.consultant_cpo.model, 'gemini-4-helium');
+    assert.equal(modSave.assignments.consultant_cto.model, 'gpt-6.3-astra');
 
     // Read-only codebase diligence finds real files without mutating anything
     fs.mkdirSync(path.join(tmp, 'src'), { recursive: true });

@@ -290,7 +290,7 @@ async function runDeepBrainReasoning({ question, role = 'cto', contextHint = '',
       const headers = { 'Content-Type': 'application/json' };
       if (entra) headers.Authorization = `Bearer ${entra}`;
       else headers['api-key'] = apiKey;
-      for (const model of ['gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-luna']) {
+      for (const model of ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.1-sol']) {
         const res = await fetch(`${ep}/openai/v1/chat/completions`, {
           method: 'POST',
           headers,
@@ -336,7 +336,7 @@ export function createLiveProvider({ config, repoDir, mcpPlane, aiBrain = null, 
         provider: 'azure-foundry',
         label: 'Azure AI Foundry · GPT-1.2 Live + Deep Brain (Entra ID)',
         model: process.env.AZURE_FOUNDRY_LIVE_MODEL || az.model || 'gpt-live-1.2',
-        backendBrainModel: 'gpt-6.1-sol',
+        backendBrainModel: 'gpt-6.3-astra',
         apiVersion: az.apiVersion || '2026-07-15',
         endpoint,
         authMode,

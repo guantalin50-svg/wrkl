@@ -345,6 +345,16 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
         });
         return sendJson(res, out.ok ? 200 : 400, out);
       }
+      const engAskMatch = pathname.match(/^\/api\/consultancy\/engagements\/([A-Za-z0-9._-]+)\/ask$/);
+      if (req.method === 'POST' && engAskMatch) {
+        const body = await readJsonBody(req, 65536);
+        const out = await consultancy.askCaseFollowUp({
+          id: engAskMatch[1],
+          question: body.question || '',
+          personaId: body.personaId || 'managing_partner',
+        });
+        return sendJson(res, out.ok ? 200 : 400, out);
+      }
       const engGetMatch = pathname.match(/^\/api\/consultancy\/engagements\/([A-Za-z0-9._-]+)$/);
       if (req.method === 'GET' && engGetMatch) {
         const eng = consultancy.getEngagement(engGetMatch[1]);

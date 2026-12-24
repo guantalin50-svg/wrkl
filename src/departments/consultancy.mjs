@@ -21,23 +21,15 @@ import { getAzureEntraToken } from './live-provider.mjs';
 import { webSearch, webBrowse } from './web-search.mjs';
 
 export const MODEL_CATALOG = [
-  // Azure AI Foundry (Entra ID / API Key — Zero Anthropic/Mistral)
-  { provider: 'azure-foundry', model: 'gpt-6.2-sol', label: 'GPT-6.2 Sol (Flagship Strategy)', tier: 'flagship', reasoning: true },
-  { provider: 'azure-foundry', model: 'gpt-6.1-sol', label: 'GPT-6.1 Sol (Deep Reasoning)', tier: 'flagship', reasoning: true },
-  { provider: 'azure-foundry', model: 'gpt-6.1-terra', label: 'GPT-6.1 Terra (Broad Synthesis)', tier: 'flagship', reasoning: true },
-  { provider: 'azure-foundry', model: 'gpt-6-sol', label: 'GPT-6 Sol (Balanced Reasoning)', tier: 'standard', reasoning: true },
-  { provider: 'azure-foundry', model: 'gpt-5.3-codex', label: 'GPT-5.3 Codex (Code Diligence)', tier: 'specialist', reasoning: true },
-  { provider: 'azure-foundry', model: 'kimi-k3.1-pro', label: 'Kimi K3.1 Pro (Long-Context Research)', tier: 'specialist', reasoning: false },
-  { provider: 'azure-foundry', model: 'kimi-k2.7-code', label: 'Kimi K2.7 Code (Code Audit)', tier: 'specialist', reasoning: false },
-  { provider: 'azure-foundry', model: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro (Quant & Modeling)', tier: 'specialist', reasoning: false },
-  { provider: 'azure-foundry', model: 'gpt-6-luna', label: 'GPT-6 Luna (Fast Reasoning)', tier: 'fast', reasoning: true },
-  { provider: 'azure-foundry', model: 'deepseek-v4.1-flash-1017', label: 'DeepSeek V4.1 Flash (Ultra-Fast)', tier: 'fast', reasoning: false },
-  { provider: 'azure-foundry', model: 'gpt-5.4-mini', label: 'GPT-5.4 Mini (Low-Cost)', tier: 'fast', reasoning: false },
-  // Google Gemini / Vertex AI (API Key or ADC)
-  { provider: 'google-gemini', model: 'gemini-3.1-pro-preview', label: 'Gemini 3.1 Pro (High Thinking · Multimodal)', tier: 'flagship', reasoning: true },
-  { provider: 'google-gemini', model: 'gemini-3-flash-preview', label: 'Gemini 3 Flash (Fast Multimodal)', tier: 'fast', reasoning: false },
-  { provider: 'google-gemini', model: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (1M Context Synthesis)', tier: 'standard', reasoning: true },
-  { provider: 'google-gemini', model: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Low-Cost Speed)', tier: 'fast', reasoning: false },
+  // Tier 1 · Flagship Reasoning (Astra <-> Neon parity)
+  { provider: 'azure-foundry', model: 'gpt-6.3-astra', label: 'GPT-6.3 Astra (Flagship · Tier 1)', tier: 'flagship', parity: 'Tier 1 · Parity with Gemini Neon', reasoning: true },
+  { provider: 'google-gemini', model: 'gemini-4-neon', label: 'Gemini 4 Neon (Flagship · Tier 1)', tier: 'flagship', parity: 'Tier 1 · Parity with GPT-6.3 Astra', reasoning: true },
+  // Tier 2 · High-Rigor Executive Synthesis (6.2 Sol <-> Helium parity)
+  { provider: 'azure-foundry', model: 'gpt-6.2-sol', label: 'GPT-6.2 Sol (Executive · Tier 2)', tier: 'executive', parity: 'Tier 2 · Parity with Gemini Helium', reasoning: true },
+  { provider: 'google-gemini', model: 'gemini-4-helium', label: 'Gemini 4 Helium (Executive · Tier 2)', tier: 'executive', parity: 'Tier 2 · Parity with GPT-6.2 Sol', reasoning: true },
+  // Tier 3 · Fast Coding, Long-Context Research & Structured Volume
+  { provider: 'azure-foundry', model: 'kimi-k3.1-pro', label: 'Kimi K3.1 Pro (Code & Research · Tier 3)', tier: 'specialist', parity: 'Tier 3 · Code & Long-Context', reasoning: false },
+  { provider: 'azure-foundry', model: 'deepseek-v4.1-flash-1017', label: 'DeepSeek V4.1 Flash (Fast · Tier 3)', tier: 'fast', parity: 'Tier 3 · High-Speed Structured', reasoning: false },
 ];
 
 export const CONSULTANT_PERSONAS = [
@@ -47,7 +39,7 @@ export const CONSULTANT_PERSONAS = [
     mbbRole: 'Senior Partner & Engagement Lead',
     focus: 'SCQA framing, MECE issue trees, Day-1 hypothesis, final Pyramid-Principle Board Memo & SteerCo readout',
     defaultProvider: 'azure-foundry',
-    defaultModel: 'gpt-6.2-sol',
+    defaultModel: 'gpt-6.3-astra',
     required: true,
     accent: '#4450BE',
   },
@@ -67,7 +59,7 @@ export const CONSULTANT_PERSONAS = [
     mbbRole: 'BCG X Product & UX Lead',
     focus: 'User psychology, entry/exit friction audit, progressive disclosure & Stripe/Apple/Google AI Studio craft',
     defaultProvider: 'google-gemini',
-    defaultModel: 'gemini-3.1-pro-preview',
+    defaultModel: 'gemini-4-helium',
     required: false,
     accent: '#7C3AED',
   },
@@ -77,7 +69,7 @@ export const CONSULTANT_PERSONAS = [
     mbbRole: 'McKinsey Digital Tech Diligence',
     focus: 'Read-only codebase inspection (real files, routes, schemas), latency/security risks & honest effort sizing',
     defaultProvider: 'azure-foundry',
-    defaultModel: 'gpt-5.3-codex',
+    defaultModel: 'gpt-6.3-astra',
     required: false,
     accent: '#0F766E',
   },
@@ -87,7 +79,7 @@ export const CONSULTANT_PERSONAS = [
     mbbRole: 'Bain Commercial & Quant Analyst',
     focus: 'Unit economics, COGS/token/credit margins, pricing tiers, conversion math & 80/20 ROI modeling',
     defaultProvider: 'azure-foundry',
-    defaultModel: 'deepseek-v4-pro',
+    defaultModel: 'gpt-6.3-astra',
     required: false,
     accent: '#B45309',
   },
@@ -97,7 +89,7 @@ export const CONSULTANT_PERSONAS = [
     mbbRole: 'Independent Partner ("The Bake")',
     focus: 'Cross-model anti-sycophancy challenge, citation verification, 6-month AI Brain contradiction audit & So-What test',
     defaultProvider: 'google-gemini',
-    defaultModel: 'gemini-3.1-pro-preview',
+    defaultModel: 'gemini-4-neon',
     required: false,
     accent: '#BE123C',
   },
@@ -107,50 +99,52 @@ export const CONSULTANT_PERSONAS = [
     mbbRole: 'BCG Deckster Presentation Lead',
     focus: 'Interactive HTML/SVG executive consulting slide deck with Action Titles, MECE trees & Options Matrix',
     defaultProvider: 'azure-foundry',
-    defaultModel: 'gpt-6.1-sol',
+    defaultModel: 'deepseek-v4.1-flash-1017',
     required: false,
     accent: '#334155',
   },
 ];
 
 export const MODEL_PRESETS = {
-  max_rigor: {
-    label: 'Max Rigor (Flagship Cross-Provider)',
+  frontier_2026: {
+    label: 'Late-2026 Frontier Mix (Astra · Neon · Helium · Kimi)',
     assignments: {
-      managing_partner: { provider: 'azure-foundry', model: 'gpt-6.2-sol' },
+      managing_partner: { provider: 'azure-foundry', model: 'gpt-6.3-astra' },
       market_associate: { provider: 'azure-foundry', model: 'kimi-k3.1-pro' },
-      consultant_cpo: { provider: 'google-gemini', model: 'gemini-3.1-pro-preview' },
-      consultant_cto: { provider: 'azure-foundry', model: 'gpt-5.3-codex' },
-      economics_analyst: { provider: 'azure-foundry', model: 'deepseek-v4-pro' },
-      red_team_critic: { provider: 'google-gemini', model: 'gemini-3.1-pro-preview' },
-      deck_architect: { provider: 'azure-foundry', model: 'gpt-6.1-sol' },
+      consultant_cpo: { provider: 'google-gemini', model: 'gemini-4-helium' },
+      consultant_cto: { provider: 'azure-foundry', model: 'gpt-6.3-astra' },
+      economics_analyst: { provider: 'azure-foundry', model: 'gpt-6.3-astra' },
+      red_team_critic: { provider: 'google-gemini', model: 'gemini-4-neon' },
+      deck_architect: { provider: 'azure-foundry', model: 'deepseek-v4.1-flash-1017' },
     },
   },
   balanced: {
-    label: 'Balanced (High Quality · Fast)',
+    label: 'Executive Balanced (6.2 Sol · Helium · Kimi)',
     assignments: {
-      managing_partner: { provider: 'azure-foundry', model: 'gpt-6.1-sol' },
+      managing_partner: { provider: 'azure-foundry', model: 'gpt-6.3-astra' },
       market_associate: { provider: 'azure-foundry', model: 'kimi-k3.1-pro' },
-      consultant_cpo: { provider: 'google-gemini', model: 'gemini-3.1-pro-preview' },
-      consultant_cto: { provider: 'azure-foundry', model: 'kimi-k2.7-code' },
-      economics_analyst: { provider: 'azure-foundry', model: 'deepseek-v4-pro' },
-      red_team_critic: { provider: 'azure-foundry', model: 'gpt-6-sol' },
-      deck_architect: { provider: 'google-gemini', model: 'gemini-3-flash-preview' },
+      consultant_cpo: { provider: 'google-gemini', model: 'gemini-4-helium' },
+      consultant_cto: { provider: 'azure-foundry', model: 'kimi-k3.1-pro' },
+      economics_analyst: { provider: 'azure-foundry', model: 'gpt-6.2-sol' },
+      red_team_critic: { provider: 'google-gemini', model: 'gemini-4-helium' },
+      deck_architect: { provider: 'azure-foundry', model: 'deepseek-v4.1-flash-1017' },
     },
   },
   fast: {
-    label: 'Rapid Sprint (< 90s · Low Cost)',
+    label: 'Rapid Sprint (Helium · Kimi K3.1 · DeepSeek V4.1 Flash)',
     assignments: {
-      managing_partner: { provider: 'azure-foundry', model: 'gpt-6-luna' },
+      managing_partner: { provider: 'azure-foundry', model: 'gpt-6.2-sol' },
       market_associate: { provider: 'azure-foundry', model: 'deepseek-v4.1-flash-1017' },
-      consultant_cpo: { provider: 'google-gemini', model: 'gemini-3-flash-preview' },
-      consultant_cto: { provider: 'azure-foundry', model: 'kimi-k2.7-code' },
+      consultant_cpo: { provider: 'google-gemini', model: 'gemini-4-helium' },
+      consultant_cto: { provider: 'azure-foundry', model: 'kimi-k3.1-pro' },
       economics_analyst: { provider: 'azure-foundry', model: 'deepseek-v4.1-flash-1017' },
-      red_team_critic: { provider: 'google-gemini', model: 'gemini-2.5-flash' },
-      deck_architect: { provider: 'azure-foundry', model: 'gpt-5.4-mini' },
+      red_team_critic: { provider: 'google-gemini', model: 'gemini-4-helium' },
+      deck_architect: { provider: 'azure-foundry', model: 'deepseek-v4.1-flash-1017' },
     },
   },
 };
+
+const VALID_MODELS = new Set(MODEL_CATALOG.map((m) => m.model));
 
 const MBB_RIGOR_RULES = [
   'MBB CONSULTING RIGOR CONTRACT (NON-NEGOTIABLE):',
@@ -294,7 +288,7 @@ async function callAzureFoundry({ model, system, user, maxTokens = 12000 }) {
   else headers['api-key'] = apiKey;
 
   const isReasoning = /^gpt-(5|6)/.test(model);
-  const fallbacks = [model, 'gpt-6.1-sol', 'gpt-6-sol', 'kimi-k3.1-pro', 'deepseek-v4-pro'].filter((v, i, a) => a.indexOf(v) === i);
+  const fallbacks = [model, 'gpt-6.3-astra', 'gpt-6.2-sol', 'kimi-k3.1-pro', 'deepseek-v4.1-flash-1017'].filter((v, i, a) => a.indexOf(v) === i);
   let lastErr = null;
 
   for (const m of fallbacks) {
@@ -331,7 +325,7 @@ async function callGoogleGemini({ model, system, user, maxTokens = 8192 }) {
   const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '';
   if (!apiKey) throw new Error('GEMINI_API_KEY not configured on Studio host');
 
-  const fallbacks = [model, 'gemini-3.1-pro-preview', 'gemini-2.5-pro', 'gemini-3-flash-preview'].filter((v, i, a) => a.indexOf(v) === i);
+  const fallbacks = [model, 'gemini-4-neon', 'gemini-4-helium'].filter((v, i, a) => a.indexOf(v) === i);
   let lastErr = null;
 
   for (const m of fallbacks) {
@@ -375,7 +369,7 @@ async function callConsultantModel({ provider, model, system, user, maxTokens = 
   } catch (primaryErr) {
     // Graceful cross-provider failover if one backend is unconfigured or throttled
     const altProv = prov === 'google-gemini' ? 'azure-foundry' : 'google-gemini';
-    const altModel = altProv === 'google-gemini' ? 'gemini-3.1-pro-preview' : 'gpt-6.1-sol';
+    const altModel = altProv === 'google-gemini' ? 'gemini-4-helium' : 'gpt-6.3-astra';
     const pSt = getProviderStatus();
     if (pSt[altProv]?.configured) {
       try {
@@ -501,18 +495,20 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
     for (const p of CONSULTANT_PERSONAS) {
       defaults[p.id] = { provider: p.defaultProvider, model: p.defaultModel, enabled: true };
     }
-    if (!saved || !saved.assignments) return { preset: 'max_rigor', assignments: defaults };
+    if (!saved || !saved.assignments) return { preset: 'frontier_2026', assignments: defaults };
     const merged = { ...defaults };
     for (const [id, val] of Object.entries(saved.assignments)) {
       if (merged[id] && val) {
+        // Auto-upgrade any deprecated older model IDs to late-2026 frontier parity defaults
+        const modelValid = VALID_MODELS.has(val.model);
         merged[id] = {
-          provider: val.provider || merged[id].provider,
-          model: val.model || merged[id].model,
+          provider: modelValid ? (val.provider || merged[id].provider) : merged[id].provider,
+          model: modelValid ? val.model : merged[id].model,
           enabled: val.enabled !== false,
         };
       }
     }
-    return { preset: saved.preset || 'custom', assignments: merged, updatedAt: saved.updatedAt || null };
+    return { preset: MODEL_PRESETS[saved.preset] ? saved.preset : 'frontier_2026', assignments: merged, updatedAt: saved.updatedAt || null };
   }
 
   function saveModelConfig({ preset = 'custom', assignments = {} } = {}) {
@@ -606,7 +602,7 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
 
       // ─── STAGE 1: Managing Partner Problem Framing (SCQA + MECE Issue Tree + Day-1 Hypothesis) ───
       logStep('stage_1_framing', '1. Partner Framing (SCQA & MECE Tree)', 'running', 'Decomposing problem into MECE branches & search queries');
-      const mpAssign = cfg.managing_partner || { provider: 'azure-foundry', model: 'gpt-6.2-sol' };
+      const mpAssign = cfg.managing_partner || { provider: 'azure-foundry', model: 'gpt-6.3-astra' };
       const framingPrompt = [
         `CLIENT PROBLEM:\n${eng.problem}`,
         eng.contextHint ? `\nEXTRA CEO CONTEXT:\n${eng.contextHint}` : '',
@@ -682,7 +678,7 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
       }
 
       if (activeIds.has('consultant_cpo')) {
-        const a = cfg.consultant_cpo || { provider: 'google-gemini', model: 'gemini-3.1-pro-preview' };
+        const a = cfg.consultant_cpo || { provider: 'google-gemini', model: 'gemini-4-helium' };
         workstreamTasks.push((async () => {
           const r = await callConsultantModel({
             provider: a.provider,
@@ -696,7 +692,7 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
       }
 
       if (activeIds.has('consultant_cto')) {
-        const a = cfg.consultant_cto || { provider: 'azure-foundry', model: 'gpt-5.3-codex' };
+        const a = cfg.consultant_cto || { provider: 'azure-foundry', model: 'gpt-6.3-astra' };
         workstreamTasks.push((async () => {
           const r = await callConsultantModel({
             provider: a.provider,
@@ -710,7 +706,7 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
       }
 
       if (activeIds.has('economics_analyst')) {
-        const a = cfg.economics_analyst || { provider: 'azure-foundry', model: 'deepseek-v4-pro' };
+        const a = cfg.economics_analyst || { provider: 'azure-foundry', model: 'gpt-6.3-astra' };
         workstreamTasks.push((async () => {
           const r = await callConsultantModel({
             provider: a.provider,
@@ -735,7 +731,7 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
       let redTeamCritique = null;
       if (activeIds.has('red_team_critic')) {
         logStep('stage_3_bake', '3. "The Bake" (Red-Team Critique)', 'running', 'Cross-model partner challenging claims, blind spots & AI Brain conflicts');
-        const rtAssign = cfg.red_team_critic || { provider: 'google-gemini', model: 'gemini-3.1-pro-preview' };
+        const rtAssign = cfg.red_team_critic || { provider: 'google-gemini', model: 'gemini-4-neon' };
         const brainAudit = aiBrain ? aiBrain.auditContradictions() : { warnings: [], explicitConflicts: [] };
         const rtRes = await callConsultantModel({
           provider: rtAssign.provider,
@@ -776,7 +772,7 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
       // ─── STAGE 5: Interactive Consulting Slide Deck (BCG Deckster-style) ───
       if (activeIds.has('deck_architect')) {
         logStep('stage_5_deck', '5. Interactive Consulting Slide Deck', 'running', 'Building Action-Title slide presentation');
-        const dkAssign = cfg.deck_architect || { provider: 'azure-foundry', model: 'gpt-6.1-sol' };
+        const dkAssign = cfg.deck_architect || { provider: 'azure-foundry', model: 'deepseek-v4.1-flash-1017' };
         const deckRes = await callConsultantModel({
           provider: dkAssign.provider,
           model: dkAssign.model,
@@ -922,6 +918,47 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
     return { ok: true, engagement: updated, promotion: updated?.promotedTo, result };
   }
 
+  async function askCaseFollowUp({ id, question, personaId = 'managing_partner' } = {}) {
+    const eng = getEngagement(id);
+    if (!eng) return { ok: false, error: `Case '${id}' not found.` };
+    const cleanQ = String(question || '').trim();
+    if (!cleanQ) return { ok: false, error: 'Question is required.' };
+    const cfg = loadModelConfig().assignments;
+    const pMeta = CONSULTANT_PERSONAS.find((p) => p.id === personaId) || CONSULTANT_PERSONAS[0];
+    const assign = cfg[pMeta.id] || { provider: pMeta.defaultProvider, model: pMeta.defaultModel };
+    const history = (eng.followUps || []).slice(-6);
+    const res = await callConsultantModel({
+      provider: assign.provider,
+      model: assign.model,
+      system: `You are ${pMeta.name} (${pMeta.mbbRole}) answering a CEO SteerCo follow-up question on Consulting Case ${eng.id}.\nWrite crisp, executive formatted Markdown (bold key points, bullets, and tables where helpful). Cite facts from the case workstreams, web citations, and inspected codebase files — NEVER fabricate numbers.\n${MBB_RIGOR_RULES}`,
+      user: JSON.stringify({
+        ceoQuestion: cleanQ,
+        caseTitle: eng.title,
+        framing: eng.framing,
+        boardMemo: (eng.boardMemoMarkdown || '').slice(0, 6000),
+        redTeamCritique: (eng.redTeamCritique?.content || '').slice(0, 2000),
+        codeFilesInspected: eng.codeFilesInspected || [],
+        citations: (eng.citations || []).slice(0, 8),
+        priorFollowUps: history,
+      }),
+      maxTokens: 6000,
+    });
+    const entry = {
+      id: `QA-${randomBytes(2).toString('hex')}`,
+      personaId: pMeta.id,
+      personaName: pMeta.name,
+      modelUsed: `${res.provider}/${res.model}`,
+      question: cleanQ,
+      answerMarkdown: res.text,
+      at: new Date().toISOString(),
+    };
+    const updated = updateEngagement(id, (e) => {
+      e.followUps = Array.isArray(e.followUps) ? e.followUps : [];
+      e.followUps.push(entry);
+    });
+    return { ok: true, entry, engagement: updated };
+  }
+
   return {
     getRosterAndModels,
     saveModelConfig,
@@ -931,6 +968,7 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
     getDeckHtml,
     deleteEngagement,
     promoteEngagement,
+    askCaseFollowUp,
     inspectCodebaseReadOnly: (keywords) => inspectCodebaseReadOnly(repoDir, keywords),
   };
 }
