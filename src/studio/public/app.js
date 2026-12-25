@@ -279,29 +279,47 @@ function renderHealth() {
 async function refresh() {
   const _saved = typeof localStorage !== 'undefined' ? localStorage.getItem('wl-user-project-filter') : null;
   const _pid = window.__activeProjectId || (_saved && _saved !== 'default' ? _saved : 'all');
-  const [ov, th, wk] = await Promise.all([api(`/api/overview?projectId=${encodeURIComponent(_pid)}`), api('/api/threads'), api(`/api/workers?projectId=${encodeURIComponent(_pid)}`).catch(() => null)]);
-  if (wk) state.workers = wk;
-  state.overview = ov;
-  state.threads = th.threads;
-  if (!state.activeThreadId) state.activeThreadId = th.activeThreadId;
-  const pTasks = state.workers?.mcp?.tasks || [];
-  const pClosed = pTasks.filter((t) => t.status === 'closed').length;
-  const pNeeds = (ov.needsYou || []).filter((i) => !/^F\d{2}[:\s]/.test(String(i.title || ''))).length;
-  document.getElementById('pulse-sub').textContent = `${pClosed}/${pTasks.length} project tasks closed · ${pNeeds} waiting`;
-
-  const sel = document.getElementById('lead-select');
-  if (sel) {
-    sel.innerHTML = '';
-    for (const a of ov.adapters || []) {
-      const opt = el('option', { value: a.id }, a.label);
-      if (a.id === ov.activeLead) opt.selected = true;
-      sel.appendChild(opt);
-    }
+  const wl = document.getElementById('workers-list');
+  if (wl && !state.workers && !wl.children.length) {
+    wl.innerHTML = '<div class="muted" style="padding:12px;font-size:13px">Loading runners and task queue…</div>';
   }
-  if (document.getElementById('thread-title')) renderLeadRoom();
-  renderWorkers();
-  renderStories();
-  renderHealth();
+  const wkPromise = api(`/api/workers?projectId=${encodeURIComponent(_pid)}`).then((wk) => {
+    state.workers = wk;
+    renderWorkers();
+    renderHealth();
+    return wk;
+  }).catch((err) => {
+    if (wl && !state.workers) wl.innerHTML = `<div style="padding:12px;color:var(--v2-bad);font-size:13px">Could not load runners: ${err.message}</div>`;
+    return null;
+  });
+  const ovPromise = Promise.all([
+    api(`/api/overview?projectId=${encodeURIComponent(_pid)}`),
+    api('/api/threads').catch(() => ({ threads: [], activeThreadId: null })),
+  ]).then(([ov, th]) => {
+    state.overview = ov;
+    state.threads = th.threads || [];
+    if (!state.activeThreadId) state.activeThreadId = th.activeThreadId;
+    const sel = document.getElementById('lead-select');
+    if (sel) {
+      sel.innerHTML = '';
+      for (const a of ov.adapters || []) {
+        const opt = el('option', { value: a.id }, a.label);
+        if (a.id === ov.activeLead) opt.selected = true;
+        sel.appendChild(opt);
+      }
+    }
+    if (document.getElementById('thread-title')) renderLeadRoom();
+    renderStories();
+    renderHealth();
+    return ov;
+  }).catch(() => null);
+
+  const [wk, ov] = await Promise.all([wkPromise, ovPromise]);
+  const pTasks = (wk || state.workers)?.mcp?.tasks || [];
+  const pClosed = pTasks.filter((t) => t.status === 'closed').length;
+  const pNeeds = ((ov || state.overview)?.needsYou || []).filter((i) => !/^F\d{2}[:\s]/.test(String(i.title || ''))).length;
+  const pulseEl = document.getElementById('pulse-sub');
+  if (pulseEl) pulseEl.textContent = `${pClosed}/${pTasks.length} project tasks closed · ${pNeeds} waiting`;
 }
 
 document.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
@@ -793,7 +811,10 @@ function renderWorkers() {
     });
 
     ml.innerHTML = '';
-    for (const t of filtered) {
+    const prio = { needs_human: 0, needs_cto: 1, needs_lead: 2, awaiting_review: 3, in_progress: 4, handed_off: 5, open: 6, closed: 7 };
+    const sorted = filtered.slice().sort((a, b) => (prio[a.status] ?? 9) - (prio[b.status] ?? 9) || String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+    const cap = window.__showAllMcpTasks ? sorted.length : 40;
+    for (const t of sorted.slice(0, cap)) {
       const card = el('div', { class: 'mini-card' });
       const top = el('div', { class: 'mini-card-top' });
       top.appendChild(el('strong', {}, `${t.id} · ${t.title}`));
@@ -874,6 +895,11 @@ function renderWorkers() {
         else loadTaskDetail(t.id, detailBox);
       }
       ml.appendChild(card);
+    }
+    if (sorted.length > cap) {
+      const moreBtn = el('button', { type: 'button', class: 'btn-secondary', style: 'grid-column:1/-1;justify-self:center;margin-top:8px' }, `Show all ${sorted.length} tasks (showing ${cap})`);
+      moreBtn.addEventListener('click', () => { window.__showAllMcpTasks = true; renderWorkers(); });
+      ml.appendChild(moreBtn);
     }
 
     // Agent Mail Feed
