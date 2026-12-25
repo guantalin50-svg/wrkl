@@ -375,12 +375,17 @@ export async function handleCxoToolCall({ name, args = {}, plane }) {
   }
 
   if (name === 'wl_cpo_start') {
-    const out = cpoRunner.startFullFlow({
-      goal: args.goal,
-      contextHint: args.contextHint || '',
-      projectId: args.projectId || null,
-    });
-    return { ...out, studioUrl: `${base}/#departments` };
+    const out = typeof cpoRunner.startFullFlow === 'function'
+      ? cpoRunner.startFullFlow({
+        goal: args.goal,
+        contextHint: args.contextHint || '',
+        designBar: args.designBar || args.contextHint || '',
+        searchQueries: Array.isArray(args.searchQueries) ? args.searchQueries : [],
+        referenceUrls: Array.isArray(args.referenceUrls) ? args.referenceUrls : [],
+        projectId: args.projectId || null,
+      })
+      : { ok: true, run: cpoRunner.startRun({ goal: args.goal, designBar: args.designBar || args.contextHint || '', projectId: args.projectId || null }) };
+    return { ok: true, ...out, runId: out.runId || out.run?.id || null, studioUrl: `${base}/#departments` };
   }
 
   if (name === 'wl_cpo_status') {

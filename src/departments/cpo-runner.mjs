@@ -440,6 +440,17 @@ export function createCpoRunner({ mcpPlane, repoDir, artifactsDir } = {}) {
       return run;
     },
 
+    startFullFlow({ projectId = null, goal, contextHint = '', designBar = '', searchQueries = [], referenceUrls = [] } = {}) {
+      const run = this.startRun({
+        projectId,
+        goal,
+        searchQueries,
+        referenceUrls,
+        designBar: designBar || contextHint || '',
+      });
+      return { ok: true, run, runId: run.id };
+    },
+
     listRuns() {
       return [...runs.values()].reverse().slice(0, 20);
     },

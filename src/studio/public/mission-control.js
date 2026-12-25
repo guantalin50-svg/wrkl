@@ -8,7 +8,8 @@
   let briefData = null;
   let fleetData = null;
   let userPickedProject = false;
-  window.__activeProjectId = window.__activeProjectId || (typeof localStorage !== 'undefined' && localStorage.getItem('wl-active-project')) || 'default';
+  const _savedProj = typeof localStorage !== 'undefined' ? localStorage.getItem('wl-user-project-filter') : null;
+  window.__activeProjectId = window.__activeProjectId || (_savedProj && _savedProj !== 'default' ? _savedProj : 'all');
   let selectedMailAgent = 'agy-vp';
   let drawerAgentKey = null;
   let drawerTab = 'overview';
@@ -1121,6 +1122,10 @@
     return false;
   }
   async function refreshBrief(force = false) {
+    const pulseEl = document.getElementById('mc-pulse');
+    if (pulseEl && !briefData && !pulseEl.children.length) {
+      pulseEl.innerHTML = '<div class="panel" style="padding:18px;color:var(--v2-muted);font-size:13px">Loading delivery overview…</div>';
+    }
     try {
       const pid = window.__activeProjectId || 'all';
       const [briefRes, fleetRes] = await Promise.all([
@@ -1129,18 +1134,6 @@
       ]);
       briefData = briefRes;
       fleetData = fleetRes;
-      if (!userPickedProject && fleetData?.fleet?.mode === 'focus' && fleetData.fleet.focusProjectId && window.__activeProjectId !== fleetData.fleet.focusProjectId) {
-        window.__activeProjectId = fleetData.fleet.focusProjectId;
-        try { localStorage.setItem('wl-active-project', window.__activeProjectId); } catch {}
-        const [b2, f2] = await Promise.all([
-          reqJson(`/api/brief?projectId=${encodeURIComponent(window.__activeProjectId)}`),
-          reqJson(`/api/fleet?projectId=${encodeURIComponent(window.__activeProjectId)}`).catch(() => fleetData),
-        ]);
-        briefData = b2;
-        fleetData = f2;
-        if (typeof window.__refreshStudioWorkers === 'function') window.__refreshStudioWorkers();
-        if (typeof window.__refreshInbox === 'function') window.__refreshInbox();
-      }
       syncProjectSelector(briefData.projects || []);
       if (force || !isTypingIn('mc-pulse')) renderExecutivePulse(briefData);
       renderCharter(briefData);
@@ -1150,7 +1143,11 @@
       renderTimelineAndMailroom(briefData);
       renderStoryProgress(briefData);
       if (drawerAgentKey && (force || !isTypingIn('mc-drawer-panel'))) renderAgentDrawer();
-    } catch { /* retry on next poll */ }
+    } catch (err) {
+      if (pulseEl && !briefData) {
+        pulseEl.innerHTML = `<div class="panel" style="padding:18px;color:var(--v2-bad);font-size:13px">Could not load delivery overview: ${err?.message || 'retry pending'}</div>`;
+      }
+    }
   }
 
   function syncProjectSelector(projects) {
@@ -1175,7 +1172,7 @@
       pSel.addEventListener('change', () => {
         userPickedProject = true;
         window.__activeProjectId = pSel.value;
-        try { localStorage.setItem('wl-active-project', pSel.value); } catch {}
+        try { localStorage.setItem('wl-user-project-filter', pSel.value); } catch {}
         refreshBrief(true);
         if (typeof window.__refreshStudioWorkers === 'function') window.__refreshStudioWorkers();
         if (typeof window.__refreshInbox === 'function') window.__refreshInbox();
@@ -1208,7 +1205,8 @@
     const bd = document.getElementById('mc-drawer-backdrop');
     if (bd) bd.addEventListener('click', (e) => { if (e.target === bd) closeAgentDrawer(); });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeAgentDrawer(); });
-    refreshBrief();
-    setInterval(refreshBrief, 10_000);
+    const isBriefingActive = () => Boolean(document.getElementById('view-briefing')?.classList.contains('active'));
+    if (isBriefingActive()) refreshBrief();
+    setInterval(() => { if (isBriefingActive()) refreshBrief(); }, 10_000);
   });
 })();

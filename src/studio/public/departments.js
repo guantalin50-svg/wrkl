@@ -7,6 +7,7 @@
   const esc = (s) => String(s || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   let activeFilter = 'all';
   let activeLane = 'full_prd_design';
+  let cachedGlobalCount = 0;
 
   const KIND_LABELS = {
     all: 'All',
@@ -161,6 +162,16 @@
       const listRes = await api(`/api/artifacts${pid ? `?projectId=${encodeURIComponent(pid)}` : ''}`);
       const statusRes = window.__wrklDeptStatus || {};
       const allArts = listRes.artifacts || [];
+      if (!pid) cachedGlobalCount = allArts.length;
+      let totalAcrossAll = pid ? cachedGlobalCount : allArts.length;
+      if (pid && allArts.length === 0 && totalAcrossAll === 0) {
+        const globalRes = await api('/api/artifacts').catch(() => ({ artifacts: [] }));
+        totalAcrossAll = (globalRes.artifacts || []).length;
+        cachedGlobalCount = totalAcrossAll;
+      }
+      const projLabel = projSel?.selectedOptions?.[0]?.textContent || pid;
+      const badge = document.getElementById('nav-badge-specs');
+      if (badge) badge.textContent = String(allArts.length);
       const arts = allArts.filter((a) => activeFilter === 'all' || a.kind === activeFilter);
       const bibleOk = Boolean(statusRes.contracts?.productBible);
       const designOk = Boolean(statusRes.contracts?.designSystem);
@@ -233,10 +244,22 @@
                   <span class="muted">→</span>
                 </div>
               </div>
-            `).join('') : '<div style="padding:24px" class="muted">No items in this category yet.</div>'}
+            `).join('') : (pid && totalAcrossAll > 0
+              ? `<div style="padding:24px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+                  <div class="muted">No product planning artifacts scoped to <strong>${esc(projLabel)}</strong> yet — <strong>${totalAcrossAll}</strong> exist across all projects.</div>
+                  <button class="btn-secondary" id="dept-show-all-projects" type="button">Show All Projects (${totalAcrossAll})</button>
+                </div>`
+              : '<div style="padding:24px" class="muted">No items in this category yet.</div>')}
           </div>
         </div>
       `;
+
+      document.getElementById('dept-show-all-projects')?.addEventListener('click', () => {
+        if (projSel) {
+          projSel.value = 'all';
+          projSel.dispatchEvent(new Event('change'));
+        }
+      });
 
       document.getElementById('lane-full-btn')?.addEventListener('click', () => { activeLane = 'full_prd_design'; renderDepartmentsView(); });
       document.getElementById('lane-fast-btn')?.addEventListener('click', () => { activeLane = 'fast_track'; renderDepartmentsView(); });

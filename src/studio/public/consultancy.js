@@ -57,6 +57,7 @@
   let activeSubTab = 'cases'; // 'cases' | 'models'
   let expandedCaseId = null;
   let activeCasePane = 'memo'; // 'memo' | 'deck' | 'bake' | 'workstreams' | 'evidence' | 'qa'
+  let cachedGlobalReports = 0;
 
   function stopPolling() {
     pollGeneration += 1;
@@ -235,11 +236,21 @@
 
     const body = document.getElementById('consultancy-body');
     if (!body) return;
+    const engs = engData.engagements || [];
+    const rBadge = document.getElementById('nav-badge-reports');
+    if (rBadge) rBadge.textContent = String(engs.length);
+    if (!pid) cachedGlobalReports = engs.length;
+    let globalReportCount = pid ? cachedGlobalReports : engs.length;
+    if (pid && engs.length === 0 && globalReportCount === 0) {
+      const allEng = await fetch('/api/consultancy/engagements').then((r) => r.json()).catch(() => ({ engagements: [] }));
+      globalReportCount = (allEng.engagements || []).length;
+      cachedGlobalReports = globalReportCount;
+    }
 
     if (activeSubTab === 'models') {
       renderModelMatrix(body, roster);
     } else {
-      renderCasesWorkspace(body, roster, engData.engagements || []);
+      renderCasesWorkspace(body, roster, engs, globalReportCount);
     }
   }
 
@@ -431,13 +442,16 @@
     }, 4000);
   }
 
-  function renderCasesWorkspace(container, roster, engagements) {
+  function renderCasesWorkspace(container, roster, engagements, globalReportCount = engagements.length) {
     stopPolling();
     const personas = roster.personas || [];
     if (!expandedCaseId && engagements.length) expandedCaseId = engagements[0].id;
     const selectedCase = engagements.find((e) => e.id === expandedCaseId) || engagements[0] || null;
     const hasRunning = engagements.some((e) => e.status === 'running');
     lastCasesFingerprint = computeCasesFingerprint(engagements);
+    const pid = activeProjectId();
+    const projSel = document.getElementById('project-select');
+    const projLabel = projSel?.selectedOptions?.[0]?.textContent || pid;
 
     container.innerHTML = `
       <form id="case-launch-form" class="v2-section-card" style="padding:18px;margin-bottom:18px">
@@ -477,11 +491,22 @@
         </div>
 
         <div id="case-detail-pane">
-          ${selectedCase ? renderCaseDetailHtml(selectedCase, personas) : '<div class="panel" style="padding:28px;text-align:center"><p class="muted">No reports available yet. Start an audit via MCP (<code>wl_consult_start</code>) to see formatted summaries, PDFs, and slide decks here.</p></div>'}
+          ${selectedCase ? renderCaseDetailHtml(selectedCase, personas) : (pid && globalReportCount > 0
+            ? `<div class="panel" style="padding:26px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+                <div class="muted">No reports scoped to <strong>${esc(projLabel)}</strong> yet — <strong>${globalReportCount}</strong> exist across all projects.</div>
+                <button class="btn-secondary" id="cases-show-all-projects" type="button">Show All Projects (${globalReportCount})</button>
+              </div>`
+            : '<div class="panel" style="padding:28px;text-align:center"><p class="muted">No reports available yet. Start an audit via MCP (<code>wl_consult_start</code>) to see formatted summaries, PDFs, and slide decks here.</p></div>')}
         </div>
       </div>
     `;
 
+    document.getElementById('cases-show-all-projects')?.addEventListener('click', () => {
+      if (projSel) {
+        projSel.value = 'all';
+        projSel.dispatchEvent(new Event('change'));
+      }
+    });
     document.getElementById('goto-model-matrix')?.addEventListener('click', () => renderConsultancyHub('models'));
     document.getElementById('case-kickoff-call-btn')?.addEventListener('click', () => {
       const problem = document.getElementById('case-problem').value.trim();

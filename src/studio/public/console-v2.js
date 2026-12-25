@@ -292,6 +292,9 @@
     if (target === 'home') renderHomeView();
     if (target === 'org' && typeof window.renderOrgMapView === 'function') window.renderOrgMapView();
     if (target === 'departments' && typeof window.renderDepartmentsView === 'function') window.renderDepartmentsView();
+    if (target === 'briefing' && typeof window.__refreshBrief === 'function') window.__refreshBrief();
+    if (target === 'inbox' && typeof window.__refreshInbox === 'function') window.__refreshInbox(true);
+    if ((target === 'stories' || target === 'health') && typeof window.__refreshStudioWorkers === 'function') window.__refreshStudioWorkers();
     if (target === 'live') {
       if (typeof window.renderConsultancyHub === 'function') window.renderConsultancyHub('cases');
       else if (typeof window.renderLiveRoom === 'function') window.renderLiveRoom();
@@ -528,13 +531,15 @@
 
     apiJson(`/api/brief${pq}`).catch(() => ({})).then((brief) => {
       const totalTasks = brief.counts?.total ?? brief.tasks?.length ?? 0;
-      const activeTasks = (brief.counts?.inProgress || 0) + (brief.counts?.review || 0);
+      const activeTasks = (brief.counts?.inProgress || 0) + (brief.counts?.inReview || brief.counts?.review || 0);
+      const mergedTasks = brief.counts?.merged || 0;
       const statusLine = document.getElementById('home-status-line');
-      if (statusLine && brief.headline) statusLine.textContent = brief.headline;
+      const headline = brief.executive?.headline || brief.headline;
+      if (statusLine && headline) statusLine.textContent = headline;
       const eStat = document.getElementById('home-stat-eng');
       if (eStat) eStat.innerHTML = `${String(totalTasks).padStart(2, '0')}<span>tracked</span>`;
       const eSub = document.getElementById('home-stat-eng-sub');
-      if (eSub) eSub.textContent = activeTasks ? `${activeTasks} currently in progress` : 'Standing by';
+      if (eSub) eSub.textContent = activeTasks ? `${activeTasks} in progress · ${mergedTasks} merged` : `${mergedTasks} merged · standing by`;
     });
 
     apiJson('/api/brain/status').catch(() => ({ stats: {} })).then((brainSt) => {
@@ -747,79 +752,143 @@
   async function renderBrainView() {
     const root = document.getElementById('brain-root') || document.getElementById('view-brain');
     if (!root) return;
-    try {
-      const audit = await apiJson('/api/brain/status');
-      const st = audit.stats || {};
-      root.innerHTML = `
-        <div class="v2-overview" style="margin-bottom:18px">
-          <div class="v2-stat">
-            <p class="v2-stat-lbl">Active Records</p>
-            <div class="v2-stat-val">${st.activeNodes || 0}</div>
-            <p class="v2-stat-sub">Indexed decisions, specs &amp; briefs</p>
+
+    // 1. Instant 0ms shell paint (never blank while waiting for /api/brain/status)
+    root.innerHTML = `
+      <div class="v2-overview" style="margin-bottom:18px">
+        <div class="v2-stat">
+          <p class="v2-stat-lbl">Active Records</p>
+          <div class="v2-stat-val" id="brain-st-active">--</div>
+          <p class="v2-stat-sub">Indexed decisions, specs &amp; briefs</p>
+        </div>
+        <div class="v2-stat">
+          <p class="v2-stat-lbl">Superseded</p>
+          <div class="v2-stat-val" id="brain-st-sup">--</div>
+          <p class="v2-stat-sub">Excluded from active context</p>
+        </div>
+        <div class="v2-stat">
+          <p class="v2-stat-lbl">Context Links</p>
+          <div class="v2-stat-val" id="brain-st-edges">--</div>
+          <p class="v2-stat-sub" id="brain-st-emb">Vector embeddings</p>
+        </div>
+        <div class="v2-stat">
+          <p class="v2-stat-lbl">Index Hygiene</p>
+          <div class="v2-stat-val" id="brain-st-hygiene" style="font-size:17px;color:var(--v2-good)">Checking…</div>
+          <p class="v2-stat-sub">Approved records only</p>
+        </div>
+      </div>
+
+      <div id="brain-warn-slot"></div>
+
+      <div class="v2-section-card">
+        <div class="v2-section-card-head">
+          <div>
+            <h2>Search Knowledge &amp; Active Decisions</h2>
+            <p>Hybrid full-text, semantic, and dependency graph search across locked project context.</p>
           </div>
-          <div class="v2-stat">
-            <p class="v2-stat-lbl">Superseded</p>
-            <div class="v2-stat-val">${st.supersededNodes || 0}</div>
-            <p class="v2-stat-sub">Excluded from active context</p>
-          </div>
-          <div class="v2-stat">
-            <p class="v2-stat-lbl">Context Links</p>
-            <div class="v2-stat-val">${st.totalEdges || 0}</div>
-            <p class="v2-stat-sub">${st.embeddedNodes || 0} vector embeddings</p>
-          </div>
-          <div class="v2-stat">
-            <p class="v2-stat-lbl">Index Hygiene</p>
-            <div class="v2-stat-val" style="font-size:17px;color:var(--v2-good)">${esc(audit.hygieneStatus || 'Clean')}</div>
-            <p class="v2-stat-sub">Approved records only</p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap" class="v2-write-only">
+            <button class="btn-secondary" id="brain-embed-btn" type="button">Sync Embeddings</button>
+            <button class="btn-primary" id="brain-add-dec-btn" type="button">+ Lock Decision</button>
           </div>
         </div>
+        <div style="padding:14px 18px">
+          <form id="brain-search-form" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <input id="brain-q" class="v2-input" style="flex:1;min-width:240px" placeholder="Search decisions, architecture rules, pricing or past audits…" />
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--v2-muted);cursor:pointer"><input id="brain-inc-sup" type="checkbox" /> Include superseded</label>
+            <button class="btn-primary" type="submit">Search</button>
+          </form>
+        </div>
+        <div id="brain-results" style="border-top:1px solid var(--v2-line);padding:16px 18px">
+          <div class="muted" style="font-size:13px">Loading active decisions…</div>
+        </div>
+      </div>
+    `;
 
-        <div class="v2-section-card">
-          <div class="v2-section-card-head">
-            <div>
-              <h2>Search Knowledge &amp; Active Decisions</h2>
-              <p>Hybrid full-text, semantic, and dependency graph search across locked project context.</p>
-            </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap" class="v2-write-only">
-              <button class="btn-secondary" id="brain-embed-btn" type="button">Sync Embeddings</button>
-              <button class="btn-primary" id="brain-add-dec-btn" type="button">+ Lock Decision</button>
-            </div>
-          </div>
-          <div style="padding:16px 18px">
-            ${(audit.warnings || []).length ? `<div style="margin-bottom:12px;padding:10px 12px;border-radius:8px;background:var(--v2-warn-bg);color:var(--v2-warn);font-size:12px">${audit.warnings.map((w) => esc(w)).join('<br/>')}</div>` : ''}
-            <form id="brain-search-form" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-              <input id="brain-q" class="v2-input" style="flex:1;min-width:240px" placeholder="Search decisions, architecture rules, pricing or past audits…" />
-              <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--v2-muted);cursor:pointer"><input id="brain-inc-sup" type="checkbox" /> Include superseded</label>
-              <button class="btn-primary" type="submit">Search</button>
-            </form>
-          </div>
-          <div id="brain-results" style="border-top:1px solid var(--v2-line);padding:16px 18px">
-            <div class="muted" style="font-size:13px">Enter a query above to search active decisions, approved briefs, and 2-hop related records.</div>
-          </div>
+    document.getElementById('brain-add-dec-btn')?.addEventListener('click', () => openActionDrawer('decision'));
+    document.getElementById('brain-embed-btn')?.addEventListener('click', async (e) => {
+      e.target.disabled = true; e.target.textContent = 'Syncing…';
+      try {
+        const r = await apiJson('/api/brain/embed', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ limit: 40 }) });
+        toast(`Synced ${r.embedded} embeddings`);
+        setTimeout(renderBrainView, 600);
+      } catch (err) {
+        e.target.disabled = false;
+        e.target.textContent = 'Sync Embeddings';
+        toast(err.message);
+      }
+    });
+
+    // Hydrate status stats independently
+    apiJson('/api/brain/status').then((audit) => {
+      const st = audit.stats || {};
+      const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
+      set('brain-st-active', st.activeNodes || 0);
+      set('brain-st-sup', st.supersededNodes || 0);
+      set('brain-st-edges', st.totalEdges || 0);
+      set('brain-st-emb', `${st.embeddedNodes || 0} vector embeddings`);
+      set('brain-st-hygiene', audit.hygieneStatus || 'clean');
+      const warnSlot = document.getElementById('brain-warn-slot');
+      if (warnSlot && (audit.warnings || []).length) {
+        warnSlot.innerHTML = `<div style="margin-bottom:14px;padding:10px 14px;border-radius:9px;background:var(--v2-warn-bg);color:var(--v2-warn);font-size:12.5px">${audit.warnings.map((w) => esc(w)).join('<br/>')}</div>`;
+      }
+    }).catch(() => {});
+
+    // Auto-load locked Active Decisions immediately so the page is rich and useful on first paint!
+    apiJson('/api/memory').then((mem) => {
+      const box = document.getElementById('brain-results');
+      if (!box || document.getElementById('brain-q')?.value.trim()) return;
+      const decisions = (mem.decisions || []).filter((d) => d.status !== 'superseded');
+      const pitfalls = mem.pitfalls || [];
+      if (!decisions.length && !pitfalls.length) {
+        box.innerHTML = '<div class="muted" style="font-size:13px">Enter a query above to search indexed decisions, approved briefs, and 2-hop related records.</div>';
+        return;
+      }
+      box.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+          <div class="eyebrow">Locked Active Decisions (${decisions.length})</div>
+          <span class="muted" style="font-size:12px">Click any decision to read full rationale</span>
+        </div>
+        <div class="v2-list" style="border:1px solid var(--v2-line);border-radius:10px;overflow:hidden;margin-bottom:${pitfalls.length ? '16px' : '0'}">
+          ${decisions.slice(0, 15).map((d, i) => `
+            <button class="v2-list-row brain-dec-row" data-idx="${i}" type="button">
+              <span class="v2-list-id">${esc(d.id || `DEC-${i + 1}`)}</span>
+              <div class="v2-list-main">
+                <div class="v2-list-title">${esc(d.title || d.decision)}</div>
+                <div class="v2-list-meta">${esc((d.decision || '').slice(0, 110))}</div>
+              </div>
+              <div class="v2-list-right">
+                <span class="v2-status-pill is-good">Evergreen</span>
+                <span class="muted">→</span>
+              </div>
+            </button>
+          `).join('')}
         </div>
       `;
-
-      document.getElementById('brain-add-dec-btn')?.addEventListener('click', () => openActionDrawer('decision'));
-      document.getElementById('brain-embed-btn')?.addEventListener('click', async (e) => {
-        e.target.disabled = true; e.target.textContent = 'Syncing…';
-        try {
-          const r = await apiJson('/api/brain/embed', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ limit: 40 }) });
-          toast(`Synced ${r.embedded} embeddings`);
-          setTimeout(renderBrainView, 600);
-        } catch (err) {
-          e.target.disabled = false;
-          e.target.textContent = 'Sync Embeddings';
-          toast(err.message);
-        }
+      box.querySelectorAll('.brain-dec-row').forEach((btn) => {
+        btn.onclick = () => {
+          const d = decisions[Number(btn.dataset.idx)];
+          if (!d) return;
+          openDetailDrawer({
+            eyebrow: `${d.id || 'Decision'} · Scope: ${d.scope || 'global'}`,
+            title: d.title || 'Active Decision',
+            subtitle: d.neverReverse ? 'Locked Evergreen Rule' : 'Active Project Decision',
+            bodyHtml: `
+              <div><div class="eyebrow" style="margin-bottom:5px">Rule</div><p style="margin:0;color:var(--v2-ink);font-size:14px;line-height:1.6">${esc(d.decision || '')}</p></div>
+              ${d.rationale ? `<div><div class="eyebrow" style="margin-bottom:5px">Rationale</div><p style="margin:0;color:var(--v2-body);font-size:13.5px;line-height:1.6">${esc(d.rationale)}</p></div>` : ''}
+            `,
+          });
+        };
       });
+    }).catch(() => {});
 
-      document.getElementById('brain-search-form').onsubmit = async (e) => {
-        e.preventDefault();
-        const q = document.getElementById('brain-q').value.trim();
-        if (!q) return;
-        const inc = document.getElementById('brain-inc-sup').checked;
-        const box = document.getElementById('brain-results');
-        box.innerHTML = '<div class="muted">Searching index…</div>';
+    document.getElementById('brain-search-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const q = document.getElementById('brain-q').value.trim();
+      if (!q) return renderBrainView();
+      const inc = document.getElementById('brain-inc-sup').checked;
+      const box = document.getElementById('brain-results');
+      box.innerHTML = '<div class="muted">Searching index…</div>';
+      try {
         const res = await apiJson('/api/brain/query', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query: q, includeSuperseded: inc, topK: 10 }) });
         const hits = res.hits || [];
         const links = res.graphConnections || [];
@@ -862,10 +931,10 @@
             });
           };
         });
-      };
-    } catch (err) {
-      root.innerHTML = `<div class="panel" style="padding:16px;color:var(--v2-bad)">Knowledge Index error: ${esc(err.message)}</div>`;
-    }
+      } catch (err) {
+        box.innerHTML = `<div style="color:var(--v2-bad)">Search error: ${esc(err.message)}</div>`;
+      }
+    };
   }
 
   function mountConsoleV2Shell() {
@@ -1056,6 +1125,18 @@
         else if (activeSec?.id === 'view-live') window.renderConsultancyHub?.();
         else if (activeSec?.id === 'view-departments') window.renderDepartmentsView?.();
       });
+      // Fast-populate project selector immediately from /api/projects instead of waiting for /api/brief
+      apiJson('/api/projects').then((res) => {
+        const projects = res.projects || [];
+        if (!projects.length) return;
+        const sig = projects.map((p) => p.id).join(',');
+        if (projSel.dataset.sig === sig) return;
+        const prev = window.__activeProjectId || projSel.value || 'all';
+        projSel.dataset.sig = sig;
+        projSel.innerHTML = '<option value="all">All Projects</option>'
+          + projects.map((p) => `<option value="${esc(p.id)}">${esc(p.name || p.id)}</option>`).join('');
+        projSel.value = projects.some((p) => p.id === prev) ? prev : 'all';
+      }).catch(() => {});
     }
 
     rail.querySelectorAll('.v2-nav-btn').forEach((btn) => { btn.onclick = () => switchView(btn.dataset.view); });

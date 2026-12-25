@@ -218,7 +218,7 @@ function renderHealth() {
   const gMin = Math.min(gq.h5 ?? 100, gq.weekly ?? 100);
   const agyCard = el('div', { class: 'quota-card is-agy' });
   agyCard.appendChild(el('div', { class: 'quota-head' },
-    el('strong', {}, `Antigravity Ultra · Gemini (CTO + ${tel.activeVps || 2} VPs)`),
+    el('strong', {}, `Antigravity Ultra · Gemini (Lead + ${tel.activeVps || 2} Runners)`),
     el('span', { class: `pill ${gMin >= 35 ? 'ok' : 'warn'}` }, gMin >= 35 ? 'Healthy' : 'Running Low'),
   ));
   agyCard.appendChild(el('div', { class: 'muted', style: 'font-size:12px;margin-top:4px' }, `${agy.ctoModel} · ${agy.vpModel} · 5h runs: ${tel.runs5h ?? 0} · 7d runs: ${tel.runs7d ?? 0}`));
@@ -277,7 +277,8 @@ function renderHealth() {
 }
 
 async function refresh() {
-  const _pid = window.__activeProjectId || (typeof localStorage !== 'undefined' && localStorage.getItem('wl-active-project')) || 'default';
+  const _saved = typeof localStorage !== 'undefined' ? localStorage.getItem('wl-user-project-filter') : null;
+  const _pid = window.__activeProjectId || (_saved && _saved !== 'default' ? _saved : 'all');
   const [ov, th, wk] = await Promise.all([api(`/api/overview?projectId=${encodeURIComponent(_pid)}`), api('/api/threads'), api(`/api/workers?projectId=${encodeURIComponent(_pid)}`).catch(() => null)]);
   if (wk) state.workers = wk;
   state.overview = ov;
@@ -378,16 +379,25 @@ window.addEventListener('paste', (e) => {
   }
 });
 
-refresh().catch((err) => {
-  document.getElementById('pulse-sub').textContent = `Offline: ${err.message}`;
-});
-setInterval(() => refresh().catch(() => {}), 30000);
+window.__refreshStudioWorkers = () => refresh().catch(() => {});
+const _isStudioAppViewActive = () => {
+  const s = document.getElementById('view-stories');
+  const h = document.getElementById('view-health');
+  return Boolean(s?.classList.contains('active') || h?.classList.contains('active'));
+};
+if (_isStudioAppViewActive()) {
+  refresh().catch((err) => {
+    const sub = document.getElementById('pulse-sub');
+    if (sub) sub.textContent = `Offline: ${err.message}`;
+  });
+}
+setInterval(() => { if (_isStudioAppViewActive()) refresh().catch(() => {}); }, 30000);
 
 
 const workerBusy = new Set();
 
 async function toggleWorker(id, action, btn) {
-  const _actLabel = enable ? 'ON' : 'OFF';
+  const _actLabel = action === 'start' ? 'ON' : 'OFF';
   if (!window.confirm(`Do you really want to turn ${id} ${_actLabel}?`)) return;
   if (workerBusy.has(id)) return;
   workerBusy.add(id);
@@ -696,7 +706,7 @@ function renderWorkers() {
     logBtn.addEventListener('click', () => openWorkerLog(w.id));
     btns.appendChild(logBtn);
     const btn = el('button', {
-      class: w.enabled ? 'btn-secondary' : 'btn-primary',
+      class: `${w.enabled ? 'btn-secondary' : 'btn-primary'} worker-toggle-btn v2-write-only`,
       type: 'button',
       ...(w.available ? {} : { disabled: 'disabled' }),
     }, w.enabled ? 'Turn Off' : 'Turn On');

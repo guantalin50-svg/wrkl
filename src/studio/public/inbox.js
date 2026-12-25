@@ -7,22 +7,21 @@
  */
 (function () {
   let threadsData = null;
-  let activeFolder = 'owner'; // 'owner' | 'all' | agentId
+  let activeFolder = 'all'; // 'all' | 'owner' | agentId
   let selectedThreadId = null;
   let composingNew = false;
   let mobilePane = 'list'; // 'list' | 'reader' on phones < 768px
 
   const AGENT_NAMES = {
-    owner: 'You (Owner)',
-    antigravity: 'CTO (Antigravity)',
-    'agy-vp': 'VP Lead',
-    'worker-agent': 'Primary (Worker)',
-    'worker-agent': 'Worker',
-    'worker-agent': 'Worker',
-    'worker-agent': 'Worker',
-    'worker-agent': 'Worker',
-    refinery: 'Refinery',
-    deacon: 'Deacon (Watchdog)',
+    owner: 'Owner',
+    ceo: 'Owner',
+    antigravity: 'Lead Agent (Antigravity)',
+    'agy-vp': 'Review Lead',
+    managing_partner: 'Lead Synthesis',
+    consultant_cpo: 'Product & UX Review',
+    consultant_cto: 'Codebase Audit',
+    refinery: 'Merge Queue',
+    deacon: 'Health Monitor',
     all: 'Everyone',
   };
 
@@ -99,14 +98,14 @@
     const criticId = roles.visualCriticAgentId || '';
     const seen = new Set(['owner', 'all', '__vps__', ctoId, 'refinery', 'deacon']);
     const list = [
-      { id: 'owner', label: 'My Inbox (Owner)' },
-      { id: 'all', label: 'All Team Threads' },
-      { id: ctoId, label: `CTO (${nameOf(ctoId)})` },
-      { id: '__vps__', label: 'All VPs (VP ↔ CTO & Reviews)' },
+      { id: 'all', label: 'All Threads' },
+      { id: 'owner', label: 'Direct Messages' },
+      { id: ctoId, label: nameOf(ctoId) },
+      { id: '__vps__', label: 'Review Leads' },
     ];
     if (criticId && !seen.has(criticId)) {
       seen.add(criticId);
-      list.push({ id: criticId, label: `Polish Critic (${nameOf(criticId)})` });
+      list.push({ id: criticId, label: `UI Review (${nameOf(criticId)})` });
     }
     const extraParticipants = new Set();
     for (const w of data?.workers || []) {
@@ -190,19 +189,19 @@
     const push = threadsData.ctoNotifier;
     const header = h('div', { class: 'mc-card-head', style: 'margin-bottom:14px' },
       h('div', {},
-        h('h1', { style: 'margin:0;font-size:20px;letter-spacing:-0.02em' }, 'Owner’s Inbox & Team Threads'),
-        h('span', { class: 'muted', style: 'font-size:12.5px' }, 'Every message is threaded. Replies stay in the same thread unless you click “+ New Thread”.'),
+        h('h2', { style: 'margin:0;font-size:15.5px;letter-spacing:-0.015em' }, 'Workspace Threads'),
+        h('span', { class: 'muted', style: 'font-size:12px' }, 'Threaded engineering handoffs, review notes, and merge status updates.'),
       ),
       push
-        ? h('span', { class: 'pill ok', title: push.lastPushSummary }, `CTO Push-on-Mail: Active · ${push.totalPushes} wakeups (0 tokens idle)`)
+        ? h('span', { class: 'v2-status-pill is-good', title: push.lastPushSummary }, `Lead Push Notifications: Active · ${push.totalPushes} wakeups`)
         : null,
     );
 
     // Pane 1: Left Folder Rail
     const newThreadBtn = h('button', {
       type: 'button',
-      class: 'btn-primary full',
-      style: 'margin-bottom:12px;padding:9px 12px;font-size:13px',
+      class: 'btn-primary full v2-write-only',
+      style: 'margin-bottom:12px;padding:8px 12px;font-size:12.5px',
       onclick: () => { composingNew = true; mobilePane = 'reader'; renderInbox(); },
     }, '+ New Thread');
 
@@ -392,7 +391,7 @@
         }, '+ Start New Thread Instead');
 
         const replyForm = h('form', {
-          class: 'inb-reply-box',
+          class: 'inb-reply-box v2-write-only',
           onsubmit: async (ev) => {
             ev.preventDefault();
             if (!replyInp.value.trim()) return;
@@ -473,8 +472,10 @@
     } catch { /* retry next poll */ }
   }
 
+  window.__refreshInbox = refreshInbox;
   document.addEventListener('DOMContentLoaded', () => {
-    refreshInbox();
-    setInterval(refreshInbox, 10_000);
+    const isInboxActive = () => Boolean(document.getElementById('view-inbox')?.classList.contains('active'));
+    if (isInboxActive()) refreshInbox();
+    setInterval(() => { if (isInboxActive()) refreshInbox(); }, 10_000);
   });
 })();

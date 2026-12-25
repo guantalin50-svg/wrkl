@@ -656,6 +656,23 @@ test('Build 1 & 2 & 3: Bi-Temporal AI Brain, Workloom Meet LiveKit Bridge, Dual-
     });
     const callData = JSON.parse(callCreateRes.result.content[0].text);
     assert.equal(callData.ok, true);
+
+    // Regression: wl_cpo_start & wl_cpo_status work cleanly via MCP (cpoRunner.startFullFlow)
+    const cpoStartRes = await mcpCall('tools/call', {
+      name: 'wl_cpo_start',
+      arguments: { goal: 'Track 2B: Narrow MCP tool onboarding & 1-tap Undo', contextHint: 'Linear precision UX', projectId: 'default' },
+    });
+    assert.ok(!cpoStartRes.result?.isError, `wl_cpo_start failed: ${JSON.stringify(cpoStartRes)}`);
+    const cpoStartData = JSON.parse(cpoStartRes.result.content[0].text);
+    assert.equal(cpoStartData.ok, true);
+    assert.ok(cpoStartData.runId && cpoStartData.runId.startsWith('CPO-'));
+    const cpoStatusRes = await mcpCall('tools/call', {
+      name: 'wl_cpo_status',
+      arguments: { runId: cpoStartData.runId },
+    });
+    const cpoStatusData = JSON.parse(cpoStatusRes.result.content[0].text);
+    assert.equal(cpoStatusData.ok, true);
+    assert.equal(cpoStatusData.run.id, cpoStartData.runId);
     assert.equal(callData.roundtable, true);
     assert.match(callData.studioCallUrl, /#live$/);
 
