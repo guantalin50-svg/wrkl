@@ -197,8 +197,11 @@ function renderHealth() {
     if (!iso) return '';
     try { return new Date(iso).toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }); } catch { return iso; }
   };
+  const WEEKLY_LOW_PCT = 10;
+  const H5_LOW_PCT = 20;
   const renderQuotaBar = (parent, label, pct, resetIso) => {
     if (pct == null) return;
+    const isWeekly = /week/i.test(String(label || ''));
     const row = el('div', { class: 'usage-row', style: 'margin-top:8px' });
     const top = el('div', { style: 'display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:12.5px;flex-wrap:wrap' });
     top.appendChild(el('strong', {}, `${label} window: ${pct}% left`));
@@ -207,7 +210,7 @@ function renderHealth() {
     const bar = el('div', { class: 'bar' });
     const fill = el('span');
     fill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
-    if (pct < 20) fill.style.background = 'var(--warn)';
+    if (isWeekly ? pct <= WEEKLY_LOW_PCT : pct < H5_LOW_PCT) fill.style.background = 'var(--warn)';
     bar.appendChild(fill);
     row.appendChild(bar);
     parent.appendChild(row);
@@ -215,11 +218,11 @@ function renderHealth() {
 
   // 1a. Antigravity Ultra — Gemini Bucket (CTO + VP-1 + VP-2)
   const gq = aq.gemini || {};
-  const gMin = Math.min(gq.h5 ?? 100, gq.weekly ?? 100);
+  const gLow = (gq.h5 != null && gq.h5 < H5_LOW_PCT) || (gq.weekly != null && gq.weekly <= WEEKLY_LOW_PCT);
   const agyCard = el('div', { class: 'quota-card is-agy' });
   agyCard.appendChild(el('div', { class: 'quota-head' },
     el('strong', {}, `Antigravity Ultra · Gemini (Lead + ${tel.activeVps || 2} Runners)`),
-    el('span', { class: `pill ${gMin >= 35 ? 'ok' : 'warn'}` }, gMin >= 35 ? 'Healthy' : 'Running Low'),
+    el('span', { class: `pill ${gLow ? 'warn' : 'ok'}` }, gLow ? 'Running Low' : 'Healthy'),
   ));
   agyCard.appendChild(el('div', { class: 'muted', style: 'font-size:12px;margin-top:4px' }, `${agy.ctoModel} · ${agy.vpModel} · 5h runs: ${tel.runs5h ?? 0} · 7d runs: ${tel.runs7d ?? 0}`));
   renderQuotaBar(agyCard, '5h', gq.h5, gq.h5Reset);
@@ -231,11 +234,11 @@ function renderHealth() {
 
   // 1b. Antigravity Ultra — Claude / GPT Bucket (Sonnet-1 + Sonnet-2)
   const cq = aq.claude || {};
-  const cMin = Math.min(cq.h5 ?? 100, cq.weekly ?? 100);
+  const cLow = (cq.h5 != null && cq.h5 < H5_LOW_PCT) || (cq.weekly != null && cq.weekly <= WEEKLY_LOW_PCT);
   const claudeCard = el('div', { class: 'quota-card is-agy' });
   claudeCard.appendChild(el('div', { class: 'quota-head' },
     el('strong', {}, `Antigravity Ultra · Claude Sonnet 5.5 (${tel.activeSonnet ?? 1} active)`),
-    el('span', { class: `pill ${cMin >= 35 ? 'ok' : 'warn'}` }, cMin >= 35 ? 'Healthy' : 'Running Low'),
+    el('span', { class: `pill ${cLow ? 'warn' : 'ok'}` }, cLow ? 'Running Low' : 'Healthy'),
   ));
   claudeCard.appendChild(el('div', { class: 'muted', style: 'font-size:12px;margin-top:4px' }, 'Separate Claude quota bucket (claude-sonnet-5-5-high)'));
   renderQuotaBar(claudeCard, '5h', cq.h5, cq.h5Reset);
@@ -252,12 +255,13 @@ function renderHealth() {
   } else {
     for (const [name, windows] of entries) {
       const card = el('div', { class: 'quota-card' });
-      const minLeft = Math.min(...windows.map((w) => w.left));
+      const isLow = windows.some((w) => (/week/i.test(String(w.label || '')) ? w.left <= WEEKLY_LOW_PCT : w.left < H5_LOW_PCT));
       card.appendChild(el('div', { class: 'quota-head' },
         el('strong', {}, `Cloud API workers · ${name}`),
-        el('span', { class: `pill ${minLeft >= 40 ? 'ok' : 'warn'}` }, minLeft >= 40 ? 'Healthy' : 'Running Low'),
+        el('span', { class: `pill ${isLow ? 'warn' : 'ok'}` }, isLow ? 'Running Low' : 'Healthy'),
       ));
       for (const w of windows) {
+        const isWeekly = /week/i.test(String(w.label || ''));
         const row = el('div', { class: 'usage-row', style: 'margin-top:8px' });
         const top = el('div', { style: 'display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:12.5px;flex-wrap:wrap' });
         top.appendChild(el('strong', {}, `${w.label} window: ${w.left}% left`));
@@ -266,7 +270,7 @@ function renderHealth() {
         const bar = el('div', { class: 'bar' });
         const fill = el('span');
         fill.style.width = `${Math.max(0, Math.min(100, w.left))}%`;
-        if (w.left < 20) fill.style.background = 'var(--warn)';
+        if (isWeekly ? w.left <= WEEKLY_LOW_PCT : w.left < H5_LOW_PCT) fill.style.background = 'var(--warn)';
         bar.appendChild(fill);
         row.appendChild(bar);
         card.appendChild(row);
