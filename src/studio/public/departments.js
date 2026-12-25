@@ -1,9 +1,24 @@
-/* Product & Design Studio View — Artifacts, Founding Contracts, Google Stitch Artboards & Loop B UX QA */
+/* Product Planning View — Direction A · Linear Precision
+ * - Light-First Surface Ladder (zero hardcoded dark-mode hex leaks)
+ * - Zero window.prompt(): all actions use Apple × Linear Slide-Over Drawers & Modals (`window.wrklUI`)
+ * - Clicking any spec/prototype opens a wide Slide-Over Reader Drawer with formatted Markdown, decision trail, citations & Desktop/Mobile iframe preview
+ */
 (() => {
   const esc = (s) => String(s || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   let activeFilter = 'all';
   let activeLane = 'full_prd_design';
-  let previewViewport = 'desktop';
+
+  const KIND_LABELS = {
+    all: 'All',
+    competitor_dossier: 'Competitor Research',
+    opportunity_tree: 'Opportunity Tree',
+    prd: 'PRDs',
+    design_pack: 'UI Prototypes',
+    asset_manifest: 'Visual Assets',
+    feasibility_report: 'Feasibility',
+    product_qa_report: 'UX QA',
+    release_docs: 'Release Docs',
+  };
 
   async function api(url, opts) {
     const r = await fetch(url, opts);
@@ -13,13 +28,113 @@
   }
 
   function statusPill(status) {
-    const map = {
-      approved: 'background:#0a795026;color:#4ade80;border:1px solid #0a795066',
-      in_review: 'background:#4450be26;color:#93c5fd;border:1px solid #4450be66',
-      changes_requested: 'background:#bf393226;color:#fca5a5;border:1px solid #bf393266',
-      draft: 'background:#ffffff12;color:#cbd5e1;border:1px solid #ffffff22',
-    };
-    return `<span style="padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;${map[status] || map.draft}">${esc(status)}</span>`;
+    const s = String(status || 'draft').toLowerCase();
+    const tone = s === 'approved' ? 'is-good' : s === 'in_review' ? 'is-info' : s === 'changes_requested' ? 'is-bad' : 'is-neutral';
+    return `<span class="v2-status-pill ${tone}"><i class="v2-dot"></i>${esc(s.replace(/_/g, ' '))}</span>`;
+  }
+
+  async function openArtifactDetailDrawer(artifactId) {
+    const res = await api(`/api/artifacts/${encodeURIComponent(artifactId)}`).catch((e) => ({ error: e.message }));
+    const a = res.artifact || res;
+    if (!a || res.error) {
+      window.wrklUI?.toast(res.error || 'Could not load artifact');
+      return;
+    }
+
+    const previewUrl = a.htmlPreviewUrl || (a.hasHtmlPreview ? `/api/artifacts/${encodeURIComponent(a.id)}/preview` : null);
+    const tt = a.thoughtTrail;
+    const thoughtHtml = tt ? `
+      <details open style="border:1px solid var(--v2-line);border-radius:10px;background:var(--v2-sunken);padding:12px 14px">
+        <summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:var(--v2-ink)">Decision &amp; Reasoning Trail${tt.model ? ` · <span class="mono muted">${esc(tt.model)}</span>` : ''}</summary>
+        <div style="margin-top:10px;display:flex;flex-direction:column;gap:8px;font-size:12.5px;color:var(--v2-body)">
+          ${tt.verdict ? `<div><strong>Verdict:</strong> <span class="v2-tag">${esc(String(tt.verdict).toUpperCase())}</span></div>` : ''}
+          ${(tt.optionsConsidered || []).length ? `<div><strong>Options Considered:</strong><ul class="v2-doc-ul" style="margin:4px 0 0">${tt.optionsConsidered.map((o) => `<li>${esc(o)}</li>`).join('')}</ul></div>` : ''}
+          ${(tt.rejectedReasons || []).length ? `<div><strong>Why Alternatives Were Rejected:</strong><ul class="v2-doc-ul" style="margin:4px 0 0">${tt.rejectedReasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''}
+          ${tt.whyChosen ? `<div style="padding:8px 10px;border-radius:7px;background:var(--v2-good-bg);color:var(--v2-good)"><strong>Chosen Direction:</strong> ${esc(tt.whyChosen)}</div>` : ''}
+        </div>
+      </details>` : '';
+
+    const previewHtml = previewUrl ? `
+      <div style="border:1px solid var(--v2-line);border-radius:10px;overflow:hidden;background:var(--v2-sunken)">
+        <div style="padding:9px 12px;border-bottom:1px solid var(--v2-line);display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <strong style="font-size:12.5px">Interactive Prototype Preview</strong>
+          <div style="display:flex;gap:6px">
+            <button class="btn-secondary" id="drw-vp-desk" type="button" style="padding:3px 9px;font-size:11.5px">Desktop</button>
+            <button class="btn-secondary" id="drw-vp-mob" type="button" style="padding:3px 9px;font-size:11.5px">Mobile (390px)</button>
+            <a class="btn-secondary" href="${esc(previewUrl)}" target="_blank" rel="noopener" style="padding:3px 9px;font-size:11.5px;text-decoration:none">New Tab ↗</a>
+          </div>
+        </div>
+        <div style="padding:12px;display:flex;justify-content:center;background:var(--v2-fill)">
+          <iframe id="drw-ab-iframe" src="${esc(previewUrl)}" sandbox="allow-same-origin allow-scripts" style="width:100%;height:460px;border:1px solid var(--v2-line-strong);border-radius:8px;background:#fff"></iframe>
+        </div>
+      </div>` : '';
+
+    const citesHtml = (a.citations || []).length ? `
+      <div>
+        <div class="eyebrow" style="margin-bottom:6px">Citations (${a.citations.length})</div>
+        <div style="display:flex;flex-direction:column;gap:6px">
+          ${a.citations.map((c) => `
+            <div style="padding:8px 10px;border:1px solid var(--v2-line);border-radius:8px;background:var(--v2-sunken);font-size:12px">
+              <strong>${esc(c.source || c.title || 'Source')}</strong>
+              ${c.url ? `<div><a href="${esc(c.url)}" target="_blank" rel="noopener" class="v2-doc-link">${esc(c.url)}</a></div>` : ''}
+              ${c.note ? `<div class="muted" style="margin-top:2px">${esc(c.note)}</div>` : ''}
+            </div>`).join('')}
+        </div>
+      </div>` : '';
+
+    const bodyMarkdown = a.body || a.summary || '';
+    const renderedBody = typeof window.renderExecutiveDoc === 'function'
+      ? window.renderExecutiveDoc(bodyMarkdown)
+      : `<pre class="v2-doc-pre">${esc(bodyMarkdown)}</pre>`;
+
+    const isRo = Boolean(window.WRKL_READ_ONLY);
+    const footerHtml = !isRo ? `
+      ${a.status !== 'approved' ? '<button class="btn-primary" id="drw-art-approve" type="button">Approve</button>' : '<span class="v2-status-pill is-good"><i class="v2-dot"></i>Approved</span>'}
+      <button class="btn-secondary" id="drw-art-revise" type="button">Request Changes</button>
+    ` : (previewUrl ? `<a class="btn-primary" href="${esc(previewUrl)}" target="_blank" rel="noopener" style="text-decoration:none">Open Full Preview ↗</a>` : '');
+
+    window.wrklUI?.openDetailDrawer({
+      eyebrow: `${KIND_LABELS[a.kind] || a.kind} · ${a.id} · v${a.version || 1}`,
+      title: a.title,
+      subtitle: `Status: ${String(a.status || 'draft').replace(/_/g, ' ')} · Lane: ${a.lane || 'standard'}`,
+      bodyHtml: `${previewHtml}${thoughtHtml}${renderedBody}${citesHtml}`,
+      footerHtml,
+      wide: true,
+      onMount: (_el, close) => {
+        document.getElementById('drw-vp-desk')?.addEventListener('click', () => { const f = document.getElementById('drw-ab-iframe'); if (f) f.style.width = '100%'; });
+        document.getElementById('drw-vp-mob')?.addEventListener('click', () => { const f = document.getElementById('drw-ab-iframe'); if (f) f.style.width = '390px'; });
+        document.getElementById('drw-art-approve')?.addEventListener('click', async () => {
+          await api(`/api/artifacts/${encodeURIComponent(a.id)}/approve`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ verdict: 'approve', actor: 'owner', notes: 'Approved in Product Planning' }),
+          });
+          window.wrklUI?.toast(`Approved ${a.id}`);
+          close();
+          renderDepartmentsView();
+        });
+        document.getElementById('drw-art-revise')?.addEventListener('click', () => {
+          close();
+          openReviseDrawer(a.id, a.title);
+        });
+      },
+    });
+  }
+
+  function openReviseDrawer(artifactId, artifactTitle) {
+    window.wrklUI?.openDrawer({
+      title: `Request Changes · ${artifactId}`,
+      subtitle: artifactTitle || '',
+      submitLabel: 'Send Revision Notes',
+      bodyHtml: '<label class="v2-field">Requested Changes<textarea name="notes" required rows="4" class="v2-textarea" placeholder="Describe what should be updated before approval…"></textarea></label>',
+      onSubmit: async (fd) => {
+        await api(`/api/artifacts/${encodeURIComponent(artifactId)}/approve`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ verdict: 'request_changes', actor: 'owner', notes: fd.get('notes') }),
+        });
+        renderDepartmentsView();
+        return `Requested changes on ${artifactId}`;
+      },
+    });
   }
 
   async function renderDepartmentsView() {
@@ -28,77 +143,100 @@
     const projSel = document.getElementById('project-select');
     const pid = projSel && projSel.value && projSel.value !== 'all' ? projSel.value : '';
 
+    // Instant 0ms header paint so the view never flashes blank
+    if (!root.querySelector('.v2-page-head')) {
+      root.innerHTML = `
+        <div class="v2-page-head">
+          <div>
+            <div class="eyebrow">Product Planning</div>
+            <h1>Specs, Research &amp; Prototypes</h1>
+            <p class="v2-lead">Versioned competitor dossiers, PRDs, interactive UI artboards, feasibility checks, and UX QA reports.</p>
+          </div>
+        </div>
+        <div class="v2-section-card"><div style="padding:20px" class="muted">Loading product artifacts…</div></div>
+      `;
+    }
+
     try {
-      const [statusRes, listRes] = await Promise.all([
-        api('/api/departments/status'),
-        api(`/api/artifacts${pid ? `?projectId=${encodeURIComponent(pid)}` : ''}`),
-      ]);
-      const arts = (listRes.artifacts || []).filter((a) => activeFilter === 'all' || a.kind === activeFilter);
+      const listRes = await api(`/api/artifacts${pid ? `?projectId=${encodeURIComponent(pid)}` : ''}`);
+      const statusRes = window.__wrklDeptStatus || {};
+      const allArts = listRes.artifacts || [];
+      const arts = allArts.filter((a) => activeFilter === 'all' || a.kind === activeFilter);
       const bibleOk = Boolean(statusRes.contracts?.productBible);
       const designOk = Boolean(statusRes.contracts?.designSystem);
       const dp = statusRes.designProvider || {};
-      const lp = statusRes.liveProvider || {};
-      const liveDefault = lp.providers?.[lp.defaultProvider] || {};
+      if (!window.__wrklDeptStatus) {
+        api('/api/departments/status').then((st) => {
+          window.__wrklDeptStatus = st;
+          const bEl = document.getElementById('dept-pill-bible');
+          const dEl = document.getElementById('dept-pill-design');
+          const sEl = document.getElementById('dept-pill-stitch');
+          if (bEl && st.contracts?.productBible) bEl.className = 'v2-status-pill is-good';
+          if (dEl && st.contracts?.designSystem) dEl.className = 'v2-status-pill is-good';
+          if (sEl && st.designProvider?.stitch?.configured) sEl.innerHTML = '<i class="v2-dot"></i>Stitch Connected';
+        }).catch(() => {});
+      }
 
       root.innerHTML = `
-        <div class="panel" style="margin-bottom:16px">
-          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
-            <div>
-              <span class="eyebrow">Multi-Department Product Org (80/20 wrkl Core)</span>
-              <h2 style="margin:4px 0 6px">Product, Design &amp; UX QA Studio</h2>
-              <div class="muted" style="font-size:12px">
-                Contracts: <strong>PRODUCT_BIBLE.md</strong> ${bibleOk ? '✓' : '○'} · <strong>DESIGN.md</strong> ${designOk ? '✓' : '○'}
-                &nbsp;|&nbsp; Design: <strong>${esc(dp.activeProvider || 'stitch')}</strong> (${dp.stitch?.configured ? 'Stitch API live' : 'DESIGN.md HTML preview ready'})
-                &nbsp;|&nbsp; Live Room: <strong>${esc(liveDefault.label || lp.defaultProvider || 'openai-realtime')}</strong>
-              </div>
-            </div>
-            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-              <span class="muted" style="font-size:12px">Routing Lane (Owner Choice):</span>
-              <button class="btn-secondary" id="lane-full-btn" style="${activeLane === 'full_prd_design' ? 'border-color:#5866D6;color:#93c5fd' : ''}" type="button">Full PRD + Design Flow</button>
-              <button class="btn-secondary" id="lane-fast-btn" style="${activeLane === 'fast_track' ? 'border-color:#0A7950;color:#4ade80' : ''}" type="button">Fast-Track Mode</button>
-            </div>
+        <div class="v2-page-head">
+          <div>
+            <div class="eyebrow">Product Planning</div>
+            <h1>Specs, Research &amp; Prototypes</h1>
+            <p class="v2-lead">Versioned competitor dossiers, PRDs, interactive UI artboards, feasibility checks, and UX QA reports.</p>
           </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">
-            <button class="btn-primary" id="dept-btn-cpo-flow" type="button" style="background:#6366f1">🚀 Start CPO Full Flow (Research → PRD → Design → CTO Feasibility)</button>
-            <button class="btn-secondary" id="dept-btn-research" type="button">+ Competitor Capture</button>
-            <button class="btn-primary" id="dept-btn-prd" type="button">+ New PRD</button>
-            <button class="btn-primary" id="dept-btn-stitch" type="button">+ Google Stitch Artboard</button>
-            <button class="btn-secondary" id="dept-btn-qa" type="button">Run Loop B Video UX QA</button>
+          <div class="v2-head-actions">
+            <span id="dept-pill-bible" class="v2-status-pill ${bibleOk ? 'is-good' : 'is-neutral'}"><i class="v2-dot"></i>PRODUCT_BIBLE.md</span>
+            <span id="dept-pill-design" class="v2-status-pill ${designOk ? 'is-good' : 'is-neutral'}"><i class="v2-dot"></i>DESIGN.md</span>
+            <span id="dept-pill-stitch" class="v2-status-pill is-info"><i class="v2-dot"></i>${dp.stitch?.configured ? 'Stitch Connected' : 'HTML Prototypes'}</span>
           </div>
-          <div id="dept-action-status" class="muted" style="font-size:12px;margin-top:8px"></div>
         </div>
 
-        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px">
-          ${['all', 'competitor_dossier', 'opportunity_tree', 'prd', 'design_pack', 'asset_manifest', 'feasibility_report', 'product_qa_report', 'release_docs'].map((k) =>
-            `<button class="btn-secondary dept-filter-btn" data-kind="${k}" style="${activeFilter === k ? 'border-color:#5866D6;color:#fff' : ''}" type="button">${k === 'all' ? `All (${(listRes.artifacts || []).length})` : k.replace(/_/g, ' ')}</button>`
-          ).join('')}
+        <div class="v2-write-only" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:16px">
+          <button class="btn-primary" id="dept-btn-cpo-flow" type="button">+ Start Full Planning Flow</button>
+          <button class="btn-secondary" id="dept-btn-research" type="button">+ Competitor Capture</button>
+          <button class="btn-secondary" id="dept-btn-prd" type="button">+ New PRD</button>
+          <button class="btn-secondary" id="dept-btn-stitch" type="button">+ UI Prototype</button>
+          <button class="btn-secondary" id="dept-btn-qa" type="button">Run UX QA</button>
+          <div class="v2-seg" style="margin-left:auto">
+            <button class="v2-seg-btn ${activeLane === 'full_prd_design' ? 'active' : ''}" id="lane-full-btn" type="button">Full Flow</button>
+            <button class="v2-seg-btn ${activeLane === 'fast_track' ? 'active' : ''}" id="lane-fast-btn" type="button">Fast-Track</button>
+          </div>
         </div>
 
-        <div id="dept-artboard-modal" style="display:none;margin-bottom:16px" class="panel"></div>
+        <div class="v2-filter-strip">
+          ${Object.keys(KIND_LABELS).map((k) => {
+            const count = k === 'all' ? allArts.length : allArts.filter((a) => a.kind === k).length;
+            return `<button class="v2-chip dept-filter-btn ${activeFilter === k ? 'active' : ''}" data-kind="${k}" type="button">${esc(KIND_LABELS[k])} <span class="mono" style="opacity:.75;margin-left:3px">${count}</span></button>`;
+          }).join('')}
+        </div>
 
-        <div class="card-grid">
-          ${arts.length ? arts.map((a) => `
-            <div class="mini-card" style="display:flex;flex-direction:column;gap:8px">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-                <span style="font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:#93c5fd">${esc(a.kind.replace(/_/g, ' '))} · ${esc(a.id)}</span>
-                ${statusPill(a.status)}
+        <div class="v2-section-card">
+          <div class="v2-section-card-head">
+            <h2>${esc(KIND_LABELS[activeFilter] || 'Artifacts')} (${arts.length})</h2>
+            <span class="muted" style="font-size:12px">Click any item to inspect full details &amp; interactive previews</span>
+          </div>
+          <div class="v2-list">
+            ${arts.length ? arts.map((a) => `
+              <div class="v2-list-row dept-art-row" data-id="${esc(a.id)}" role="button" tabindex="0">
+                <span class="v2-list-id">${esc(a.id)}</span>
+                <div class="v2-list-main">
+                  <div class="v2-list-title">${esc(a.title)}</div>
+                  <div class="v2-list-meta">
+                    ${esc(KIND_LABELS[a.kind] || a.kind)} · v${a.version || 1}
+                    ${a.citationsCount ? ` · ${a.citationsCount} citations` : ''}
+                    ${a.summary ? ` · ${esc(a.summary.slice(0, 90))}` : ''}
+                  </div>
+                </div>
+                <div class="v2-list-right">
+                  ${a.hasHtmlPreview ? `<span class="v2-tag">Preview</span>` : ''}
+                  ${statusPill(a.status)}
+                  <span class="muted">→</span>
+                </div>
               </div>
-              <strong style="font-size:14px">${esc(a.title)}</strong>
-              <div class="muted" style="font-size:12px;line-height:1.4">${esc(a.summary || '(No summary)')}</div>
-              <div class="muted" style="font-size:11px">
-                v${a.version} · lane: <code>${esc(a.lane)}</code> · citations: ${a.citationsCount} · media: ${a.mediaCount}
-              </div>
-              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:auto">
-                ${a.hasHtmlPreview ? `<button class="btn-secondary dept-preview-btn" data-id="${esc(a.id)}" data-url="${esc(a.htmlPreviewUrl)}" type="button" style="padding:4px 9px;font-size:12px">Preview Artboard</button>` : ''}
-                ${a.status !== 'approved' ? `<button class="btn-primary dept-approve-btn" data-id="${esc(a.id)}" type="button" style="padding:4px 9px;font-size:12px">Approve</button>` : ''}
-                <button class="btn-secondary dept-revise-btn" data-id="${esc(a.id)}" type="button" style="padding:4px 9px;font-size:12px">Request Changes</button>
-              </div>
-            </div>
-          `).join('') : '<div class="muted" style="padding:18px">No artifacts in this filter yet. Use the buttons above, a <code>/wrkl-product</code> / <code>/wrkl-design</code> skill, or the Live Room to create your first Dossier, PRD, or Stitch Artboard.</div>'}
+            `).join('') : '<div style="padding:24px" class="muted">No items in this category yet.</div>'}
+          </div>
         </div>
       `;
-
-      const setMsg = (m) => { const el = document.getElementById('dept-action-status'); if (el) el.textContent = m; };
 
       document.getElementById('lane-full-btn')?.addEventListener('click', () => { activeLane = 'full_prd_design'; renderDepartmentsView(); });
       document.getElementById('lane-fast-btn')?.addEventListener('click', () => { activeLane = 'fast_track'; renderDepartmentsView(); });
@@ -107,142 +245,103 @@
         b.addEventListener('click', () => { activeFilter = b.dataset.kind; renderDepartmentsView(); });
       });
 
-      document.getElementById('dept-btn-cpo-flow')?.addEventListener('click', async () => {
-        const goal = window.prompt('What initiative should the CPO run Full Flow for?');
-        if (!goal) return;
-        const designBar = window.prompt('Design / quality bar (optional, e.g. Stripe + Apple + Google AI Studio):') || '';
-        setMsg('Launched autonomous CPO Full Flow (Dept 1A Searlo Research → Dept 1B CPO PRD → Dept 2 Design → Dept 3 CTO Feasibility)…');
-        try {
-          const r = await api('/api/cpo/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ projectId: pid || undefined, goal, designBar }) });
-          setMsg(`CPO Run ${r.run.id} started! Refresh in ~60s to read the full Thought Process, Artboards & CTO Feasibility Report.`);
-        } catch (e) { setMsg(`Error: ${e.message}`); }
+      root.querySelectorAll('.dept-art-row').forEach((row) => {
+        row.addEventListener('click', () => openArtifactDetailDrawer(row.dataset.id));
+        row.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openArtifactDetailDrawer(row.dataset.id); } });
       });
 
-      document.getElementById('dept-btn-research')?.addEventListener('click', async () => {
-        const topic = window.prompt('Research topic (e.g. CRM Import Flows):');
-        if (!topic) return;
-        const urls = window.prompt('Public competitor URLs (comma-separated, e.g. https://linear.app, https://attio.com):');
-        if (!urls) return;
-        setMsg('Capturing live competitor pages…');
-        try {
-          const r = await api('/api/research/capture', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ topic, urls, lane: activeLane, projectId: pid || undefined }) });
-          setMsg(`Saved ${r.artifact.id} (${r.capture.citations.length} live citations).`);
-          renderDepartmentsView();
-        } catch (e) { setMsg(`Error: ${e.message}`); }
-      });
+      document.getElementById('dept-btn-cpo-flow')?.addEventListener('click', () => window.wrklOpenDrawer?.('cpo-flow'));
 
-      document.getElementById('dept-btn-prd')?.addEventListener('click', async () => {
-        const title = window.prompt('PRD Title:');
-        if (!title) return;
-        const summary = window.prompt('Problem & Customer Outcome (1-2 sentences):') || '';
-        setMsg('Creating PRD artifact…');
-        try {
-          const r = await api('/api/artifacts', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              projectId: pid || undefined,
-              kind: 'prd',
-              title,
-              lane: activeLane,
-              summary,
-              body: `# PRD: ${title}\n\n## Customer Outcome & Psychology\n${summary}\n\n## EARS Acceptance Criteria\n- WHEN a non-technical user opens this flow, THE SYSTEM SHALL make the next step obvious within 3 seconds.\n- IF a user double-clicks submit, THE SYSTEM SHALL execute the action once.\n\n## Scope Cuts (CPO Skeptic Pass)\n- (Fill in via /wrkl-product skill or Live Room)\n`,
-            }),
-          });
-          setMsg(`Created ${r.artifact.id}.`);
-          renderDepartmentsView();
-        } catch (e) { setMsg(`Error: ${e.message}`); }
-      });
-
-      document.getElementById('dept-btn-stitch')?.addEventListener('click', async () => {
-        const title = window.prompt('Screen / Artboard Title:');
-        if (!title) return;
-        const prompt = window.prompt('Describe the UI layout, states, and customer flow:') || '';
-        setMsg('Generating DESIGN.md-bound artboard (Google Stitch MCP)…');
-        try {
-          const r = await api('/api/design/artboard', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ projectId: pid || undefined, title, prompt, lane: activeLane }),
-          });
-          setMsg(`Created ${r.artifact.id} via ${r.generation.provider}.`);
-          renderDepartmentsView();
-        } catch (e) { setMsg(`Error: ${e.message}`); }
-      });
-
-      document.getElementById('dept-btn-qa')?.addEventListener('click', async () => {
-        const targetUrl = window.prompt('Target URL to evaluate with Loop B Playwright Video UX QA (e.g. http://127.0.0.1:3100/log-in):');
-        if (!targetUrl) return;
-        setMsg('Running Loop B Playwright Desktop + Mobile UX QA & Release Docs…');
-        try {
-          const r = await api('/api/qa/evaluate', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ projectId: pid || undefined, targetUrl, generateReleaseDocs: true }),
-          });
-          setMsg(`Loop B QA complete: ${r.score}/100 (${r.verdict.toUpperCase()}) · ${r.findings.length} finding(s).`);
-          renderDepartmentsView();
-        } catch (e) { setMsg(`Error: ${e.message}`); }
-      });
-
-      root.querySelectorAll('.dept-preview-btn').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const modal = document.getElementById('dept-artboard-modal');
-          if (!modal) return;
-          const url = btn.dataset.url;
-          const w = previewViewport === 'mobile' ? '390px' : '100%';
-          modal.style.display = 'block';
-          modal.innerHTML = `
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap">
-              <strong>Interactive Artboard Preview · ${esc(btn.dataset.id)}</strong>
-              <div style="display:flex;gap:6px">
-                <button class="btn-secondary" id="ab-vp-desk" type="button" style="padding:3px 9px;font-size:12px">Desktop</button>
-                <button class="btn-secondary" id="ab-vp-mob" type="button" style="padding:3px 9px;font-size:12px">Mobile (390px)</button>
-                <button class="btn-secondary" id="ab-vp-close" type="button" style="padding:3px 9px;font-size:12px">Close</button>
-              </div>
-            </div>
-            <div style="display:flex;justify-content:center;background:#0b0d12;padding:12px;border-radius:10px">
-              <iframe id="ab-iframe" src="${esc(url)}" sandbox="allow-same-origin allow-scripts" style="width:${w};height:520px;border:1px solid #ffffff22;border-radius:8px;background:#fff"></iframe>
-            </div>
-          `;
-          document.getElementById('ab-vp-desk')?.addEventListener('click', () => { previewViewport = 'desktop'; const f = document.getElementById('ab-iframe'); if (f) f.style.width = '100%'; });
-          document.getElementById('ab-vp-mob')?.addEventListener('click', () => { previewViewport = 'mobile'; const f = document.getElementById('ab-iframe'); if (f) f.style.width = '390px'; });
-          document.getElementById('ab-vp-close')?.addEventListener('click', () => { modal.style.display = 'none'; });
+      document.getElementById('dept-btn-research')?.addEventListener('click', () => {
+        window.wrklUI?.openDrawer({
+          title: 'Capture Competitor Research',
+          subtitle: 'Fetches public competitor URLs and stores a grounded research dossier.',
+          submitLabel: 'Capture Research',
+          bodyHtml: `
+            <label class="v2-field">Topic<input name="topic" required class="v2-input" placeholder="e.g. Onboarding & Import Flows" /></label>
+            <label class="v2-field">Public URLs (comma-separated)<input name="urls" required class="v2-input" placeholder="https://linear.app, https://attio.com" /></label>
+          `,
+          onSubmit: async (fd) => {
+            const r = await api('/api/research/capture', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ topic: fd.get('topic'), urls: fd.get('urls'), lane: activeLane, projectId: pid || undefined }),
+            });
+            renderDepartmentsView();
+            return `Saved ${r.artifact.id}`;
+          },
         });
       });
 
-      root.querySelectorAll('.dept-approve-btn').forEach((btn) => {
-        btn.addEventListener('click', async () => {
-          const notes = window.prompt('Approval note (optional):') ?? '';
-          await api(`/api/artifacts/${encodeURIComponent(btn.dataset.id)}/approve`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ verdict: 'approve', actor: 'owner', notes }),
-          });
-          renderDepartmentsView();
+      document.getElementById('dept-btn-prd')?.addEventListener('click', () => {
+        window.wrklUI?.openDrawer({
+          title: 'Create Product Requirements Document (PRD)',
+          subtitle: 'Creates a structured EARS PRD linked to the current project.',
+          submitLabel: 'Create PRD',
+          bodyHtml: `
+            <label class="v2-field">PRD Title<input name="title" required class="v2-input" placeholder="e.g. Unified Import Wizard" /></label>
+            <label class="v2-field">Customer Outcome (1–2 sentences)<textarea name="summary" required rows="3" class="v2-textarea"></textarea></label>
+          `,
+          onSubmit: async (fd) => {
+            const title = fd.get('title');
+            const summary = fd.get('summary');
+            const r = await api('/api/artifacts', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                projectId: pid || undefined,
+                kind: 'prd',
+                title,
+                lane: activeLane,
+                summary,
+                body: `# PRD: ${title}\n\n## Customer Outcome\n${summary}\n\n## EARS Acceptance Criteria\n- WHEN a user opens this flow, THE SYSTEM SHALL make the next step clear within 3 seconds.\n- IF a user submits twice, THE SYSTEM SHALL execute the operation once.\n`,
+              }),
+            });
+            renderDepartmentsView();
+            return `Created ${r.artifact.id}`;
+          },
         });
       });
 
-      root.querySelectorAll('.dept-revise-btn').forEach((btn) => {
-        btn.addEventListener('click', async () => {
-          const notes = window.prompt('What changes do you want?');
-          if (!notes) return;
-          await api(`/api/artifacts/${encodeURIComponent(btn.dataset.id)}/approve`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ verdict: 'request_changes', actor: 'owner', notes }),
-          });
-          renderDepartmentsView();
+      document.getElementById('dept-btn-stitch')?.addEventListener('click', () => {
+        window.wrklUI?.openDrawer({
+          title: 'Generate Interactive UI Prototype',
+          subtitle: 'Generates a DESIGN.md-grounded interactive HTML artboard.',
+          submitLabel: 'Generate Prototype',
+          bodyHtml: `
+            <label class="v2-field">Screen / Prototype Title<input name="title" required class="v2-input" placeholder="e.g. Settings & Quotas Screen" /></label>
+            <label class="v2-field">Layout &amp; Flow Brief<textarea name="prompt" required rows="4" class="v2-textarea" placeholder="Describe states, hierarchy, and interactions…"></textarea></label>
+          `,
+          onSubmit: async (fd) => {
+            const r = await api('/api/design/artboard', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ projectId: pid || undefined, title: fd.get('title'), prompt: fd.get('prompt'), lane: activeLane }),
+            });
+            renderDepartmentsView();
+            return `Created ${r.artifact.id}`;
+          },
+        });
+      });
+
+      document.getElementById('dept-btn-qa')?.addEventListener('click', () => {
+        window.wrklUI?.openDrawer({
+          title: 'Run Automated UX QA',
+          subtitle: 'Evaluates Desktop + Mobile screenshots and drafts release notes.',
+          submitLabel: 'Run UX QA',
+          bodyHtml: '<label class="v2-field">Target URL<input name="targetUrl" required class="v2-input" placeholder="http://127.0.0.1:3100/log-in" /></label>',
+          onSubmit: async (fd) => {
+            const r = await api('/api/qa/evaluate', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ projectId: pid || undefined, targetUrl: fd.get('targetUrl'), generateReleaseDocs: true }),
+            });
+            renderDepartmentsView();
+            return `UX QA ${r.score}/100 (${r.verdict})`;
+          },
         });
       });
     } catch (err) {
-      root.innerHTML = `<div class="panel"><strong style="color:#fca5a5">Failed to load Product &amp; Design view:</strong> ${esc(err.message)}</div>`;
+      root.innerHTML = `<div class="panel" style="padding:18px;color:var(--v2-bad)">Failed to load Product Planning: ${esc(err.message)}</div>`;
     }
   }
 
+  window.openArtifactDetailDrawer = openArtifactDetailDrawer;
   window.renderDepartmentsView = renderDepartmentsView;
-  document.addEventListener('click', (e) => {
-    const tab = e.target.closest?.('[data-view="departments"]');
-    if (tab) setTimeout(renderDepartmentsView, 40);
-  });
 })();

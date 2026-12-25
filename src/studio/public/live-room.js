@@ -336,20 +336,19 @@
     root.innerHTML = `
       <div class="v2-page-head">
         <div>
-          <div class="eyebrow">${isSandbox ? 'WORKLOOM MEET CONTROL PANE · PRIVATE SANDBOX' : 'WORKLOOM MEET CONTROL PANE · ACTIVE TEAM'}</div>
-          <h1>${isSandbox ? 'Executive Workloom Meet &amp; Roundtable' : 'Active Team Workloom Meet'}</h1>
-          <p class="v2-lead">Studio stays your clean Control Pane while the live voice/video call happens inside <strong>Workloom Meet</strong> — with separate participant tiles, self-muting, live transcripts, Polls, Q&amp;A, PDF sharing, and Breakout Rooms.</p>
+          <div class="eyebrow">${isSandbox ? 'Live Sessions · Isolated Drafts' : 'Live Sessions · Active Workspace'}</div>
+          <h1>${isSandbox ? 'Live Review Sessions' : 'Live Workspace Session'}</h1>
+          <p class="v2-lead">Launch a live voice and screen-share review session in <strong>Workloom Meet</strong> with shared documents, transcripts, and notes.</p>
         </div>
         <div class="v2-head-actions">
-          <button class="btn-secondary v2-back-home" type="button">${SVG.back}Back to Home</button>
-          <span class="v2-status-pill is-good" id="live-lk-badge"><i class="v2-dot"></i>Workloom Meet LiveKit Ready</span>
+          <span class="v2-status-pill is-good" id="live-lk-badge"><i class="v2-dot"></i>LiveKit Ready</span>
         </div>
       </div>
 
-      <div class="v2-tabs" role="tablist" aria-label="Consult workspace">
-        <button class="v2-tab selected" data-consult-tab="call" type="button">Live Advisory Call</button>
-        <button class="v2-tab" data-consult-tab="cases" type="button">Consulting Cases (MBB)</button>
-        <button class="v2-tab" data-consult-tab="models" type="button">Firm Roster &amp; Models</button>
+      <div class="v2-tabs" role="tablist" aria-label="Reports workspace">
+        <button class="v2-tab" data-consult-tab="cases" type="button">Reports &amp; Audits</button>
+        <button class="v2-tab" data-consult-tab="models" type="button">Model Routing</button>
+        <button class="v2-tab selected" data-consult-tab="call" type="button">Live Sessions</button>
       </div>
 
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap">

@@ -300,17 +300,26 @@
             provSel,
             h('button', {
               type: 'button',
-              class: 'btn-ghost',
+              class: 'btn-ghost v2-write-only',
               style: 'padding:3px 9px;font-size:11.5px',
-              onclick: async () => {
-                const nextCto = window.prompt('Active CTO Agent ID (e.g. antigravity, claude-code, opencode):', ctoId);
-                if (!nextCto || !nextCto.trim() || nextCto.trim() === ctoId) return;
-                await updateFleet(
-                  { roles: { ctoAgentId: nextCto.trim() } },
-                  { title: `Rebind CTO to ${nextCto.trim()}?`, detail: 'All VP escalations and WAVE_COMPLETE Push-on-Mail events will route to this agent ID.', confirmText: 'Rebind CTO' },
-                );
+              onclick: () => {
+                window.wrklUI?.openDrawer({
+                  title: 'Configure Lead Agent Routing',
+                  subtitle: 'All escalations and wave completion notifications route to this agent ID.',
+                  submitLabel: 'Update Lead Agent',
+                  bodyHtml: `<label class="v2-field">Lead Agent ID<input name="agentId" required class="v2-input" value="${ctoId.replace(/"/g, '&quot;')}" placeholder="e.g. antigravity, claude-code, opencode" /></label>`,
+                  onSubmit: async (fd) => {
+                    const nextId = String(fd.get('agentId') || '').trim();
+                    if (!nextId || nextId === ctoId) return 'No change';
+                    await updateFleet(
+                      { roles: { ctoAgentId: nextId } },
+                      { title: `Route escalations to ${nextId}?`, detail: 'Escalations and wave completion notifications will route to this agent ID.', confirmText: 'Update' },
+                    );
+                    return `Routed to ${nextId}`;
+                  },
+                });
               },
-            }, `CTO: ${ctoId}`),
+            }, `Lead: ${ctoId}`),
           );
         })(),
       );
@@ -327,31 +336,44 @@
 
     const editBtn = h('button', {
       type: 'button',
-      class: 'btn-secondary',
+      class: 'btn-secondary v2-write-only',
       style: 'padding:4px 10px;font-size:12px',
-      onclick: async () => {
-        const thesis = window.prompt('Project Thesis (core problem & why):', ch.thesis || '');
-        if (thesis === null) return;
-        const goal = window.prompt('End-Product Goal (what done looks like):', ch.goal || '');
-        if (goal === null) return;
-        const plan = window.prompt('Plan & Locked Decisions:', ch.plan || '');
-        if (plan === null) return;
-        const nonGoals = window.prompt('Explicit Non-Goals (drift guardrails):', ch.nonGoals || '');
-        if (nonGoals === null) return;
-        await reqJson(`/api/projects/${encodeURIComponent(proj.id)}/charter`, {
-          method: 'POST',
-          body: JSON.stringify({ thesis, goal, plan, nonGoals, updatedBy: 'owner' }),
+      onclick: () => {
+        const escAttr = (v) => String(v || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+        window.wrklUI?.openDrawer({
+          title: hasContent ? 'Edit Project Brief' : 'Write Project Brief',
+          subtitle: 'Shared problem statement, goal, locked decisions, and non-goals for engineering waves.',
+          submitLabel: 'Save Project Brief',
+          bodyHtml: `
+            <label class="v2-field">Thesis &amp; Problem<textarea name="thesis" rows="3" class="v2-textarea">${escAttr(ch.thesis)}</textarea></label>
+            <label class="v2-field">End-Product Goal<textarea name="goal" rows="3" class="v2-textarea">${escAttr(ch.goal)}</textarea></label>
+            <label class="v2-field">Plan &amp; Locked Decisions<textarea name="plan" rows="3" class="v2-textarea">${escAttr(ch.plan)}</textarea></label>
+            <label class="v2-field">Explicit Non-Goals<textarea name="nonGoals" rows="2" class="v2-textarea">${escAttr(ch.nonGoals)}</textarea></label>
+          `,
+          onSubmit: async (fd) => {
+            await reqJson(`/api/projects/${encodeURIComponent(proj.id)}/charter`, {
+              method: 'POST',
+              body: JSON.stringify({
+                thesis: fd.get('thesis'),
+                goal: fd.get('goal'),
+                plan: fd.get('plan'),
+                nonGoals: fd.get('nonGoals'),
+                updatedBy: 'owner',
+              }),
+            });
+            await refreshBrief(true);
+            return 'Project brief saved';
+          },
         });
-        await refreshBrief(true);
       },
-    }, hasContent ? 'Edit Charter' : '+ Write Charter');
+    }, hasContent ? 'Edit Brief' : '+ Write Brief');
 
     const grid = h('div', { class: 'health-kv-grid', style: 'margin-top:8px' });
     const sections = [
-      ['Thesis & Problem', ch.thesis || 'CTO has not recorded the project thesis yet (call wl_project_charter_update).'],
+      ['Thesis & Problem', ch.thesis || 'No project thesis recorded yet.'],
       ['End-Product Vision', ch.goal || 'Not set yet.'],
       ['Plan & Decisions', ch.plan || 'Not set yet.'],
-      ['Out of Scope (Drift Guardrails)', ch.nonGoals || 'Not set yet.'],
+      ['Out of Scope (Guardrails)', ch.nonGoals || 'Not set yet.'],
     ];
     for (const [k, v] of sections) {
       grid.appendChild(
@@ -1161,22 +1183,26 @@
     }
     const newProjBtn = document.getElementById('new-project-btn');
     if (newProjBtn) {
-      newProjBtn.addEventListener('click', async () => {
-        const name = window.prompt('New Project Name (e.g. Growth Engine, Mobile App):');
-        if (!name || !name.trim()) return;
-        const paths = window.prompt('Allowed repo paths (comma-separated, non-overlapping, e.g. app-packages/billing/, apps/mobile/):', '');
-        try {
-          const res = await reqJson('/api/projects', {
-            method: 'POST',
-            body: JSON.stringify({ name: name.trim(), allowedPaths: paths || '' }),
-          });
-          window.__activeProjectId = res.project.id;
-          await refreshBrief(true);
-          if (typeof window.__refreshStudioWorkers === 'function') window.__refreshStudioWorkers();
-          window.alert(`Created project "${res.project.name}" with its own isolated VP (${res.project.vpAgentId}) and branch (${res.project.integrationBranch}).`);
-        } catch (err) {
-          window.alert(`Could not create project: ${err.message}`);
-        }
+      newProjBtn.addEventListener('click', () => {
+        window.wrklUI?.openDrawer({
+          title: 'Create Project Workspace',
+          subtitle: 'Isolate reports, product specs, and engineering tasks under a dedicated project.',
+          submitLabel: 'Create Project',
+          bodyHtml: `
+            <label class="v2-field">Project Name<input name="name" required class="v2-input" placeholder="e.g. Growth Engine, Mobile App" /></label>
+            <label class="v2-field">Allowed Repo Paths (comma-separated)<input name="paths" class="v2-input" placeholder="e.g. app-packages/billing/, apps/mobile/" /></label>
+          `,
+          onSubmit: async (fd) => {
+            const res = await reqJson('/api/projects', {
+              method: 'POST',
+              body: JSON.stringify({ name: String(fd.get('name') || '').trim(), allowedPaths: String(fd.get('paths') || '') }),
+            });
+            window.__activeProjectId = res.project.id;
+            await refreshBrief(true);
+            if (typeof window.__refreshStudioWorkers === 'function') window.__refreshStudioWorkers();
+            return `Created project "${res.project.name}"`;
+          },
+        });
       });
     }
     const bd = document.getElementById('mc-drawer-backdrop');
