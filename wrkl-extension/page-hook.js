@@ -1,6 +1,6 @@
 /* wrkl Capture Extension — MAIN-World Telemetry & React Fiber Hook
  * Runs at document_start in the real page JS world so it can inspect React Fiber (__reactFiber$),
- * intercept console.error/warn, window.onerror, unhandledrejection, and window.fetch / XHR cleanly.
+ * intercept console.error/warn, window.onerror, unhandledrejection, window.fetch, and XMLHttpRequest cleanly.
  */
 (() => {
   if (window.__WRKL_PAGE_HOOK) return;
@@ -35,6 +35,7 @@
     pushCap(consoleLogs, { at: new Date().toISOString(), level: 'unhandledrejection', message: redact(r?.message || String(r || 'Unhandled rejection'), 800), stack: redact(r?.stack || '', 1200) }, 50);
   });
 
+  // Intercept window.fetch
   const origFetch = window.fetch;
   if (typeof origFetch === 'function') {
     window.fetch = async function (input, init) {
@@ -49,6 +50,7 @@
         }
         pushCap(networkLogs, {
           at: new Date().toISOString(),
+          transport: 'fetch',
           method,
           url: redact(url, 500),
           status: res.status,
@@ -61,6 +63,7 @@
       } catch (err) {
         pushCap(networkLogs, {
           at: new Date().toISOString(),
+          transport: 'fetch',
           method,
           url: redact(url, 500),
           status: 0,
@@ -70,6 +73,42 @@
         }, 40);
         throw err;
       }
+    };
+  }
+
+  // Intercept XMLHttpRequest (Axios / legacy XHR clients)
+  if (typeof XMLHttpRequest !== 'undefined' && XMLHttpRequest.prototype) {
+    const origOpen = XMLHttpRequest.prototype.open;
+    const origSend = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open = function (method, url) {
+      this.__wrklMeta = { method: String(method || 'GET').toUpperCase(), url: String(url || '') };
+      return origOpen.apply(this, arguments);
+    };
+    XMLHttpRequest.prototype.send = function (body) {
+      const meta = this.__wrklMeta || { method: 'GET', url: '' };
+      const t0 = performance.now();
+      const reqSnippet = typeof body === 'string' && !REDACT.test(body) ? redact(body, 500) : null;
+      const record = () => {
+        const status = Number(this.status || 0);
+        const ok = status >= 200 && status < 400;
+        let resSnippet = null;
+        if (!ok) {
+          try { resSnippet = redact(typeof this.responseText === 'string' ? this.responseText : '', 900); } catch {}
+        }
+        pushCap(networkLogs, {
+          at: new Date().toISOString(),
+          transport: 'xhr',
+          method: meta.method,
+          url: redact(meta.url, 500),
+          status,
+          ok,
+          durationMs: Math.round(performance.now() - t0),
+          requestSnippet: reqSnippet,
+          responseSnippet: resSnippet,
+        }, 40);
+      };
+      this.addEventListener('loadend', record, { once: true });
+      return origSend.apply(this, arguments);
     };
   }
 

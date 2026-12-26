@@ -1,6 +1,7 @@
 /* wrkl Capture Extension — Background Service Worker
+ * - Auto-injects into already-open http/https tabs on install/reload (so reload never breaks active tabs)
  * - Captures pixel-accurate native Retina PNG screenshots via chrome.tabs.captureVisibleTab
- * - Proxies Studio API calls from the extension worker (bypasses strict target-site CSP cleanly!)
+ * - Proxies Studio API calls from the extension worker (bypasses strict target-site CSP cleanly)
  */
 const DEFAULT_STUDIO = 'http://127.0.0.1:4310';
 
@@ -9,26 +10,51 @@ async function getStudioUrl() {
   return String(res.studioUrl || DEFAULT_STUDIO).replace(/\/+$/, '');
 }
 
-async function ensureInjected(tabId) {
+function isInjectableUrl(url = '') {
+  return /^https?:\/\//i.test(String(url));
+}
+
+async function injectTab(tabId) {
   try {
-    await chrome.tabs.sendMessage(tabId, { type: 'PING' });
-    return true;
-  } catch {
+    // MAIN-world telemetry hook (non-fatal if a restricted frame rejects it)
     try {
       await chrome.scripting.executeScript({ target: { tabId }, files: ['page-hook.js'], world: 'MAIN' });
-      await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
-      return true;
-    } catch {
-      return false;
-    }
+    } catch {}
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Script injection blocked on this tab.' };
   }
 }
+
+async function ensureInjected(tabId) {
+  try {
+    const res = await chrome.tabs.sendMessage(tabId, { type: 'PING' });
+    if (res?.ok) return { ok: true };
+  } catch {}
+  return injectTab(tabId);
+}
+
+async function reinjectAllOpenTabs() {
+  try {
+    const tabs = await chrome.tabs.query({});
+    for (const tab of tabs) {
+      if (tab.id && isInjectableUrl(tab.url)) {
+        await injectTab(tab.id);
+      }
+    }
+  } catch {}
+}
+
+chrome.runtime.onInstalled?.addListener(() => { reinjectAllOpenTabs(); });
+chrome.runtime.onStartup?.addListener(() => { reinjectAllOpenTabs(); });
 
 chrome.commands?.onCommand?.addListener(async (command) => {
   if (command !== 'start-pin') return;
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (!tab?.id) return;
-  if (await ensureInjected(tab.id)) {
+  if (!tab?.id || !isInjectableUrl(tab.url)) return;
+  const inj = await ensureInjected(tab.id);
+  if (inj.ok) {
     chrome.tabs.sendMessage(tab.id, { type: 'START_PIN' }).catch(() => {});
   }
 });
@@ -38,13 +64,19 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     const base = await getStudioUrl();
 
     if (msg.type === 'SEND_TO_TAB') {
-      const ok = await ensureInjected(msg.tabId);
-      if (!ok) return sendResponse({ ok: false, error: 'Cannot attach to this Chrome system page (open a regular http/https tab).' });
+      const tab = await chrome.tabs.get(msg.tabId).catch(() => null);
+      if (!tab || !isInjectableUrl(tab.url)) {
+        return sendResponse({ ok: false, error: 'Cannot attach to a Chrome system page — switch to a regular website tab (http/https).' });
+      }
+      const inj = await ensureInjected(msg.tabId);
+      if (!inj.ok) {
+        return sendResponse({ ok: false, error: inj.error || 'Could not inject capture overlay into this tab.' });
+      }
       try {
         const res = await chrome.tabs.sendMessage(msg.tabId, msg.payload);
         return sendResponse({ ok: true, res });
       } catch (err) {
-        return sendResponse({ ok: false, error: err?.message || 'Could not reach tab' });
+        return sendResponse({ ok: false, error: err?.message || 'Could not reach tab content script.' });
       }
     }
 

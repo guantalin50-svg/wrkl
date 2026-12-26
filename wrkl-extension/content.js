@@ -1,17 +1,30 @@
-/* wrkl Capture Extension — Shadow DOM Overlay + Annotated Retina Screenshot + Live 2-Way Pins */
+/* wrkl Capture Extension — Shadow DOM Overlay + Annotated Retina Screenshot + Live 2-Way Pins
+ * Reload-safe: tears down any previous invalidated instance via CustomEvent('wrkl-ext-teardown'),
+ * wraps every chrome.runtime.sendMessage call safely, and guarantees overlay/cursor recovery.
+ */
 (() => {
-  if (window.__WRKL_EXT_CONTENT) return;
-  window.__WRKL_EXT_CONTENT = true;
+  const INSTANCE_ID = `wrkl_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+  // Tear down any older instance (including invalidated worlds after clicking Reload in chrome://extensions)
+  try { window.dispatchEvent(new CustomEvent('wrkl-ext-teardown', { detail: { next: INSTANCE_ID } })); } catch {}
+  document.querySelectorAll('#wrkl-ext-host, #wrkl-ext-cursor-style').forEach((n) => n.remove());
 
   const host = document.createElement('div');
   host.id = 'wrkl-ext-host';
-  host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483646';
+  host.dataset.instance = INSTANCE_ID;
+  host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647';
   const shadow = host.attachShadow({ mode: 'open' });
 
   shadow.innerHTML = `
     <style>
       * { box-sizing: border-box; font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; }
-      .dock { position: fixed; right: 16px; bottom: 16px; pointer-events: auto; display: none; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 12px; background: rgba(17,24,39,0.93); color: #F9FAFB; border: 1px solid rgba(255,255,255,0.14); box-shadow: 0 18px 42px rgba(0,0,0,0.3); backdrop-filter: blur(10px); }
+      .hud { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); pointer-events: auto; display: none; align-items: center; gap: 10px; padding: 8px 14px; border-radius: 999px; background: rgba(17,24,39,0.95); color: #F9FAFB; border: 1px solid rgba(255,255,255,0.18); box-shadow: 0 14px 36px rgba(0,0,0,0.34); backdrop-filter: blur(10px); font-size: 12.5px; font-weight: 600; }
+      .hud.visible { display: flex; }
+      .hud-dot { width: 8px; height: 8px; border-radius: 99px; background: #EF4444; box-shadow: 0 0 0 3px rgba(239,68,68,0.28); }
+      .hud kbd { font-family: ui-monospace, monospace; font-size: 11px; background: rgba(255,255,255,0.14); padding: 1px 6px; border-radius: 5px; }
+      .hud-cancel { border: 0; border-radius: 99px; padding: 3px 9px; font-size: 11.5px; font-weight: 600; cursor: pointer; background: rgba(255,255,255,0.16); color: #fff; }
+      .hud-cancel:hover { background: rgba(255,255,255,0.26); }
+      .dock { position: fixed; right: 16px; bottom: 16px; pointer-events: auto; display: none; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 12px; background: rgba(17,24,39,0.94); color: #F9FAFB; border: 1px solid rgba(255,255,255,0.14); box-shadow: 0 18px 42px rgba(0,0,0,0.32); backdrop-filter: blur(10px); }
       .dock.visible { display: flex; }
       .btn { border: 0; border-radius: 8px; padding: 6px 10px; font-size: 12px; font-weight: 600; cursor: pointer; background: rgba(255,255,255,0.11); color: #F9FAFB; display: inline-flex; align-items: center; gap: 5px; }
       .btn:hover { background: rgba(255,255,255,0.19); }
@@ -19,11 +32,12 @@
       .btn.active { background: #EF4444; color: #fff; }
       .pill { font-family: ui-monospace, monospace; font-size: 11px; padding: 1px 6px; border-radius: 99px; background: rgba(255,255,255,0.18); }
       .hb { position: fixed; pointer-events: none; border: 2px solid #4450BE; background: rgba(68,80,190,0.12); border-radius: 4px; display: none; }
-      .ht { position: fixed; pointer-events: none; background: #111827; color: #fff; font-size: 11px; font-family: ui-monospace, monospace; padding: 3px 7px; border-radius: 5px; display: none; max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .pop { position: fixed; right: 16px; bottom: 64px; width: min(380px, calc(100vw - 32px)); pointer-events: auto; background: #fff; color: #111827; border: 1px solid rgba(17,24,39,0.14); border-radius: 12px; box-shadow: 0 24px 64px rgba(17,24,39,0.24); padding: 14px; display: none; flex-direction: column; gap: 10px; }
+      .ht { position: fixed; pointer-events: none; background: #111827; color: #fff; font-size: 11px; font-family: ui-monospace, monospace; padding: 3px 7px; border-radius: 5px; display: none; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-shadow: 0 6px 18px rgba(0,0,0,0.28); }
+      .pop { position: fixed; right: 16px; bottom: 64px; width: min(390px, calc(100vw - 32px)); pointer-events: auto; background: #fff; color: #111827; border: 1px solid rgba(17,24,39,0.14); border-radius: 12px; box-shadow: 0 24px 64px rgba(17,24,39,0.26); padding: 14px; display: none; flex-direction: column; gap: 10px; }
       .pop.open { display: flex; }
       .pop-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
       .pop-sub { font-size: 11px; color: #6B7280; font-family: ui-monospace, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .pop-preview { width: 100%; max-height: 128px; object-fit: cover; object-position: top; border-radius: 7px; border: 1px solid rgba(17,24,39,0.12); display: none; }
       textarea { width: 100%; border: 1px solid rgba(17,24,39,0.18); border-radius: 8px; padding: 8px 10px; font-size: 13px; resize: vertical; min-height: 78px; color: #111827; font-family: inherit; }
       textarea:focus { outline: none; border-color: #4450BE; box-shadow: 0 0 0 3px #EEF0FC; }
       .sev-row { display: flex; gap: 5px; }
@@ -34,16 +48,23 @@
       .lbtn { border: 1px solid rgba(17,24,39,0.16); background: #fff; color: #111827; border-radius: 7px; padding: 6px 11px; font-size: 12px; font-weight: 600; cursor: pointer; }
       .lbtn.primary { background: #4450BE; color: #fff; border-color: transparent; }
       .lbtn.rec { background: #FEF2F2; color: #B91C1C; border-color: #FCA5A5; }
-      .toast { position: fixed; right: 16px; bottom: 64px; pointer-events: auto; background: #111827; color: #fff; padding: 8px 12px; border-radius: 8px; font-size: 12px; display: none; }
+      .toast { position: fixed; right: 16px; bottom: 64px; pointer-events: auto; background: #111827; color: #fff; padding: 8px 12px; border-radius: 8px; font-size: 12px; display: none; box-shadow: 0 12px 28px rgba(0,0,0,0.28); max-width: 360px; }
       .pin { position: fixed; pointer-events: auto; width: 22px; height: 22px; border-radius: 99px; background: #4450BE; color: #fff; font-size: 10.5px; font-weight: 700; display: grid; place-items: center; border: 2px solid #fff; box-shadow: 0 3px 10px rgba(0,0,0,0.28); cursor: pointer; transform: translate(-50%, -50%); }
       .pin.resolved { background: #0F6B48; }
     </style>
     <div id="pins-layer"></div>
+    <div class="hud" id="hud">
+      <span class="hud-dot"></span>
+      <span>wrkl Pin Mode — Click any element to capture</span>
+      <kbd>Esc</kbd>
+      <button class="hud-cancel" id="hud-cancel" type="button">Cancel</button>
+    </div>
     <div class="hb" id="hb"></div>
     <div class="ht" id="ht"></div>
     <div class="pop" id="pop">
       <div class="pop-head"><strong id="pop-title" style="font-size:13.5px">Pin Bug</strong><button class="lbtn" id="pop-close" type="button" style="padding:3px 8px">Esc</button></div>
       <div class="pop-sub" id="pop-target"></div>
+      <img class="pop-preview" id="pop-preview" alt="Captured screenshot preview" />
       <textarea id="pop-note" placeholder="Click Mic and speak for 10s, or type what is broken…"></textarea>
       <div class="sev-row">
         <button class="sev" data-sev="p0" type="button">P0 Blocker</button>
@@ -63,15 +84,17 @@
       <button class="btn primary" id="btn-pin" type="button">Pin Element</button>
       <button class="btn" id="btn-flow" type="button">Flow Bug</button>
       <button class="btn" id="btn-send" type="button">Send <span class="pill" id="open-cnt">0</span></button>
-      <button class="btn" id="btn-hide" type="button" title="Hide bar (Alt+B to toggle)">×</button>
+      <button class="btn" id="btn-hide" type="button" title="Hide bar (Alt+Shift+B to reopen)">×</button>
     </div>
   `;
-  document.documentElement.appendChild(host);
+  (document.documentElement || document.body).appendChild(host);
 
+  const hud = shadow.getElementById('hud');
   const dock = shadow.getElementById('dock');
   const hb = shadow.getElementById('hb');
   const ht = shadow.getElementById('ht');
   const pop = shadow.getElementById('pop');
+  const popPreview = shadow.getElementById('pop-preview');
   const noteEl = shadow.getElementById('pop-note');
   const targetEl = shadow.getElementById('pop-target');
   const metaEl = shadow.getElementById('pop-meta');
@@ -80,18 +103,46 @@
   const btnPin = shadow.getElementById('btn-pin');
   const pinsLayer = shadow.getElementById('pins-layer');
 
+  let alive = true;
   let picking = false;
   let pendingEl = null;
   let pendingTelemetry = null;
   let pendingShotDataUrl = null;
   let selectedSev = 'p1';
   let recognition = null;
+  let toastTimer = null;
 
-  const showToast = (msg) => {
+  const showToast = (msg, ms = 3200) => {
     toastEl.textContent = msg;
     toastEl.style.display = 'block';
-    setTimeout(() => { toastEl.style.display = 'none'; }, 2600);
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { toastEl.style.display = 'none'; }, ms);
   };
+
+  async function safeSendMessage(payload) {
+    try {
+      if (!chrome?.runtime?.id) {
+        return { ok: false, invalidated: true, error: 'Extension was reloaded — refresh this tab once to reconnect.' };
+      }
+      return await chrome.runtime.sendMessage(payload);
+    } catch (err) {
+      const m = err?.message || String(err);
+      const invalidated = /context invalidated|receiving end does not exist/i.test(m);
+      return { ok: false, invalidated, error: invalidated ? 'Extension was reloaded — refresh this tab once to reconnect.' : m };
+    }
+  }
+
+  function setCrosshairCursor(on) {
+    let st = document.getElementById('wrkl-ext-cursor-style');
+    if (on && !st) {
+      st = document.createElement('style');
+      st.id = 'wrkl-ext-cursor-style';
+      st.textContent = '* { cursor: crosshair !important; }';
+      (document.head || document.documentElement).appendChild(st);
+    } else if (!on && st) {
+      st.remove();
+    }
+  }
 
   function buildSelector(el) {
     if (!el || el.nodeType !== 1) return '';
@@ -114,7 +165,10 @@
   function requestPageTelemetry(x = null, y = null) {
     return new Promise((resolve) => {
       const reqId = Math.random().toString(36).slice(2);
-      const timer = setTimeout(() => { window.removeEventListener('message', onMsg); resolve({ consoleLogs: [], networkLogs: [], breadcrumbs: [], reactInfo: null }); }, 600);
+      const timer = setTimeout(() => {
+        window.removeEventListener('message', onMsg);
+        resolve({ consoleLogs: [], networkLogs: [], breadcrumbs: [], reactInfo: null });
+      }, 650);
       function onMsg(ev) {
         if (ev.source !== window || ev.data?.source !== 'wrkl-ext-page' || ev.data?.reqId !== reqId) return;
         clearTimeout(timer);
@@ -148,7 +202,6 @@
           ctx.fillStyle = 'rgba(239, 68, 68, 0.10)';
           ctx.fillRect(rx, ry, rw, rh);
           ctx.strokeRect(rx, ry, rw, rh);
-          // Pin circle badge at top-left of element
           ctx.beginPath();
           ctx.arc(rx, ry, Math.max(10, 9 * sx), 0, Math.PI * 2);
           ctx.fillStyle = '#EF4444';
@@ -167,17 +220,21 @@
   }
 
   async function captureNativeScreenshot(rect) {
-    // Hide our own overlay momentarily so the screenshot is 100% clean!
     host.style.visibility = 'hidden';
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    const resp = await chrome.runtime.sendMessage({ type: 'CAPTURE_SCREENSHOT' }).catch(() => null);
-    host.style.visibility = 'visible';
-    if (!resp?.ok || !resp.dataUrl) return null;
-    return rect ? annotateScreenshot(resp.dataUrl, rect) : resp.dataUrl;
+    try {
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const resp = await safeSendMessage({ type: 'CAPTURE_SCREENSHOT' });
+      if (!resp?.ok || !resp.dataUrl) return null;
+      return rect ? annotateScreenshot(resp.dataUrl, rect) : resp.dataUrl;
+    } catch {
+      return null;
+    } finally {
+      host.style.visibility = 'visible';
+    }
   }
 
   async function syncCountAndPins() {
-    const res = await chrome.runtime.sendMessage({ type: 'API_REQUEST', path: `/api/captures?limit=40` }).catch(() => null);
+    const res = await safeSendMessage({ type: 'API_REQUEST', path: '/api/captures?limit=40' });
     if (!res?.ok || !res.data?.counts) return;
     openCnt.textContent = String(res.data.counts.open || 0);
     pinsLayer.innerHTML = '';
@@ -190,16 +247,33 @@
       p.title = `#${c.seq} [${c.status}] ${c.title}${c.resolution?.commitSha ? ` (${c.resolution.commitSha})` : ''}`;
       p.style.left = `${c.elementRect.x}px`;
       p.style.top = `${c.elementRect.y}px`;
+      p.onclick = (ev) => {
+        ev.stopPropagation();
+        showToast(`#${c.seq} [${c.status}] ${c.title}${c.resolution?.commitSha ? ` · Fixed ${c.resolution.commitSha}` : ''}`, 4200);
+      };
       pinsLayer.appendChild(p);
     }
+  }
+
+  function startPicking() {
+    pop.classList.remove('open');
+    dock.classList.add('visible');
+    picking = true;
+    btnPin.classList.add('active');
+    btnPin.textContent = 'Click Element…';
+    hud.classList.add('visible');
+    setCrosshairCursor(true);
+    syncCountAndPins();
   }
 
   function stopPicking() {
     picking = false;
     btnPin.classList.remove('active');
     btnPin.textContent = 'Pin Element';
+    hud.classList.remove('visible');
     hb.style.display = 'none';
     ht.style.display = 'none';
+    setCrosshairCursor(false);
   }
 
   async function beginCapture(el, clickX = null, clickY = null) {
@@ -221,11 +295,16 @@
       };
     }
 
-    const [tel, shot] = await Promise.all([
-      requestPageTelemetry(clickX, clickY),
-      captureNativeScreenshot(rect),
-    ]);
-    if (elInfo && tel.reactInfo) Object.assign(elInfo, tel.reactInfo);
+    let tel = { consoleLogs: [], networkLogs: [], breadcrumbs: [], reactInfo: null };
+    let shot = null;
+    try {
+      [tel, shot] = await Promise.all([
+        requestPageTelemetry(clickX, clickY),
+        captureNativeScreenshot(rect),
+      ]);
+    } catch {}
+
+    if (elInfo && tel?.reactInfo) Object.assign(elInfo, tel.reactInfo);
     pendingEl = elInfo;
     pendingTelemetry = tel;
     pendingShotDataUrl = shot;
@@ -234,29 +313,30 @@
     targetEl.textContent = elInfo
       ? `${elInfo.reactComponent ? `<${elInfo.reactComponent}> · ` : ''}${elInfo.selector}${elInfo.sourceFile ? ` (${elInfo.sourceFile.split('/').slice(-2).join('/')})` : ''}`
       : `${location.pathname}${location.hash}`;
-    const errC = (tel.consoleLogs || []).filter((c) => c.level === 'error' || c.level === 'unhandledrejection').length;
-    const failN = (tel.networkLogs || []).filter((n) => !n.ok || n.status >= 400).length;
-    metaEl.textContent = `${shot ? 'Retina PNG ready · ' : ''}${errC} console err · ${failN} failed API · ${(tel.breadcrumbs || []).length} clicks`;
+    if (shot) {
+      popPreview.src = shot;
+      popPreview.style.display = 'block';
+    } else {
+      popPreview.style.display = 'none';
+    }
+    const errC = (tel?.consoleLogs || []).filter((c) => c.level === 'error' || c.level === 'unhandledrejection').length;
+    const failN = (tel?.networkLogs || []).filter((n) => !n.ok || n.status >= 400).length;
+    metaEl.textContent = `${shot ? 'Retina PNG ready · ' : 'No PNG · '}${errC} console err · ${failN} failed API · ${(tel?.breadcrumbs || []).length} clicks`;
     noteEl.value = '';
+    dock.classList.add('visible');
     pop.classList.add('open');
     noteEl.focus();
   }
 
-  btnPin.onclick = () => {
-    if (picking) return stopPicking();
-    pop.classList.remove('open');
-    picking = true;
-    btnPin.classList.add('active');
-    btnPin.textContent = 'Click Element…';
-  };
-
+  btnPin.onclick = () => (picking ? stopPicking() : startPicking());
+  shadow.getElementById('hud-cancel').onclick = () => stopPicking();
   shadow.getElementById('btn-flow').onclick = () => { stopPicking(); beginCapture(null); };
-  shadow.getElementById('btn-hide').onclick = () => { stopPicking(); pop.classList.remove('open'); dock.classList.remove('visible'); pinsLayer.innerHTML = ''; };
+  shadow.getElementById('btn-hide').onclick = () => { stopPicking(); closePop(); dock.classList.remove('visible'); pinsLayer.innerHTML = ''; };
 
   shadow.getElementById('btn-send').onclick = async () => {
     const b = shadow.getElementById('btn-send');
     b.disabled = true;
-    const res = await chrome.runtime.sendMessage({ type: 'API_REQUEST', method: 'POST', path: '/api/captures/send-batch', body: {} }).catch(() => null);
+    const res = await safeSendMessage({ type: 'API_REQUEST', method: 'POST', path: '/api/captures/send-batch', body: {} });
     b.disabled = false;
     if (res?.ok && res.data?.ok) {
       showToast(`Sent ${res.data.count} item(s) (${res.data.batchId}) to Lead`);
@@ -304,7 +384,7 @@
     const saveBtn = shadow.getElementById('pop-save');
     saveBtn.disabled = true;
     saveBtn.textContent = 'Saving…';
-    const res = await chrome.runtime.sendMessage({
+    const res = await safeSendMessage({
       type: 'API_REQUEST',
       method: 'POST',
       path: '/api/captures',
@@ -322,7 +402,7 @@
         breadcrumbs: pendingTelemetry?.breadcrumbs || [],
         screenshotDataUrl: pendingShotDataUrl,
       },
-    }).catch((e) => ({ ok: false, error: e.message }));
+    });
     saveBtn.disabled = false;
     saveBtn.textContent = 'Drop Capture';
     if (res?.ok && res.data?.ok) {
@@ -330,34 +410,9 @@
       showToast(`Dropped #${res.data.capture.seq} (${res.data.capture.id})`);
       syncCountAndPins();
     } else {
-      showToast(res?.data?.error || res?.error || 'Failed to save capture');
+      showToast(res?.data?.error || res?.error || 'Failed to save capture — check Studio URL in extension popup.');
     }
   };
-
-  document.addEventListener('mousemove', (e) => {
-    if (!picking || e.target === host) return;
-    const r = e.target.getBoundingClientRect();
-    hb.style.display = 'block';
-    hb.style.left = `${r.left}px`;
-    hb.style.top = `${r.top}px`;
-    hb.style.width = `${r.width}px`;
-    hb.style.height = `${r.height}px`;
-    ht.textContent = buildSelector(e.target);
-    ht.style.display = 'block';
-    ht.style.left = `${Math.max(8, Math.min(window.innerWidth - 350, r.left))}px`;
-    ht.style.top = `${Math.max(8, r.top - 26)}px`;
-  }, true);
-
-  document.addEventListener('click', (e) => {
-    if (!picking || e.target === host) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const target = e.target;
-    const x = e.clientX;
-    const y = e.clientY;
-    stopPicking();
-    beginCapture(target, x, y);
-  }, true);
 
   function toggleOverlay(forceShow = null) {
     const next = forceShow != null ? forceShow : !dock.classList.contains('visible');
@@ -366,28 +421,73 @@
     else { stopPicking(); closePop(); pinsLayer.innerHTML = ''; }
   }
 
-  document.addEventListener('keydown', (e) => {
-    if (e.altKey && (e.code === 'KeyB' || e.key.toLowerCase() === 'b')) {
+  const onMouseMove = (e) => {
+    if (!alive || !picking || e.target === host) return;
+    const r = e.target.getBoundingClientRect();
+    hb.style.display = 'block';
+    hb.style.left = `${r.left}px`;
+    hb.style.top = `${r.top}px`;
+    hb.style.width = `${r.width}px`;
+    hb.style.height = `${r.height}px`;
+    ht.textContent = buildSelector(e.target);
+    ht.style.display = 'block';
+    ht.style.left = `${Math.max(8, Math.min(window.innerWidth - 360, r.left))}px`;
+    ht.style.top = `${Math.max(8, r.top - 26)}px`;
+  };
+
+  const onClick = (e) => {
+    if (!alive || !picking || e.target === host) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const target = e.target;
+    const x = e.clientX;
+    const y = e.clientY;
+    stopPicking();
+    beginCapture(target, x, y);
+  };
+
+  const onKeyDown = (e) => {
+    if (!alive) return;
+    if (e.altKey && (e.code === 'KeyB' || String(e.key || '').toLowerCase() === 'b')) {
       e.preventDefault();
-      toggleOverlay(true);
-      btnPin.click();
-    } else if (e.key === 'Escape') {
+      startPicking();
+    } else if (e.key === 'Escape' && (picking || pop.classList.contains('open'))) {
       stopPicking();
       closePop();
     }
-  }, true);
+  };
+
+  const onTeardown = (ev) => {
+    if (ev?.detail?.next === INSTANCE_ID) return;
+    alive = false;
+    stopPicking();
+    closePop();
+    document.removeEventListener('mousemove', onMouseMove, true);
+    document.removeEventListener('click', onClick, true);
+    document.removeEventListener('keydown', onKeyDown, true);
+    window.removeEventListener('wrkl-ext-teardown', onTeardown);
+    host.remove();
+  };
+
+  document.addEventListener('mousemove', onMouseMove, true);
+  document.addEventListener('click', onClick, true);
+  document.addEventListener('keydown', onKeyDown, true);
+  window.addEventListener('wrkl-ext-teardown', onTeardown);
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (!alive) return;
     if (msg.type === 'PING') {
-      sendResponse({ ok: true });
-    }
-    if (msg.type === 'TOGGLE_OVERLAY') {
+      sendResponse({ ok: true, instance: INSTANCE_ID });
+    } else if (msg.type === 'TOGGLE_OVERLAY') {
       toggleOverlay(msg.show ?? null);
       sendResponse({ ok: true, visible: dock.classList.contains('visible') });
-    }
-    if (msg.type === 'START_PIN') {
+    } else if (msg.type === 'START_PIN') {
+      startPicking();
+      sendResponse({ ok: true, picking: true });
+    } else if (msg.type === 'START_FLOW') {
+      stopPicking();
       toggleOverlay(true);
-      btnPin.click();
+      beginCapture(null);
       sendResponse({ ok: true });
     }
   });

@@ -5,11 +5,13 @@
   <title>wrkl Capture</title>
   <style>
     * { box-sizing: border-box; font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; }
-    body { margin: 0; width: 320px; padding: 14px; background: #fff; color: #111827; font-size: 13px; }
+    body { margin: 0; width: 326px; padding: 14px; background: #fff; color: #111827; font-size: 13px; }
     .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
     .brand { display: flex; align-items: center; gap: 8px; font-weight: 650; font-size: 14px; }
-    .mark { width: 22px; height: 22px; border-radius: 6px; background: #111827; color: #fff; display: grid; place-items: center; font-size: 12px; font-weight: 700; }
+    .mark { width: 22px; height: 22px; border-radius: 6px; background: #2d357e; color: #fff; display: grid; place-items: center; font-size: 12px; font-weight: 700; position: relative; }
+    .mark::after { content: ''; position: absolute; top: 2px; right: 2px; width: 5px; height: 5px; border-radius: 99px; background: #EF4444; }
     .badge { font-family: ui-monospace, monospace; font-size: 11px; padding: 2px 7px; border-radius: 99px; background: #EEF0FC; color: #3742A8; font-weight: 600; }
+    .badge.offline { background: #FEF2F2; color: #B91C1C; }
     label { display: block; font-size: 11.5px; font-weight: 600; color: #374151; margin-bottom: 5px; }
     .url-row { display: flex; gap: 6px; margin-bottom: 10px; }
     input { flex: 1; min-width: 0; border: 1px solid rgba(17,24,39,0.16); border-radius: 7px; padding: 7px 9px; font-size: 12.5px; }
@@ -20,7 +22,8 @@
     button.primary { background: #4450BE; color: #fff; border-color: transparent; }
     button:hover, a.btn:hover { background: #F3F4F6; }
     button.primary:hover { background: #3742A8; }
-    .status { font-size: 11.5px; color: #6B7280; margin-top: 9px; min-height: 16px; }
+    .status { font-size: 11.5px; color: #6B7280; margin-top: 9px; min-height: 16px; line-height: 1.4; }
+    .status.err { color: #B91C1C; }
   </style>
 </head>
 <body>
@@ -34,7 +37,8 @@
     <button id="btn-save-url" type="button">Connect</button>
   </div>
   <div class="stack">
-    <button class="primary" id="btn-pin" type="button">Pin Element on This Page (Alt+B)</button>
+    <button class="primary" id="btn-pin" type="button">Pin Element on This Page (Alt+Shift+B)</button>
+    <button id="btn-flow" type="button">Capture Flow Bug (Full Page + Logs)</button>
     <button id="btn-toggle" type="button">Show / Hide Floating Capture Bar</button>
     <button id="btn-send" type="button">Send Open Batch to Lead</button>
     <a class="btn" id="btn-open" href="#" target="_blank" rel="noopener">Open Captures in Studio ↗</a>
