@@ -32,6 +32,10 @@
       .hud-btn { border: 0; border-radius: 99px; padding: 4px 10px; font-size: 11.5px; font-weight: 600; cursor: pointer; background: rgba(255,255,255,0.16); color: #fff; }
       .hud-btn.stop { background: #EF4444; }
       .hud-btn:hover { opacity: 0.9; }
+      .drag-grip { cursor: grab; user-select: none; opacity: 0.65; padding: 2px 4px 2px 2px; font-size: 13px; line-height: 1; letter-spacing: -1px; display: inline-flex; align-items: center; }
+      .drag-grip:hover { opacity: 1; }
+      .dragging, .dragging .drag-grip { cursor: grabbing !important; }
+      .pop-head { cursor: grab; user-select: none; }
 
       /* Cross-Page Multi-Step Journey Bar */
       .jbar { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); pointer-events: auto; display: none; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px; background: rgba(17,24,39,0.96); color: #F9FAFB; border: 1px solid rgba(255,255,255,0.18); box-shadow: 0 16px 40px rgba(0,0,0,0.38); backdrop-filter: blur(10px); font-size: 12px; font-weight: 600; z-index: 21; flex-wrap: wrap; max-width: calc(100vw - 24px); }
@@ -121,6 +125,7 @@
     <div class="pin-card" id="pin-card"></div>
 
     <div class="hud" id="hud">
+      <span class="drag-grip" id="hud-grip" title="Drag to move anywhere (double-click to reset)">⋮⋮</span>
       <span class="hud-dot"></span>
       <span id="hud-text">wrkl Pin Mode — Click any element to capture</span>
       <kbd>Esc</kbd>
@@ -128,6 +133,7 @@
     </div>
 
     <div class="jbar" id="jbar">
+      <span class="drag-grip" id="jbar-grip" title="Drag to move anywhere (double-click to reset)">⋮⋮</span>
       <span class="jdot" id="jbar-dot"></span>
       <span id="jbar-label">Journey · 0 steps</span>
       <button class="jbtn" id="j-add-step" type="button" title="Capture current screen or click an element as next step">+ Step</button>
@@ -192,6 +198,7 @@
 
     <div class="toast" id="toast"></div>
     <div class="dock" id="dock">
+      <span class="drag-grip" id="dock-grip" title="Drag to move anywhere (double-click to reset)">⋮⋮</span>
       <button class="btn primary" id="btn-pin" type="button" title="Pin DOM element or highlighted text (Alt+Shift+B)">Pin</button>
       <button class="btn" id="btn-area" type="button" title="Drag a marquee box over any region">▭ Area</button>
       <button class="btn" id="btn-journey" type="button" title="Record a multi-step cross-page Journey with pause/wait & blast radius">▶ Journey</button>
@@ -1659,6 +1666,104 @@
     else if (msg.type === 'TOGGLE_FREEZE') { toggleAnimationFreeze(); sendResponse({ ok: true, frozen }); }
     else if (msg.type === 'START_FLOW') { resetModes(); toggleOverlay(true); beginCapture({ kind: 'flow_bug' }); sendResponse({ ok: true }); }
   });
+
+  // Make floating bars & popover freely draggable anywhere on screen, with persistent position across reloads
+  function makeDraggable(el, handleEl, storageKey) {
+    if (!el || !handleEl) return;
+    let dragging = false;
+    let startX = 0;
+    let startY = 0;
+    let origLeft = 0;
+    let origTop = 0;
+
+    function clampAndApply(left, top) {
+      const rect = el.getBoundingClientRect();
+      const w = rect.width || 240;
+      const h = rect.height || 40;
+      const clampedL = Math.max(8, Math.min(window.innerWidth - Math.min(w, window.innerWidth - 16) - 8, left));
+      const clampedT = Math.max(8, Math.min(window.innerHeight - Math.min(h, window.innerHeight - 16) - 8, top));
+      el.style.left = `${Math.round(clampedL)}px`;
+      el.style.top = `${Math.round(clampedT)}px`;
+      el.style.right = 'auto';
+      el.style.bottom = 'auto';
+      el.style.transform = 'none';
+      return { left: Math.round(clampedL), top: Math.round(clampedT) };
+    }
+
+    function resetPos() {
+      el.style.left = '';
+      el.style.top = '';
+      el.style.right = '';
+      el.style.bottom = '';
+      el.style.transform = '';
+      try { chrome?.storage?.local?.remove?.([storageKey]); } catch {}
+    }
+
+    // Restore saved position (clamped to current viewport)
+    try {
+      chrome?.storage?.local?.get?.([storageKey], (res) => {
+        const pos = res?.[storageKey];
+        if (pos && typeof pos.left === 'number' && typeof pos.top === 'number') {
+          clampAndApply(pos.left, pos.top);
+        }
+      });
+    } catch {}
+
+    const startDrag = (ev) => {
+      if (ev.button !== 0) return;
+      if (ev.target && ev.target.closest && ev.target.closest('button, input, textarea, select, a')) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      const r = el.getBoundingClientRect();
+      dragging = true;
+      startX = ev.clientX;
+      startY = ev.clientY;
+      origLeft = r.left;
+      origTop = r.top;
+      el.classList.add('dragging');
+      try { handleEl.setPointerCapture(ev.pointerId); } catch {}
+    };
+
+    const moveDrag = (ev) => {
+      if (!dragging) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      clampAndApply(origLeft + (ev.clientX - startX), origTop + (ev.clientY - startY));
+    };
+
+    const endDrag = (ev) => {
+      if (!dragging) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      dragging = false;
+      el.classList.remove('dragging');
+      try { handleEl.releasePointerCapture(ev.pointerId); } catch {}
+      const pos = clampAndApply(origLeft + (ev.clientX - startX), origTop + (ev.clientY - startY));
+      try { chrome?.storage?.local?.set?.({ [storageKey]: pos }); } catch {}
+    };
+
+    handleEl.addEventListener('pointerdown', startDrag);
+    handleEl.addEventListener('pointermove', moveDrag);
+    handleEl.addEventListener('pointerup', endDrag);
+    handleEl.addEventListener('pointercancel', endDrag);
+    handleEl.addEventListener('dblclick', (ev) => {
+      if (ev.target && ev.target.closest && ev.target.closest('button')) return;
+      ev.stopPropagation();
+      resetPos();
+      showToast('Bar position reset');
+    });
+
+    window.addEventListener('resize', () => {
+      if (el.style.left && el.style.top) {
+        clampAndApply(parseFloat(el.style.left) || 8, parseFloat(el.style.top) || 8);
+      }
+    });
+  }
+
+  makeDraggable(hud, hud, 'wrklBarPos_hud');
+  makeDraggable(jbar, jbar, 'wrklBarPos_jbar');
+  makeDraggable(dock, dock, 'wrklBarPos_dock');
+  makeDraggable(pop, shadow.querySelector('.pop-head'), 'wrklBarPos_pop');
 
   // Restore any active multi-page Journey bar immediately on page load!
   syncActiveJourney();
