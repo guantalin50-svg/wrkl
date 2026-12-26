@@ -1214,6 +1214,38 @@ test('wrkl Capture v2: video Range 206, 90s Instant Replay, HAR 1.2 + GraphQL + 
     assert.match(indexHtml, /id="v2-left-rail"/);
     assert.match(indexHtml, /id="v4-workbench-drawer"/);
     assert.match(indexHtml, /id="v4-doc-backdrop"/);
+
+    // 12. Exhaustive Codebase Diligence: Layer 0 Repo Truth Map + Read-Only Toolbelt + Security Guardrails
+    const { buildRepoTruthMap, formatRepoTruthMap, executeRepoTool } = await import('../src/departments/repo-truth.mjs');
+    const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+    const truthCacheDir = path.join(tmp, 'truth-cache');
+    const tm1 = buildRepoTruthMap(repoRoot, { cacheDir: truthCacheDir });
+    assert.equal(tm1.available, true);
+    assert.ok(tm1.stats.totalFiles >= 20, `expected >=20 indexed files, got ${tm1.stats.totalFiles}`);
+    assert.ok(tm1.apiRoutes.length >= 10, `expected >=10 API routes, got ${tm1.apiRoutes.length}`);
+    assert.ok(tm1.mcpTools.length >= 5, `expected >=5 MCP tools, got ${tm1.mcpTools.length}`);
+    const tm2 = buildRepoTruthMap(repoRoot, { cacheDir: truthCacheDir });
+    assert.equal(tm2.builtAt, tm1.builtAt, 'Layer 0 Repo Truth Map should hit HEAD-keyed cache on second call');
+    const formattedTm = formatRepoTruthMap(tm1);
+    assert.match(formattedTm, /REPO TRUTH MAP/);
+
+    const rgRes = executeRepoTool(repoRoot, { tool: 'rg_search', args: { query: 'renderDocArtboardHtml', dir: 'src' } });
+    assert.equal(rgRes.ok, true);
+    assert.ok(rgRes.hitCount >= 2);
+    const listRes = executeRepoTool(repoRoot, { tool: 'list_files', args: { dir: 'src/artboards' } });
+    assert.equal(listRes.ok, true);
+    assert.ok(listRes.files.some((f) => f.includes('doc-artboard-runtime.mjs')));
+    const outlineRes = executeRepoTool(repoRoot, { tool: 'read_outline', args: { path: 'src/artboards/doc-artboard-runtime.mjs' } });
+    assert.equal(outlineRes.ok, true);
+    assert.ok(outlineRes.symbols.some((s) => s.includes('renderDocArtboardHtml')));
+    const linesRes = executeRepoTool(repoRoot, { tool: 'read_lines', args: { path: 'src/artboards/doc-artboard-runtime.mjs', startLine: 1, endLine: 20 } });
+    assert.equal(linesRes.ok, true);
+    assert.match(linesRes.content, /wrkl Docs Artboard/);
+    // Security guardrails: block .env and path traversal
+    const envBlock = executeRepoTool(repoRoot, { tool: 'read_lines', args: { path: '.env' } });
+    assert.equal(envBlock.ok, false);
+    const travBlock = executeRepoTool(repoRoot, { tool: 'read_lines', args: { path: '../../etc/passwd' } });
+    assert.equal(travBlock.ok, false);
   } finally {
     await srv.close();
     fs.rmSync(tmp, { recursive: true, force: true });

@@ -468,7 +468,15 @@
         </div>
         <div style="display:grid;gap:9px;margin-bottom:12px">
           <textarea id="case-problem" class="v2-textarea" rows="2" placeholder="What strategic, product, pricing, or architectural question should this audit investigate?"></textarea>
-          <input id="case-context" class="v2-input" placeholder="Optional constraints or hypotheses to test" />
+          <div style="display:grid;grid-template-columns:1fr 240px;gap:8px" class="v2-grid-2">
+            <input id="case-context" class="v2-input" placeholder="Optional constraints, hypotheses, or focus paths" />
+            <select id="case-depth" class="v2-input" aria-label="Codebase Audit Depth">
+              <option value="standard">Depth: Standard (28 files + Truth Map)</option>
+              <option value="deep">Depth: Deep (48 files + 10 drill reads)</option>
+              <option value="exhaustive" selected>Depth: Exhaustive (120–250+ files · 4 Sol investigators)</option>
+              <option value="quick">Depth: Quick (16 files)</option>
+            </select>
+          </div>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
           ${personas.map((p) => {
@@ -532,13 +540,14 @@
       const msg = document.getElementById('case-launch-msg');
       if (!problem) { msg.textContent = 'Enter a problem statement first.'; return; }
       const selectedPersonas = [...container.querySelectorAll('.case-persona-cb:checked')].map((el) => el.value);
+      const depth = document.getElementById('case-depth')?.value || 'exhaustive';
       const btn = document.getElementById('case-launch-btn');
       btn.disabled = true; btn.textContent = 'Starting…';
       try {
         const res = await fetch('/api/consultancy/engagements', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ problem, contextHint, selectedPersonas, projectId: activeProjectId() }),
+          body: JSON.stringify({ problem, contextHint, selectedPersonas, depth, projectId: activeProjectId() }),
         }).then((r) => r.json());
         if (!res.ok) throw new Error(res.error || 'Launch failed');
         expandedCaseId = res.engagement.id;

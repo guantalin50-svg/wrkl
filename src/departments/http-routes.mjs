@@ -465,6 +465,8 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
           selectedPersonas: body.selectedPersonas || null,
           modelOverrides: body.modelOverrides || null,
           projectId: body.projectId || null,
+          focusPaths: Array.isArray(body.focusPaths) ? body.focusPaths : [],
+          depth: body.depth || 'standard',
           kickoffTranscript: body.kickoffTranscript || '',
           kickoffNotes: body.kickoffNotes || [],
         });

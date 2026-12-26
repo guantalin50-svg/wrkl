@@ -19,6 +19,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync,
 import { extname, join, relative, resolve } from 'node:path';
 import { readRepoContracts } from './artifacts.mjs';
 import { renderDocArtboardHtml } from '../artboards/doc-artboard-runtime.mjs';
+import { buildRepoTruthMap, formatRepoTruthMap, executeRepoTool } from './repo-truth.mjs';
 import { getAzureEntraToken } from './live-provider.mjs';
 import { webSearch, webBrowse } from './web-search.mjs';
 
@@ -173,6 +174,15 @@ const DEPTH_BUDGETS = {
   quick: { maxFiles: 16, maxChars: 16000, perPkgCap: 2, drillMaxReads: 3 },
   standard: { maxFiles: 28, maxChars: 32000, perPkgCap: 3, drillMaxReads: 6 },
   deep: { maxFiles: 48, maxChars: 60000, perPkgCap: 5, drillMaxReads: 10 },
+  exhaustive: {
+    maxFiles: 96,
+    maxChars: 110000,
+    perPkgCap: 8,
+    drillMaxReads: 16,
+    investigatorTracks: 4,
+    investigatorTurns: 5,
+    redTeamVerifyCalls: 6,
+  },
 };
 
 const CODE_SCAN_ROOTS = ['app-packages', 'capabilities', 'packages', 'apps', 'src'];
@@ -763,6 +773,109 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
     };
   }
 
+  function buildInvestigatorTracks(repoDir, truthMap, focusPaths = []) {
+    const pkgs = (truthMap?.packages || []).map((p) => p.pkg);
+    const has = (prefix) => pkgs.some((p) => p === prefix || p.startsWith(`${prefix}/`)) || existsSync(join(repoDir, prefix));
+    const tracks = [];
+    if (has('apps/web')) {
+      tracks.push({ id: 'frontend_ux', label: 'Frontend UI & Web Routes', dirs: ['apps/web', 'packages/ui'].filter((d) => has(d)), focus: 'Pages, components, flows, state management, forms, client errors & tests' });
+    }
+    if (has('apps/api')) {
+      tracks.push({ id: 'api_auth', label: 'API Routes, Auth & Services', dirs: ['apps/api'], focus: 'HTTP endpoints, auth/OAuth, permissions, webhooks, billing meters & API tests' });
+    }
+    if (has('packages') || has('capabilities')) {
+      tracks.push({ id: 'kernel_db', label: 'Kernel, Contracts, Capabilities & DB', dirs: ['packages', 'capabilities'].filter((d) => has(d)), focus: 'Zod contracts, kernel invariants, DB schemas/migrations, approvals, core capabilities & tests' });
+    }
+    if (has('app-packages') || has('apps/e2e')) {
+      tracks.push({ id: 'apps_e2e', label: 'App Packages, Wren/MCP & E2E Tests', dirs: ['app-packages', 'apps/e2e'].filter((d) => has(d)), focus: 'Vertical app-packages, workflows, Wren/MCP wiring, E2E specs & docs' });
+    }
+    if (!tracks.length) {
+      // Non-monorepo / single-src repo fallback (e.g. wrkl-oss)
+      const topDirs = [...new Set(pkgs.map((p) => p.split('/').slice(0, 2).join('/')))].slice(0, 4);
+      for (let i = 0; i < Math.max(1, topDirs.length); i++) {
+        const d = topDirs[i] || 'src';
+        tracks.push({ id: `track_${i + 1}`, label: `Subsystem: ${d}`, dirs: [d], focus: 'Implementation reality, exported APIs, edge cases & test coverage' });
+      }
+    }
+    if (focusPaths.length) {
+      tracks[0].focus += ` · Priority focus paths: ${focusPaths.slice(0, 8).join(', ')}`;
+    }
+    return tracks.slice(0, 4);
+  }
+
+  async function runSubsystemInvestigator({ track, problem, scqa, truthMapText, maxTurns = 5, assign }) {
+    const filesRead = new Set();
+    const transcript = [];
+    const sys = [
+      `You are a Principal Codebase Investigator auditing ONLY the "${track.label}" subsystem (dirs: ${track.dirs.join(', ')}).`,
+      'Your job is 100% FACTUAL verification of what is DONE, PARTIAL, or MISSING in the real repository.',
+      'Available strictly read-only tools:',
+      '- rg_search: {"query":"exact text","dir":"optional/subdir","maxHits":18}',
+      '- list_files: {"dir":"optional/subdir","pattern":"optional substring","limit":40}',
+      '- read_outline: {"path":"relative/file.ts"}',
+      '- read_lines: {"path":"relative/file.ts","startLine":1,"endLine":120}',
+      '- git_log_path: {"path":"relative/dir-or-file","limit":8}',
+      'Each turn, return ONLY valid JSON in ONE of two shapes:',
+      '1) To inspect more code (batch up to 4 tool calls per turn): {"toolCalls":[{"tool":"rg_search","args":{"query":"...","dir":"..."}}]}',
+      '2) When you have verified the facts: {"done":true,"ledger":[{"item":"feature or claim","status":"DONE|PARTIAL|MISSING","evidence":["exact/path.ts:42"],"tests":["exact/test.ts"],"gap":"concrete gap or empty if DONE"}],"keyFindings":["crisp factual bullet with file:line"]}',
+      'NEVER invent file paths or line numbers. Only cite files returned by your tool calls.',
+    ].join('\n');
+
+    let finalOut = null;
+    for (let turn = 1; turn <= maxTurns; turn++) {
+      const mustFinish = turn === maxTurns;
+      const userMsg = JSON.stringify({
+        turn: `${turn}/${maxTurns}`,
+        instruction: mustFinish
+          ? 'FINAL TURN: Return {"done":true,"ledger":[...],"keyFindings":[...]} summarizing every verified DONE / PARTIAL / MISSING item with exact file:line citations.'
+          : 'Inspect this subsystem thoroughly (follow imports, routes, callers, and tests). Batch 3-4 tool calls or return {"done":true,...} once verified.',
+        problem,
+        scqa,
+        subsystem: track,
+        repoTruthMap: turn === 1 ? truthMapText.slice(0, 9500) : '(already provided in turn 1)',
+        priorToolResults: transcript.slice(-4),
+      });
+      const res = await callConsultantModel({
+        provider: assign.provider,
+        model: assign.model,
+        system: sys,
+        user: userMsg,
+        maxTokens: 3200,
+      }).catch(() => null);
+      const parsed = tryParseJsonBlock(res?.text || '');
+      if (!parsed) {
+        if (mustFinish) break;
+        continue;
+      }
+      if (parsed.done || Array.isArray(parsed.ledger) && (!Array.isArray(parsed.toolCalls) || !parsed.toolCalls.length)) {
+        finalOut = parsed;
+        break;
+      }
+      const calls = Array.isArray(parsed.toolCalls) ? parsed.toolCalls.slice(0, 4) : [];
+      if (!calls.length) break;
+      const results = [];
+      for (const c of calls) {
+        const r = executeRepoTool(repoDir, c);
+        if (r?.path) filesRead.add(r.path);
+        if (Array.isArray(r?.hits)) r.hits.forEach((h) => { if (h.path) filesRead.add(h.path); });
+        if (Array.isArray(r?.files)) r.files.slice(0, 12).forEach((f) => filesRead.add(f));
+        results.push({ call: c, result: r });
+      }
+      transcript.push({ turn, results });
+    }
+
+    return {
+      trackId: track.id,
+      trackLabel: track.label,
+      dirs: track.dirs,
+      modelUsed: `${assign.provider}/${assign.model}`,
+      turnsUsed: transcript.length + 1,
+      filesRead: [...filesRead],
+      ledger: Array.isArray(finalOut?.ledger) ? finalOut.ledger.slice(0, 16) : [],
+      keyFindings: Array.isArray(finalOut?.keyFindings) ? finalOut.keyFindings.slice(0, 10) : [],
+    };
+  }
+
   async function runEngagementPipeline(engId) {
     const eng = loadEngagements().find((e) => e.id === engId);
     if (!eng) return;
@@ -862,16 +975,79 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
       }
       const boundedCitations = citations.slice(0, 18);
 
-      const codeDiligence = activeIds.has('consultant_cto')
+      // ─── LAYER 0: Deterministic Repo Truth Map (0 LLM tokens, <2s, cached per git HEAD) ───
+      const cacheDir = dataDir ? join(dataDir, 'brain') : null;
+      const truthMap = repoDir ? buildRepoTruthMap(repoDir, { cacheDir }) : { available: false };
+      const truthMapText = truthMap.available ? formatRepoTruthMap(truthMap, eng.depth === 'exhaustive' ? 14000 : 6500) : '';
+
+      const codeDiligence = activeIds.has('consultant_cto') || eng.depth === 'exhaustive'
         ? inspectCodebaseReadOnly(repoDir, [...(framing.codeKeywords || []), eng.problem, eng.contextHint], {
           focusPaths: eng.focusPaths || [],
           depth: eng.depth || 'standard',
         })
         : { available: false, matches: [], costDocs: [], outlines: [] };
+      if (truthMap.available) {
+        codeDiligence.repoTruthStats = truthMap.stats;
+        codeDiligence.repoTruthMap = truthMapText;
+      }
+
+      // Layer 1B (EXHAUSTIVE MODE): Parallel Multi-Turn Subsystem Investigators on gpt-6.2-sol!
+      let verifiedLedger = [];
+      let investigatorReports = [];
+      const seenAllFiles = new Set((codeDiligence.matches || []).map((m) => m.path));
+      if (eng.depth === 'exhaustive' && truthMap.available) {
+        const budget = DEPTH_BUDGETS.exhaustive;
+        const tracks = buildInvestigatorTracks(repoDir, truthMap, eng.focusPaths || []).slice(0, budget.investigatorTracks);
+        const invAssign = getProviderStatus()['azure-foundry']?.configured
+          ? { provider: 'azure-foundry', model: 'gpt-6.2-sol' }
+          : (cfg.consultant_cto || { provider: 'google-gemini', model: 'gemini-4-helium' });
+        logStep(
+          'stage_2a_exhaustive',
+          '2A. Exhaustive Multi-Turn Codebase Investigators',
+          'running',
+          `Launching ${tracks.length} parallel investigators (${tracks.map((t) => t.label).join(' · ')}) on ${invAssign.model}`,
+          `${invAssign.provider}/${invAssign.model}`,
+        );
+        investigatorReports = await Promise.all(
+          tracks.map((track) => runSubsystemInvestigator({
+            track,
+            problem: eng.problem,
+            scqa: framing.scqa,
+            truthMapText,
+            maxTurns: budget.investigatorTurns,
+            assign: invAssign,
+          })),
+        );
+        for (const rep of investigatorReports) {
+          for (const f of (rep.filesRead || [])) seenAllFiles.add(f);
+          for (const item of (rep.ledger || [])) {
+            verifiedLedger.push({
+              track: rep.trackLabel,
+              item: String(item.item || '').slice(0, 160),
+              status: ['DONE', 'PARTIAL', 'MISSING'].includes(String(item.status || '').toUpperCase())
+                ? String(item.status).toUpperCase()
+                : 'PARTIAL',
+              evidence: Array.isArray(item.evidence) ? item.evidence.slice(0, 5) : [],
+              tests: Array.isArray(item.tests) ? item.tests.slice(0, 3) : [],
+              gap: String(item.gap || '').slice(0, 220),
+            });
+          }
+        }
+        codeDiligence.investigatorReports = investigatorReports;
+        codeDiligence.verifiedLedger = verifiedLedger;
+        codeDiligence.allInspectedPaths = [...seenAllFiles];
+        logStep(
+          'stage_2a_exhaustive',
+          '2A. Exhaustive Multi-Turn Codebase Investigators',
+          'done',
+          `${seenAllFiles.size} real files inspected across ${tracks.length} subsystems · ${verifiedLedger.length} verified DONE/PARTIAL/MISSING facts`,
+          `${invAssign.provider}/${invAssign.model}`,
+        );
+      }
 
       // Layer 2: Bounded Read-Only Drill-Down for Consultant CTO (Map -> Search/Outline/Slice within token budget!)
       const drillSlices = [];
-      if (activeIds.has('consultant_cto') && codeDiligence.available) {
+      if (activeIds.has('consultant_cto') && codeDiligence.available && eng.depth !== 'exhaustive') {
         const ctoAssign = cfg.consultant_cto || { provider: 'azure-foundry', model: 'gpt-6.3-astra' };
         const budget = DEPTH_BUDGETS[eng.depth || 'standard'] || DEPTH_BUDGETS.standard;
         try {
@@ -883,6 +1059,7 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
               problem: eng.problem,
               scqa: framing.scqa,
               appCatalog: (codeDiligence.appCatalogExcerpt || '').slice(0, 1800),
+              repoTruthMap: truthMapText.slice(0, 3200),
               packagesCovered: codeDiligence.packagesCovered,
               initialFiles: (codeDiligence.matches || []).map((m) => ({ path: m.path, line: m.line })),
               outlines: (codeDiligence.outlines || []).slice(0, 6),
@@ -890,26 +1067,30 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
             maxTokens: 1500,
           });
           const drillPlan = extractJsonBlock(planRes.text) || {};
-          const seenPaths = new Set((codeDiligence.matches || []).map((m) => m.path));
           for (const sr of (drillPlan.searches || []).slice(0, 4)) {
             const hits = searchRepoLines(repoDir, sr.query, sr.dir || '', 6);
             for (const h of hits.slice(0, 2)) {
               if (drillSlices.length >= budget.drillMaxReads) break;
               const sl = readCodeSlice(repoDir, h.path, Math.max(1, h.line - 10), h.line + 60);
-              if (sl) { drillSlices.push(sl); seenPaths.add(sl.path); }
+              if (sl) { drillSlices.push(sl); seenAllFiles.add(sl.path); }
             }
           }
           for (const rd of (drillPlan.reads || []).slice(0, budget.drillMaxReads)) {
             if (drillSlices.length >= budget.drillMaxReads) break;
             const sl = readCodeSlice(repoDir, rd.path, rd.startLine || 1, rd.endLine || 100);
-            if (sl) { drillSlices.push(sl); seenPaths.add(sl.path); }
+            if (sl) { drillSlices.push(sl); seenAllFiles.add(sl.path); }
           }
           codeDiligence.drillSlices = drillSlices;
-          codeDiligence.allInspectedPaths = [...seenPaths];
+          codeDiligence.allInspectedPaths = [...seenAllFiles];
         } catch { /* non-fatal: proceed with Layer 1 map */ }
       }
 
-      // Run enabled workstream consultants in parallel!
+      // Run enabled workstream consultants in parallel (ALL personas now receive verified repo truth & ledger!)
+      const sharedRepoFacts = {
+        repoTruthStats: truthMap.stats || null,
+        verifiedImplementationLedger: verifiedLedger.slice(0, 40),
+        webPagesSample: (truthMap.webPages || []).slice(0, 35).map((w) => w.route),
+      };
       const workstreamTasks = [];
 
       if (activeIds.has('market_associate')) {
@@ -933,7 +1114,7 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
             provider: a.provider,
             model: a.model,
             system: `You are a Staff Product Designer & UX Engineer (Linear / Stripe / Apple craft). Deliver a crisp Product & Interaction Critique (<=700 words): concrete entry/exit friction, exact screen/state changes, progressive disclosure, and edge cases — written for engineers and designers, not executives.\n${MBB_RIGOR_RULES}`,
-            user: JSON.stringify({ problem: eng.problem, scqa: framing.scqa, mece: framing.meceBranches, productBible: (contracts.productBible?.excerpt || '').slice(0, 1200), designMd: (contracts.designSystem?.excerpt || '').slice(0, 1200), citations: boundedCitations.slice(0, 8), primarySourcePagesRead: deepWebPages.slice(0, 2) }),
+            user: JSON.stringify({ problem: eng.problem, scqa: framing.scqa, mece: framing.meceBranches, sharedRepoFacts, productBible: (contracts.productBible?.excerpt || '').slice(0, 1200), designMd: (contracts.designSystem?.excerpt || '').slice(0, 1200), citations: boundedCitations.slice(0, 8), primarySourcePagesRead: deepWebPages.slice(0, 2) }),
             maxTokens: 7000,
           });
           return { id: 'consultant_cpo', name: 'Product & UX Craft Assessment', modelUsed: `${r.provider}/${r.model}`, content: r.text };
@@ -961,7 +1142,7 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
             provider: a.provider,
             model: a.model,
             system: `You are a Systems Economics & Pricing Analyst. Deliver a concrete Unit Economics & ROI Brief (<=650 words): token/API/infra COGS per user action, margin math, 80/20 effort-vs-impact table, and explicit assumptions grounded in the real pricing pages read.\n${MBB_RIGOR_RULES}`,
-            user: JSON.stringify({ problem: eng.problem, scqa: framing.scqa, costDocs: codeDiligence.costDocs || [], citations: boundedCitations.slice(0, 8), primarySourcePagesRead: deepWebPages }),
+            user: JSON.stringify({ problem: eng.problem, scqa: framing.scqa, sharedRepoFacts, costDocs: codeDiligence.costDocs || [], citations: boundedCitations.slice(0, 8), primarySourcePagesRead: deepWebPages }),
             maxTokens: 6500,
           });
           return { id: 'economics_analyst', name: 'Unit Economics & ROI Model', modelUsed: `${r.provider}/${r.model}`, content: r.text };
@@ -976,26 +1157,49 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
         e.citations = boundedCitations;
         e.deepPagesReadCount = deepWebPages.length;
         e.codeFilesInspected = inspectedPaths;
+        e.verifiedLedger = verifiedLedger;
+        e.repoTruthStats = truthMap.stats || null;
         e.workstreams = workstreams;
       });
       logStep('stage_2_workstreams', '2. Deep Fact-Finding Workstreams', 'done', `${workstreams.length} workstreams · ${boundedCitations.length} citations (${deepWebPages.length} full pages read) · ${inspectedPaths.length} code files (${(codeDiligence.packagesCovered || []).length} packages)`);
 
-      // ─── STAGE 3: "The Bake" — Internal Red-Team Devil's Advocate Challenge ───
+      // ─── STAGE 3: "The Bake" — Internal Red-Team Challenge + Active Repo Fact-Check ───
       let redTeamCritique = null;
       if (activeIds.has('red_team_critic')) {
-        logStep('stage_3_bake', '3. "The Bake" (Red-Team Critique)', 'running', 'Cross-model partner challenging claims, blind spots & AI Brain conflicts');
+        logStep('stage_3_bake', '3. "The Bake" (Red-Team Critique)', 'running', eng.depth === 'exhaustive' ? 'Fact-checking DONE/MISSING claims directly against repo + AI Brain conflicts' : 'Cross-model partner challenging claims, blind spots & AI Brain conflicts');
         const rtAssign = cfg.red_team_critic || { provider: 'google-gemini', model: 'gemini-4-neon' };
         const brainAudit = aiBrain ? aiBrain.auditContradictions() : { warnings: [], explicitConflicts: [] };
+        const rtVerifyResults = [];
+        if (eng.depth === 'exhaustive' && truthMap.available) {
+          try {
+            const vPlanRes = await callConsultantModel({
+              provider: rtAssign.provider,
+              model: rtAssign.model,
+              system: `You are Red-Team Principal Engineer selecting up to ${DEPTH_BUDGETS.exhaustive.redTeamVerifyCalls} read-only repo checks to verify questionable DONE or MISSING claims in the workstreams. Return ONLY JSON: {"toolCalls":[{"tool":"rg_search"|"read_lines"|"git_log_path","args":{...}}]}`,
+              user: JSON.stringify({ problem: eng.problem, verifiedLedger: verifiedLedger.slice(0, 35), workstreams: workstreams.map((w) => ({ id: w.id, excerpt: String(w.content || '').slice(0, 1400) })) }),
+              maxTokens: 1200,
+            });
+            const vPlan = tryParseJsonBlock(vPlanRes.text);
+            for (const c of (vPlan?.toolCalls || []).slice(0, DEPTH_BUDGETS.exhaustive.redTeamVerifyCalls)) {
+              const r = executeRepoTool(repoDir, c);
+              if (r?.path) seenAllFiles.add(r.path);
+              rtVerifyResults.push({ call: c, result: r });
+            }
+          } catch { /* non-fatal */ }
+        }
         const rtRes = await callConsultantModel({
           provider: rtAssign.provider,
           model: rtAssign.model,
-          system: `You are the Independent Red-Team Principal Engineer reviewing this brief before the team builds it. Be direct, technical, and 100% anti-sycophantic (<=500 words). Call out: (1) ungrounded claims or missing file citations, (2) where the initial premise creates needless complexity or wrong abstractions, (3) conflicts with prior Knowledge Brain decisions, (4) hidden failure modes, migration risks, or scope creep.\n${MBB_RIGOR_RULES}`,
-          user: JSON.stringify({ problem: eng.problem, framing, workstreams, brainAudit, brainMemory: brainSummary }),
+          system: `You are the Independent Red-Team Principal Engineer reviewing this brief before the team builds it. Be direct, technical, and 100% anti-sycophantic (<=550 words). Call out: (1) any claim contradicted by the repo fact-check or missing file citations, (2) where the initial premise creates needless complexity or wrong abstractions, (3) conflicts with prior Knowledge Brain decisions, (4) hidden failure modes, migration risks, or scope creep.\n${MBB_RIGOR_RULES}`,
+          user: JSON.stringify({ problem: eng.problem, framing, workstreams, verifiedLedger: verifiedLedger.slice(0, 35), redTeamRepoFactChecks: rtVerifyResults, brainAudit, brainMemory: brainSummary }),
           maxTokens: 6000,
         });
-        redTeamCritique = { modelUsed: `${rtRes.provider}/${rtRes.model}`, content: rtRes.text };
-        updateEngagement(engId, (e) => { e.redTeamCritique = redTeamCritique; });
-        logStep('stage_3_bake', '3. "The Bake" (Red-Team Critique)', 'done', 'Red-Team challenge completed', redTeamCritique.modelUsed);
+        redTeamCritique = { modelUsed: `${rtRes.provider}/${rtRes.model}`, factChecksCount: rtVerifyResults.length, content: rtRes.text };
+        updateEngagement(engId, (e) => {
+          e.redTeamCritique = redTeamCritique;
+          if (seenAllFiles.size > (e.codeFilesInspected || []).length) e.codeFilesInspected = [...seenAllFiles];
+        });
+        logStep('stage_3_bake', '3. "The Bake" (Red-Team Critique)', 'done', rtVerifyResults.length ? `Red-Team completed (${rtVerifyResults.length} live repo fact-checks)` : 'Red-Team challenge completed', redTeamCritique.modelUsed);
       }
 
       // ─── STAGE 4: Managing Partner Final Pyramid-Principle Board Memo ───
@@ -1013,7 +1217,7 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
           '5. **Execution Plan & Verification Gates** — concrete wave breakdown, exact files to change, and objective E2E / test kill criteria.',
           MBB_RIGOR_RULES,
         ].join('\n'),
-        user: JSON.stringify({ problem: eng.problem, framing, workstreams, redTeamCritique, citations }),
+        user: JSON.stringify({ problem: eng.problem, framing, verifiedLedger: verifiedLedger.slice(0, 45), workstreams, redTeamCritique, citations }),
         maxTokens: 12000,
       });
       updateEngagement(engId, (e) => {
@@ -1100,7 +1304,7 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
       : CONSULTANT_PERSONAS.filter((p) => modelSnapshot[p.id]?.enabled !== false).map((p) => p.id);
 
     const cleanFocus = Array.isArray(focusPaths) ? focusPaths.map((p) => String(p || '').trim()).filter(Boolean).slice(0, 20) : [];
-    const cleanDepth = ['quick', 'standard', 'deep'].includes(String(depth)) ? String(depth) : 'standard';
+    const cleanDepth = ['quick', 'standard', 'deep', 'exhaustive'].includes(String(depth)) ? String(depth) : 'standard';
 
     const eng = {
       id,
@@ -1170,6 +1374,18 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
     } else if (eng.framing?.scqa) {
       parts.push(`## Problem Framing\n\n- **Situation:** ${eng.framing.scqa.situation || ''}\n- **Complication:** ${eng.framing.scqa.complication || ''}\n- **Hypothesis:** ${eng.framing.scqa.day1Hypothesis || ''}`);
     }
+    if (Array.isArray(eng.verifiedLedger) && eng.verifiedLedger.length) {
+      const doneCnt = eng.verifiedLedger.filter((x) => x.status === 'DONE').length;
+      const partCnt = eng.verifiedLedger.filter((x) => x.status === 'PARTIAL').length;
+      const missCnt = eng.verifiedLedger.filter((x) => x.status === 'MISSING').length;
+      const rows = eng.verifiedLedger.map((x) => {
+        const badge = x.status === 'DONE' ? '**DONE**' : x.status === 'MISSING' ? '**MISSING**' : '**PARTIAL**';
+        const ev = (x.evidence || []).map((p) => `\`${p}\``).join(', ') || '—';
+        const tst = (x.tests || []).map((p) => `\`${p}\``).join(', ') || '—';
+        return `| ${badge} | ${String(x.item || '').replace(/\|/g, '/')} | ${ev} | ${tst} | ${String(x.gap || '—').replace(/\|/g, '/')} |`;
+      }).join('\n');
+      parts.push(`\n---\n\n## Verified Codebase Status Ledger (${doneCnt} Done · ${partCnt} Partial · ${missCnt} Missing)\n\n| Status | Capability / Check | Code Evidence | Tests | Concrete Gap |\n|---|---|---|---|---|\n${rows}`);
+    }
     if (eng.redTeamCritique?.content) {
       parts.push(`\n---\n\n## Red-Team Critical Review\n\n> [!WARNING] Independent engineering critique before build\n\n${eng.redTeamCritique.content}`);
     }
@@ -1193,7 +1409,9 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
       citations,
       meta: [
         { label: 'Version', value: `v${eng.version || 1}` },
+        { label: 'Audit Depth', value: String(eng.depth || 'standard').toUpperCase() },
         { label: 'Code Files', value: `${(eng.codeFilesInspected || []).length} audited` },
+        ...(eng.verifiedLedger?.length ? [{ label: 'Fact Ledger', value: `${eng.verifiedLedger.length} verified`, tone: 'ok' }] : []),
         { label: 'Web Sources', value: `${(eng.citations || []).length} cited` },
         { label: 'PDF Layout', value: 'A4 / Letter', tone: 'accent' },
       ],
