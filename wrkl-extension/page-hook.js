@@ -1,114 +1,406 @@
-/* wrkl Capture Extension — MAIN-World Telemetry & React Fiber Hook
+/* wrkl Capture Extension v2 — MAIN-World Telemetry, WebSocket, HAR Headers, GraphQL & 90s Rolling Instant Replay
  * Runs at document_start in the real page JS world so it can inspect React Fiber (__reactFiber$),
- * intercept console.error/warn, window.onerror, unhandledrejection, window.fetch, and XMLHttpRequest cleanly.
+ * intercept console, fetch, XHR, WebSocket, and maintain a lightweight 90s rolling DOM+interaction replay buffer.
  */
 (() => {
-  if (window.__WRKL_PAGE_HOOK) return;
+  if (window.__WRKL_PAGE_HOOK_V2) return;
+  window.__WRKL_PAGE_HOOK_V2 = true;
   window.__WRKL_PAGE_HOOK = true;
 
-  const REDACT = /pass(word)?|token|secret|auth(orization)?|cookie|api[-_]?key|session|bearer/i;
+  const REDACT_KEY = /pass(word)?|token|secret|auth(orization)?|cookie|api[-_]?key|session|bearer|credit|cvv|ssn/i;
   const redact = (s, max = 900) => String(s ?? '')
     .replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
     .replace(/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, '[REDACTED_JWT]')
+    .replace(/\b(?:sk|pk|ghp|gho|xoxb|xoxp|AIza)[-_A-Za-z0-9]{16,}\b/g, '[REDACTED_KEY]')
     .slice(0, max);
+
+  function sanitizeHeaders(headersObj) {
+    const out = {};
+    if (!headersObj) return out;
+    try {
+      const entries = headersObj instanceof Headers
+        ? [...headersObj.entries()]
+        : Array.isArray(headersObj)
+          ? headersObj
+          : Object.entries(headersObj);
+      for (const [k, v] of entries.slice(0, 30)) {
+        out[String(k).toLowerCase()] = REDACT_KEY.test(String(k)) ? '[REDACTED]' : redact(v, 240);
+      }
+    } catch {}
+    return out;
+  }
+
+  function parseGraphqlOp(bodyStr) {
+    if (!bodyStr || typeof bodyStr !== 'string' || bodyStr.length > 50000) return null;
+    try {
+      if (bodyStr.trim().startsWith('{')) {
+        const j = JSON.parse(bodyStr);
+        if (typeof j.operationName === 'string' && j.operationName) return j.operationName.slice(0, 100);
+        if (typeof j.query === 'string') {
+          const m = j.query.match(/\b(?:query|mutation|subscription)\s+([A-Za-z0-9_]+)/);
+          if (m) return m[1].slice(0, 100);
+          return 'anonymous_graphql';
+        }
+      }
+    } catch {}
+    return null;
+  }
 
   const consoleLogs = [];
   const networkLogs = [];
+  const wsLogs = [];
   const breadcrumbs = [];
+  const replayEvents = [];
+  const REPLAY_WINDOW_MS = 90 * 1000;
+  let lastSnapshotTs = 0;
+  let lastMoveTs = 0;
+  let lastScrollTs = 0;
+  let lastUrl = location.href;
+
   const pushCap = (arr, item, max) => { arr.push(item); if (arr.length > max) arr.shift(); };
 
+  function pruneReplay(now = Date.now()) {
+    const cutoff = now - REPLAY_WINDOW_MS;
+    while (replayEvents.length > 1 && replayEvents[0].t < cutoff) replayEvents.shift();
+    // Cap total full DOM snapshots to 16 to keep memory tiny (<2MB)
+    let snaps = 0;
+    for (let i = replayEvents.length - 1; i >= 0; i--) {
+      if (replayEvents[i].type === 'snapshot') {
+        snaps++;
+        if (snaps > 16) replayEvents.splice(i, 1);
+      }
+    }
+    if (replayEvents.length > 380) replayEvents.splice(0, replayEvents.length - 380);
+  }
+
+  function pushReplay(ev) {
+    const now = Date.now();
+    replayEvents.push({ t: now, ...ev });
+    pruneReplay(now);
+  }
+
+  function captureDomSnapshot(reason = 'tick') {
+    const now = Date.now();
+    if (reason === 'tick' && now - lastSnapshotTs < 3500) return;
+    if (!document.documentElement) return;
+    lastSnapshotTs = now;
+    try {
+      const clone = document.documentElement.cloneNode(true);
+      clone.querySelectorAll('script, noscript, #wrkl-ext-host, #wrkl-ext-cursor-style, #wrkl-ext-freeze-style').forEach((n) => n.remove());
+      clone.querySelectorAll('input, textarea').forEach((inp) => {
+        const type = (inp.getAttribute('type') || '').toLowerCase();
+        const name = (inp.getAttribute('name') || inp.id || '').toLowerCase();
+        if (type === 'password' || REDACT_KEY.test(name)) {
+          inp.setAttribute('value', '••••••');
+          if (inp.tagName === 'TEXTAREA') inp.textContent = '••••••';
+        }
+      });
+      // Resolve relative stylesheet hrefs so sandboxed iframe renders exact CSS cleanly
+      const base = document.createElement('base');
+      base.href = location.href;
+      const head = clone.querySelector('head');
+      if (head) head.insertBefore(base, head.firstChild);
+      let html = clone.outerHTML;
+      if (html.length > 140000) html = html.slice(0, 140000);
+      pushReplay({
+        type: 'snapshot',
+        reason,
+        url: location.pathname + location.hash,
+        w: window.innerWidth,
+        h: window.innerHeight,
+        sx: Math.round(window.scrollX),
+        sy: Math.round(window.scrollY),
+        html,
+      });
+    } catch {}
+  }
+
+  // Rolling 90s snapshot heartbeat (lightweight; pauses when tab hidden)
+  setInterval(() => {
+    if (document.visibilityState === 'visible') captureDomSnapshot('tick');
+  }, 4500);
+  if (document.readyState === 'complete') setTimeout(() => captureDomSnapshot('init'), 500);
+  else window.addEventListener('load', () => setTimeout(() => captureDomSnapshot('load'), 500), { once: true });
+
+  // Console error/warn interception
   for (const level of ['error', 'warn']) {
     const orig = console[level];
     console[level] = function (...args) {
       try {
         const msg = args.map((a) => (a instanceof Error ? `${a.message}\n${a.stack || ''}` : typeof a === 'object' ? JSON.stringify(a) : String(a))).join(' ');
-        pushCap(consoleLogs, { at: new Date().toISOString(), level, message: redact(msg, 1000) }, 50);
+        const clean = redact(msg, 1000);
+        const now = Date.now();
+        pushCap(consoleLogs, { ts: now, at: new Date(now).toISOString(), level, message: clean }, 60);
+        if (level === 'error') pushReplay({ type: 'console_error', message: clean.slice(0, 220) });
       } catch {}
       return orig.apply(this, args);
     };
   }
   window.addEventListener('error', (e) => {
-    pushCap(consoleLogs, { at: new Date().toISOString(), level: 'error', message: redact(e.message || 'Uncaught error', 800), stack: redact(e.error?.stack || `${e.filename}:${e.lineno}`, 1200) }, 50);
+    const now = Date.now();
+    const clean = redact(e.message || 'Uncaught error', 800);
+    pushCap(consoleLogs, { ts: now, at: new Date(now).toISOString(), level: 'error', message: clean, stack: redact(e.error?.stack || `${e.filename}:${e.lineno}`, 1200) }, 60);
+    pushReplay({ type: 'console_error', message: clean.slice(0, 220) });
   });
   window.addEventListener('unhandledrejection', (e) => {
+    const now = Date.now();
     const r = e.reason;
-    pushCap(consoleLogs, { at: new Date().toISOString(), level: 'unhandledrejection', message: redact(r?.message || String(r || 'Unhandled rejection'), 800), stack: redact(r?.stack || '', 1200) }, 50);
+    const clean = redact(r?.message || String(r || 'Unhandled rejection'), 800);
+    pushCap(consoleLogs, { ts: now, at: new Date(now).toISOString(), level: 'unhandledrejection', message: clean, stack: redact(r?.stack || '', 1200) }, 60);
+    pushReplay({ type: 'console_error', message: clean.slice(0, 220) });
   });
 
-  // Intercept window.fetch
+  // Intercept window.fetch (with headers + GraphQL detection)
   const origFetch = window.fetch;
   if (typeof origFetch === 'function') {
     window.fetch = async function (input, init) {
       const url = typeof input === 'string' ? input : (input?.url || '');
       const method = (init?.method || input?.method || 'GET').toUpperCase();
+      const reqHeaders = sanitizeHeaders(init?.headers || input?.headers);
+      const bodyStr = typeof init?.body === 'string' ? init.body : null;
+      const graphqlOperation = parseGraphqlOp(bodyStr);
       const t0 = performance.now();
+      const ts = Date.now();
       try {
         const res = await origFetch.apply(this, arguments);
+        const resHeaders = sanitizeHeaders(res.headers);
         let resSnippet = null;
-        if (!res.ok) {
-          try { resSnippet = redact(await res.clone().text(), 900); } catch {}
+        if (!res.ok || graphqlOperation) {
+          try { resSnippet = redact(await res.clone().text(), 1100); } catch {}
         }
-        pushCap(networkLogs, {
-          at: new Date().toISOString(),
+        const entry = {
+          ts,
+          at: new Date(ts).toISOString(),
           transport: 'fetch',
           method,
           url: redact(url, 500),
           status: res.status,
           ok: res.ok,
           durationMs: Math.round(performance.now() - t0),
-          requestSnippet: init?.body && typeof init.body === 'string' && !REDACT.test(init.body) ? redact(init.body, 500) : null,
+          graphqlOperation,
+          requestHeaders: reqHeaders,
+          responseHeaders: resHeaders,
+          requestSnippet: bodyStr && !REDACT_KEY.test(bodyStr) ? redact(bodyStr, 700) : null,
           responseSnippet: resSnippet,
-        }, 40);
+        };
+        pushCap(networkLogs, entry, 50);
+        if (!res.ok) pushReplay({ type: 'network_error', status: res.status, method, url: entry.url.slice(0, 160) });
         return res;
       } catch (err) {
-        pushCap(networkLogs, {
-          at: new Date().toISOString(),
+        const entry = {
+          ts,
+          at: new Date(ts).toISOString(),
           transport: 'fetch',
           method,
           url: redact(url, 500),
           status: 0,
           ok: false,
           durationMs: Math.round(performance.now() - t0),
+          graphqlOperation,
+          requestHeaders: reqHeaders,
+          responseHeaders: {},
+          requestSnippet: bodyStr && !REDACT_KEY.test(bodyStr) ? redact(bodyStr, 700) : null,
           responseSnippet: redact(err?.message || 'Network error', 400),
-        }, 40);
+        };
+        pushCap(networkLogs, entry, 50);
+        pushReplay({ type: 'network_error', status: 0, method, url: entry.url.slice(0, 160) });
         throw err;
       }
     };
   }
 
-  // Intercept XMLHttpRequest (Axios / legacy XHR clients)
+  // Intercept XMLHttpRequest (with headers + GraphQL detection)
   if (typeof XMLHttpRequest !== 'undefined' && XMLHttpRequest.prototype) {
     const origOpen = XMLHttpRequest.prototype.open;
+    const origSetHeader = XMLHttpRequest.prototype.setRequestHeader;
     const origSend = XMLHttpRequest.prototype.send;
     XMLHttpRequest.prototype.open = function (method, url) {
-      this.__wrklMeta = { method: String(method || 'GET').toUpperCase(), url: String(url || '') };
+      this.__wrklMeta = { method: String(method || 'GET').toUpperCase(), url: String(url || ''), reqHeaders: {} };
       return origOpen.apply(this, arguments);
     };
+    XMLHttpRequest.prototype.setRequestHeader = function (k, v) {
+      if (this.__wrklMeta) {
+        this.__wrklMeta.reqHeaders[String(k).toLowerCase()] = REDACT_KEY.test(String(k)) ? '[REDACTED]' : redact(v, 240);
+      }
+      return origSetHeader.apply(this, arguments);
+    };
     XMLHttpRequest.prototype.send = function (body) {
-      const meta = this.__wrklMeta || { method: 'GET', url: '' };
+      const meta = this.__wrklMeta || { method: 'GET', url: '', reqHeaders: {} };
+      const bodyStr = typeof body === 'string' ? body : null;
+      const graphqlOperation = parseGraphqlOp(bodyStr);
       const t0 = performance.now();
-      const reqSnippet = typeof body === 'string' && !REDACT.test(body) ? redact(body, 500) : null;
+      const ts = Date.now();
+      const reqSnippet = bodyStr && !REDACT_KEY.test(bodyStr) ? redact(bodyStr, 700) : null;
       const record = () => {
         const status = Number(this.status || 0);
         const ok = status >= 200 && status < 400;
+        const resHeaders = {};
+        try {
+          const rawH = this.getAllResponseHeaders() || '';
+          for (const line of rawH.trim().split(/[\r\n]+/).slice(0, 30)) {
+            const idx = line.indexOf(':');
+            if (idx > 0) {
+              const hk = line.slice(0, idx).trim().toLowerCase();
+              const hv = line.slice(idx + 1).trim();
+              resHeaders[hk] = REDACT_KEY.test(hk) ? '[REDACTED]' : redact(hv, 240);
+            }
+          }
+        } catch {}
         let resSnippet = null;
-        if (!ok) {
-          try { resSnippet = redact(typeof this.responseText === 'string' ? this.responseText : '', 900); } catch {}
+        if (!ok || graphqlOperation) {
+          try { resSnippet = redact(typeof this.responseText === 'string' ? this.responseText : '', 1100); } catch {}
         }
-        pushCap(networkLogs, {
-          at: new Date().toISOString(),
+        const entry = {
+          ts,
+          at: new Date(ts).toISOString(),
           transport: 'xhr',
           method: meta.method,
           url: redact(meta.url, 500),
           status,
           ok,
           durationMs: Math.round(performance.now() - t0),
+          graphqlOperation,
+          requestHeaders: meta.reqHeaders,
+          responseHeaders: resHeaders,
           requestSnippet: reqSnippet,
           responseSnippet: resSnippet,
-        }, 40);
+        };
+        pushCap(networkLogs, entry, 50);
+        if (!ok) pushReplay({ type: 'network_error', status, method: meta.method, url: entry.url.slice(0, 160) });
       };
       this.addEventListener('loadend', record, { once: true });
       return origSend.apply(this, arguments);
+    };
+  }
+
+  // Intercept WebSocket frames cleanly
+  const OrigWS = window.WebSocket;
+  if (typeof OrigWS === 'function') {
+    const WrappedWS = function (url, protocols) {
+      const ws = protocols !== undefined ? new OrigWS(url, protocols) : new OrigWS(url);
+      const cleanUrl = redact(String(url || ''), 360);
+      const logWs = (type, extra = {}) => {
+        const ts = Date.now();
+        pushCap(wsLogs, { ts, at: new Date(ts).toISOString(), type, url: cleanUrl, ...extra }, 50);
+      };
+      ws.addEventListener('open', () => logWs('open'));
+      ws.addEventListener('error', () => logWs('error', { payload: 'WebSocket error' }));
+      ws.addEventListener('close', (ev) => logWs('close', { code: ev.code, payload: redact(ev.reason || '', 200) }));
+      ws.addEventListener('message', (ev) => {
+        const data = typeof ev.data === 'string' ? redact(ev.data, 360) : `[binary ${ev.data?.byteLength || ev.data?.size || 0}B]`;
+        logWs('message', { payload: data });
+      });
+      const origSend = ws.send.bind(ws);
+      ws.send = function (data) {
+        const preview = typeof data === 'string' ? redact(data, 360) : `[binary ${data?.byteLength || data?.size || 0}B]`;
+        logWs('send', { payload: preview });
+        return origSend(data);
+      };
+      return ws;
+    };
+    WrappedWS.prototype = OrigWS.prototype;
+    WrappedWS.CONNECTING = OrigWS.CONNECTING;
+    WrappedWS.OPEN = OrigWS.OPEN;
+    WrappedWS.CLOSING = OrigWS.CLOSING;
+    WrappedWS.CLOSED = OrigWS.CLOSED;
+    window.WebSocket = WrappedWS;
+  }
+
+  // Track SPA route changes for replay & breadcrumbs
+  const checkRouteChange = () => {
+    if (location.href !== lastUrl) {
+      lastUrl = location.href;
+      const ts = Date.now();
+      pushCap(breadcrumbs, { ts, at: new Date(ts).toISOString(), type: 'navigate', target: location.pathname + location.hash, text: document.title || '', url: location.pathname + location.hash }, 40);
+      pushReplay({ type: 'route', url: location.pathname + location.hash });
+      setTimeout(() => captureDomSnapshot('route'), 350);
+    }
+  };
+  for (const fn of ['pushState', 'replaceState']) {
+    const orig = history[fn];
+    if (typeof orig === 'function') {
+      history[fn] = function () {
+        const ret = orig.apply(this, arguments);
+        checkRouteChange();
+        return ret;
+      };
+    }
+  }
+  window.addEventListener('popstate', checkRouteChange);
+
+  // Mouse, click, scroll interaction recording
+  document.addEventListener('mousemove', (e) => {
+    const now = Date.now();
+    if (now - lastMoveTs < 140) return;
+    lastMoveTs = now;
+    pushReplay({ type: 'move', x: Math.round(e.clientX), y: Math.round(e.clientY) });
+  }, { passive: true, capture: true });
+
+  window.addEventListener('scroll', () => {
+    const now = Date.now();
+    if (now - lastScrollTs < 180) return;
+    lastScrollTs = now;
+    pushReplay({ type: 'scroll', sx: Math.round(window.scrollX), sy: Math.round(window.scrollY) });
+  }, { passive: true, capture: true });
+
+  document.addEventListener('click', (e) => {
+    const el = e.target;
+    if (!el || el.id === 'wrkl-ext-host') return;
+    const ts = Date.now();
+    const target = el.id ? `#${el.id}` : `${(el.tagName || '').toLowerCase()}${el.className && typeof el.className === 'string' ? '.' + el.className.trim().split(/\s+/).slice(0, 2).join('.') : ''}`;
+    const text = redact((el.innerText || el.getAttribute?.('aria-label') || '').trim(), 120);
+    pushCap(breadcrumbs, { ts, at: new Date(ts).toISOString(), type: 'click', target, text, url: location.pathname + location.hash }, 40);
+    pushReplay({ type: 'click', x: Math.round(e.clientX), y: Math.round(e.clientY), target: target.slice(0, 120), text: text.slice(0, 80) });
+    setTimeout(() => captureDomSnapshot('click'), 320);
+  }, true);
+
+  function collectEnvAndStorage() {
+    const env = {
+      platform: navigator.userAgentData?.platform || navigator.platform || '',
+      language: navigator.language || '',
+      timezone: (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { return ''; } })(),
+      online: navigator.onLine,
+      screen: { width: screen.width, height: screen.height },
+      viewport: { width: window.innerWidth, height: window.innerHeight, dpr: window.devicePixelRatio || 1 },
+      memoryMB: performance.memory ? {
+        used: Math.round(performance.memory.usedJSHeapSize / 1048576),
+        total: Math.round(performance.memory.totalJSHeapSize / 1048576),
+      } : null,
+      navTiming: (() => {
+        try {
+          const n = performance.getEntriesByType('navigation')[0];
+          if (!n) return null;
+          return {
+            ttfbMs: Math.round(n.responseStart - n.requestStart),
+            domContentLoadedMs: Math.round(n.domContentLoadedEventEnd),
+            loadMs: Math.round(n.loadEventEnd),
+          };
+        } catch { return null; }
+      })(),
+    };
+    const snapStore = (store) => {
+      const out = {};
+      try {
+        for (let i = 0; i < Math.min(store.length, 40); i++) {
+          const k = store.key(i);
+          if (!k) continue;
+          out[k] = REDACT_KEY.test(k) ? '[REDACTED]' : redact(store.getItem(k), 180);
+        }
+      } catch {}
+      return out;
+    };
+    const cookieNames = (() => {
+      try {
+        return (document.cookie || '').split(';').map((c) => c.trim().split('=')[0]).filter(Boolean).slice(0, 40);
+      } catch { return []; }
+    })();
+    return {
+      env,
+      storageSnapshot: {
+        localStorage: snapStore(window.localStorage),
+        sessionStorage: snapStore(window.sessionStorage),
+        cookieNames,
+      },
     };
   }
 
@@ -139,29 +431,26 @@
     }
   }
 
-  document.addEventListener('click', (e) => {
-    const el = e.target;
-    if (!el || el.id === 'wrkl-ext-host') return;
-    pushCap(breadcrumbs, {
-      at: new Date().toISOString(),
-      type: 'click',
-      target: el.id ? `#${el.id}` : `${(el.tagName || '').toLowerCase()}${el.className && typeof el.className === 'string' ? '.' + el.className.trim().split(/\s+/).slice(0, 2).join('.') : ''}`,
-      text: redact((el.innerText || el.getAttribute?.('aria-label') || '').trim(), 120),
-      url: location.pathname + location.hash,
-    }, 30);
-  }, true);
-
   window.addEventListener('message', (ev) => {
     if (ev.source !== window || !ev.data || ev.data.source !== 'wrkl-ext-content') return;
     if (ev.data.type === 'GET_TELEMETRY') {
       const reactInfo = (ev.data.x != null && ev.data.y != null) ? inspectReactAtPoint(ev.data.x, ev.data.y) : null;
+      const sinceTs = Number(ev.data.sinceTs || 0);
+      const withOffset = (arr) => arr.map((item) => (sinceTs && item.ts ? { ...item, tOffsetMs: Math.max(0, item.ts - sinceTs) } : item));
+      if (ev.data.includeReplay) captureDomSnapshot('capture');
+      pruneReplay();
+      const { env, storageSnapshot } = collectEnvAndStorage();
       window.postMessage({
         source: 'wrkl-ext-page',
         reqId: ev.data.reqId,
-        consoleLogs: consoleLogs.slice(-50),
-        networkLogs: networkLogs.slice(-40),
-        breadcrumbs: breadcrumbs.slice(-30),
+        consoleLogs: withOffset(consoleLogs.slice(-60)),
+        networkLogs: withOffset(networkLogs.slice(-50)),
+        wsLogs: withOffset(wsLogs.slice(-50)),
+        breadcrumbs: withOffset(breadcrumbs.slice(-40)),
+        env,
+        storageSnapshot,
         reactInfo,
+        replayEvents: ev.data.includeReplay ? replayEvents.slice() : null,
       }, '*');
     }
   });

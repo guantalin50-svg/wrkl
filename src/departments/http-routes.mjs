@@ -2,7 +2,7 @@
  * Shared HTTP Route Handler for All Multi-Department Endpoints (80/20 Core).
  * Mounted cleanly by BOTH open-source `wrkl` Studio and internal Workloom Studio.
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { extname, join, resolve } from 'node:path';
 import { readRepoContracts, resolveArtifactsDir } from './artifacts.mjs';
@@ -26,6 +26,8 @@ const MEDIA_MIME = {
   '.jpeg': 'image/jpeg',
   '.svg': 'image/svg+xml',
   '.webm': 'video/webm',
+  '.mp4': 'video/mp4',
+  '.json': 'application/json; charset=utf-8',
   '.html': 'text/html; charset=utf-8',
 };
 
@@ -683,7 +685,7 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
       }
 
       if (req.method === 'POST' && pathname === '/api/captures') {
-        const body = await readJsonBody(req, 12 * 1024 * 1024);
+        const body = await readJsonBody(req, 45 * 1024 * 1024);
         const out = captureStore.createCapture(body || {});
         return sendJson(res, 201, out, CAPTURE_CORS);
       }
@@ -697,10 +699,71 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
       const capMediaMatch = pathname.match(/^\/api\/captures\/media\/([A-Za-z0-9._-]+)$/);
       if (req.method === 'GET' && capMediaMatch) {
         const file = captureStore.resolveMediaFile(capMediaMatch[1]);
-        if (!file) return sendJson(res, 404, { error: 'Capture screenshot not found' }, CAPTURE_CORS);
-        res.writeHead(200, { 'Content-Type': MEDIA_MIME[file.ext] || 'application/octet-stream', 'Cache-Control': 'private, max-age=300', ...CAPTURE_CORS });
-        res.end(readFileSync(file.full));
+        if (!file) return sendJson(res, 404, { error: 'Capture media not found' }, CAPTURE_CORS);
+        const mime = MEDIA_MIME[file.ext] || 'application/octet-stream';
+        const stat = statSync(file.full);
+        const range = req.headers.range;
+        if (range && /^bytes=\d*-\d*$/.test(range)) {
+          const [sStr, eStr] = range.replace(/^bytes=/, '').split('-');
+          const start = sStr ? parseInt(sStr, 10) : 0;
+          const end = eStr ? Math.min(parseInt(eStr, 10), stat.size - 1) : stat.size - 1;
+          if (start >= stat.size || start > end) {
+            res.writeHead(416, { 'Content-Range': `bytes */${stat.size}`, ...CAPTURE_CORS });
+            res.end();
+            return true;
+          }
+          res.writeHead(206, {
+            'Content-Type': mime,
+            'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+            'Accept-Ranges': 'bytes',
+            'Content-Length': (end - start) + 1,
+            'Cache-Control': 'private, max-age=300',
+            ...CAPTURE_CORS,
+          });
+          createReadStream(file.full, { start, end }).pipe(res);
+          return true;
+        }
+        res.writeHead(200, {
+          'Content-Type': mime,
+          'Content-Length': stat.size,
+          'Accept-Ranges': 'bytes',
+          'Cache-Control': 'private, max-age=300',
+          ...CAPTURE_CORS,
+        });
+        createReadStream(file.full).pipe(res);
         return true;
+      }
+
+      const capSubMatch = pathname.match(/^\/api\/captures\/(CAP-[A-Za-z0-9]+)\/(comments|replay|har|markdown)$/);
+      if (capSubMatch) {
+        const [, cid, sub] = capSubMatch;
+        if (sub === 'comments' && req.method === 'POST') {
+          const body = await readJsonBody(req, 65536);
+          const out = captureStore.addComment(cid, body || {});
+          return sendJson(res, out.ok ? 201 : 400, out, CAPTURE_CORS);
+        }
+        if (sub === 'replay' && req.method === 'GET') {
+          const replay = captureStore.getReplayData(cid);
+          return sendJson(res, replay ? 200 : 404, replay ? { ok: true, ...replay } : { ok: false, error: 'No replay data for this capture' }, CAPTURE_CORS);
+        }
+        if (sub === 'har' && req.method === 'GET') {
+          const har = captureStore.buildHar(cid);
+          if (!har) return sendJson(res, 404, { ok: false, error: 'Capture not found' }, CAPTURE_CORS);
+          res.writeHead(200, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Content-Disposition': `attachment; filename="${cid}.har"`,
+            ...CAPTURE_CORS,
+          });
+          res.end(JSON.stringify(har, null, 2));
+          return true;
+        }
+        if (sub === 'markdown' && req.method === 'GET') {
+          const md = captureStore.getMarkdown(cid);
+          if (!md) return sendJson(res, 404, { ok: false, error: 'Capture not found' }, CAPTURE_CORS);
+          res.writeHead(200, { 'Content-Type': 'text/markdown; charset=utf-8', ...CAPTURE_CORS });
+          res.end(md);
+          return true;
+        }
       }
 
       const capIdMatch = pathname.match(/^\/api\/captures\/(CAP-[A-Za-z0-9]+)$/);

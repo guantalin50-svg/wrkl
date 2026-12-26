@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "wrkl Capture · Visual Bug & UX Pin for AI Agents",
-  "version": "1.0.1",
-  "description": "Pin React/DOM elements, capture Retina annotated screenshots + console/network/XHR/click telemetry + voice notes, and send zero-loss batches straight to wrkl MCP.",
+  "version": "2.0.0",
+  "description": "Full Jam.dev + Agentation parity: Element/Area/Text pins, Screenshot Annotation Editor, 90s Instant Replay, Video+Mic clips, Animation Freeze, HAR/GraphQL/WS telemetry, interactive pin threads, and 1-click Copy Markdown for AI Agents.",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",

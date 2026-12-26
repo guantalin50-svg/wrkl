@@ -53,7 +53,10 @@ async function sendToActiveTab(payload) {
 }
 
 document.getElementById('btn-pin').onclick = () => sendToActiveTab({ type: 'START_PIN' });
-document.getElementById('btn-flow').onclick = () => sendToActiveTab({ type: 'START_FLOW' });
+document.getElementById('btn-area').onclick = () => sendToActiveTab({ type: 'START_AREA' });
+document.getElementById('btn-replay').onclick = () => sendToActiveTab({ type: 'START_REPLAY' });
+document.getElementById('btn-video').onclick = () => sendToActiveTab({ type: 'START_VIDEO' });
+document.getElementById('btn-freeze').onclick = () => sendToActiveTab({ type: 'TOGGLE_FREEZE' });
 document.getElementById('btn-toggle').onclick = () => sendToActiveTab({ type: 'TOGGLE_OVERLAY' });
 document.getElementById('btn-send').onclick = async () => {
   setStatus('Sending open batch…');

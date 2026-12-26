@@ -981,3 +981,107 @@ test('wrkl Capture v1: element pin, screenshot, PII redaction, CORS, 2-way MCP r
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('wrkl Capture v2: video Range 206, 90s Instant Replay, HAR 1.2 + GraphQL + WS, Storage redaction, Pin Threads & Markdown', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wrkl-cap2-'));
+  const cfg = validateConfig({
+    ...buildDefaultConfig(tmp),
+    studio: { host: '127.0.0.1', port: 0, dataDir: '.wrkl/data', registryDir: '.wrkl/registry', artifactsDir: '.wrkl/artifacts' },
+  }, tmp);
+  const srv = await startStudioServer({ config: cfg, demoMode: true });
+  try {
+    const fakeWebm = `data:video/webm;base64,${Buffer.from('1a45dfa3010000000000001f4286810142f78101', 'hex').toString('base64')}`;
+    const t0 = Date.now() - 12000;
+    const created = await fetch(`${srv.url}/api/captures`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        note: 'Checkout spinner freezes after UpdateCart mutation',
+        severity: 'p0',
+        kind: 'video_clip',
+        url: 'https://app.example.com/billing',
+        selectedText: 'Processing payment...',
+        regionRect: { x: 20, y: 40, width: 320, height: 140 },
+        videoDataUrl: fakeWebm,
+        videoDurationMs: 12000,
+        transcriptSegments: [{ tOffsetMs: 2500, text: 'I clicked pay and nothing happened' }],
+        replayEvents: [
+          { t: t0, type: 'snapshot', url: '/billing', w: 1280, h: 720, html: '<html><body><h1>Billing</h1></body></html>' },
+          { t: t0 + 3000, type: 'click', x: 100, y: 200, target: 'button.pay', text: 'Pay Now' },
+          { t: t0 + 4200, type: 'network_error', status: 502, method: 'POST', url: '/graphql' },
+        ],
+        networkLogs: [{
+          method: 'POST',
+          transport: 'xhr',
+          url: 'https://app.example.com/graphql',
+          status: 502,
+          ok: false,
+          durationMs: 620,
+          tOffsetMs: 4200,
+          graphqlOperation: 'UpdateCart',
+          requestHeaders: { authorization: 'Bearer super_secret_xyz', 'content-type': 'application/json' },
+          responseSnippet: '{"errors":[{"message":"upstream timeout"}]}',
+        }],
+        wsLogs: [{ type: 'error', url: 'wss://app.example.com/rt', payload: 'socket closed 1006' }],
+        env: { platform: 'Linux', language: 'en-US', navTiming: { domContentLoadedMs: 410, loadMs: 820 } },
+        storageSnapshot: { localStorage: { auth_token: 'secret_jwt_val', theme: 'light' }, cookieNames: ['sid'] },
+      }),
+    }).then((r) => r.json());
+    assert.equal(created.ok, true);
+    const id = created.capture.id;
+    assert.ok(created.capture.videoUrl);
+    assert.ok(created.capture.replayUrl);
+    assert.equal(created.capture.storageSnapshot.localStorage.auth_token, '[REDACTED]');
+    assert.equal(created.capture.storageSnapshot.localStorage.theme, 'light');
+    assert.equal(created.capture.networkLogs[0].requestHeaders.authorization, '[REDACTED]');
+
+    // 1. Video supports HTTP 206 Partial Content Range requests
+    const vidRange = await fetch(`${srv.url}${created.capture.videoUrl}`, { headers: { Range: 'bytes=0-7' } });
+    assert.equal(vidRange.status, 206);
+    assert.equal(vidRange.headers.get('content-type'), 'video/webm');
+    assert.match(vidRange.headers.get('content-range') || '', /^bytes 0-7\//);
+
+    // 2. Instant Replay trace endpoint returns stored frames
+    const repRes = await fetch(`${srv.url}/api/captures/${id}/replay`).then((r) => r.json());
+    assert.equal(repRes.ok, true);
+    assert.equal(repRes.events.length, 3);
+
+    // 3. HAR 1.2 export includes GraphQL op and redacted header
+    const har = await fetch(`${srv.url}/api/captures/${id}/har`).then((r) => r.json());
+    assert.equal(har.log.version, '1.2');
+    assert.equal(har.log.entries.length, 1);
+    assert.equal(har.log.entries[0]._graphqlOperation, 'UpdateCart');
+
+    // 4. 1-Click Copy Markdown endpoint
+    const md = await fetch(`${srv.url}/api/captures/${id}/markdown`).then((r) => r.text());
+    assert.match(md, /UpdateCart/);
+    assert.match(md, /Processing payment\.\.\./);
+
+    // 5. Two-way Pin Thread comment via HTTP + MCP wl_capture_comment
+    const cmtHttp = await fetch(`${srv.url}/api/captures/${id}/comments`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ author: 'owner', text: 'Happens only on annual plan' }),
+    }).then((r) => r.json());
+    assert.equal(cmtHttp.ok, true);
+
+    const mcpCall = (name, args) => fetch(`${srv.url}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: args } }),
+    }).then((r) => r.json()).then((j) => JSON.parse(j.result.content[0].text));
+
+    const cmtMcp = await mcpCall('wl_capture_comment', { id, author: 'cto', text: 'Reproduced — patching timeout guard now.' });
+    assert.equal(cmtMcp.ok, true);
+    assert.equal(cmtMcp.capture.comments.length, 2);
+
+    // 6. Delete cleans up all media files cleanly
+    const delRes = await fetch(`${srv.url}/api/captures/${id}`, { method: 'DELETE' }).then((r) => r.json());
+    assert.equal(delRes.ok, true);
+    assert.equal(fs.existsSync(created.capture.videoPath), false);
+    assert.equal(fs.existsSync(created.capture.replayPath), false);
+  } finally {
+    await srv.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

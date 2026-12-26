@@ -1,13 +1,20 @@
-/* wrkl Capture Extension — Shadow DOM Overlay + Annotated Retina Screenshot + Live 2-Way Pins
- * Reload-safe: tears down any previous invalidated instance via CustomEvent('wrkl-ext-teardown'),
- * wraps every chrome.runtime.sendMessage call safely, and guarantees overlay/cursor recovery.
+/* wrkl Capture Extension v2 — Full Jam.dev + Agentation Parity
+ * Features:
+ *  - Element Pin (CSS selector, React Fiber, computed styles) + Highlighted Text Quote Pin
+ *  - Area / Marquee Drag-Select Pin (region crop/outline)
+ *  - Screenshot Annotation Editor (Arrows, Boxes, Freehand, Text Callouts, Pixel Blur/Redact, Undo)
+ *  - Instant Replay (90s rolling DOM/click/error ring buffer)
+ *  - Video + Mic Clip Recording (up to 60s WebM + live speech transcript + synced telemetry offsets)
+ *  - Animation Freeze / Pause (freezes CSS animations, transitions & <video> elements)
+ *  - Interactive Multi-Pin Threads on Page (hover highlight, click for thread/reply/edit/resolve/delete)
+ *  - 1-Click "Copy Markdown for AI Agent" (works even without MCP!)
+ *  - Reload-safe teardown & error recovery
  */
 (() => {
   const INSTANCE_ID = `wrkl_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
-  // Tear down any older instance (including invalidated worlds after clicking Reload in chrome://extensions)
   try { window.dispatchEvent(new CustomEvent('wrkl-ext-teardown', { detail: { next: INSTANCE_ID } })); } catch {}
-  document.querySelectorAll('#wrkl-ext-host, #wrkl-ext-cursor-style').forEach((n) => n.remove());
+  document.querySelectorAll('#wrkl-ext-host, #wrkl-ext-cursor-style, #wrkl-ext-freeze-style').forEach((n) => n.remove());
 
   const host = document.createElement('div');
   host.id = 'wrkl-ext-host';
@@ -18,53 +25,103 @@
   shadow.innerHTML = `
     <style>
       * { box-sizing: border-box; font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; }
-      .hud { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); pointer-events: auto; display: none; align-items: center; gap: 10px; padding: 8px 14px; border-radius: 999px; background: rgba(17,24,39,0.95); color: #F9FAFB; border: 1px solid rgba(255,255,255,0.18); box-shadow: 0 14px 36px rgba(0,0,0,0.34); backdrop-filter: blur(10px); font-size: 12.5px; font-weight: 600; }
+      .hud { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); pointer-events: auto; display: none; align-items: center; gap: 10px; padding: 8px 14px; border-radius: 999px; background: rgba(17,24,39,0.95); color: #F9FAFB; border: 1px solid rgba(255,255,255,0.18); box-shadow: 0 14px 36px rgba(0,0,0,0.34); backdrop-filter: blur(10px); font-size: 12.5px; font-weight: 600; z-index: 20; }
       .hud.visible { display: flex; }
       .hud-dot { width: 8px; height: 8px; border-radius: 99px; background: #EF4444; box-shadow: 0 0 0 3px rgba(239,68,68,0.28); }
       .hud kbd { font-family: ui-monospace, monospace; font-size: 11px; background: rgba(255,255,255,0.14); padding: 1px 6px; border-radius: 5px; }
-      .hud-cancel { border: 0; border-radius: 99px; padding: 3px 9px; font-size: 11.5px; font-weight: 600; cursor: pointer; background: rgba(255,255,255,0.16); color: #fff; }
-      .hud-cancel:hover { background: rgba(255,255,255,0.26); }
-      .dock { position: fixed; right: 16px; bottom: 16px; pointer-events: auto; display: none; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 12px; background: rgba(17,24,39,0.94); color: #F9FAFB; border: 1px solid rgba(255,255,255,0.14); box-shadow: 0 18px 42px rgba(0,0,0,0.32); backdrop-filter: blur(10px); }
+      .hud-btn { border: 0; border-radius: 99px; padding: 4px 10px; font-size: 11.5px; font-weight: 600; cursor: pointer; background: rgba(255,255,255,0.16); color: #fff; }
+      .hud-btn.stop { background: #EF4444; }
+      .hud-btn:hover { opacity: 0.9; }
+
+      .dock { position: fixed; right: 16px; bottom: 16px; pointer-events: auto; display: none; align-items: center; gap: 5px; padding: 6px 8px; border-radius: 12px; background: rgba(17,24,39,0.94); color: #F9FAFB; border: 1px solid rgba(255,255,255,0.14); box-shadow: 0 18px 42px rgba(0,0,0,0.34); backdrop-filter: blur(10px); z-index: 15; }
       .dock.visible { display: flex; }
-      .btn { border: 0; border-radius: 8px; padding: 6px 10px; font-size: 12px; font-weight: 600; cursor: pointer; background: rgba(255,255,255,0.11); color: #F9FAFB; display: inline-flex; align-items: center; gap: 5px; }
+      .btn { border: 0; border-radius: 8px; padding: 6px 9px; font-size: 11.5px; font-weight: 600; cursor: pointer; background: rgba(255,255,255,0.10); color: #F9FAFB; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
       .btn:hover { background: rgba(255,255,255,0.19); }
       .btn.primary { background: #4450BE; color: #fff; }
       .btn.active { background: #EF4444; color: #fff; }
-      .pill { font-family: ui-monospace, monospace; font-size: 11px; padding: 1px 6px; border-radius: 99px; background: rgba(255,255,255,0.18); }
-      .hb { position: fixed; pointer-events: none; border: 2px solid #4450BE; background: rgba(68,80,190,0.12); border-radius: 4px; display: none; }
-      .ht { position: fixed; pointer-events: none; background: #111827; color: #fff; font-size: 11px; font-family: ui-monospace, monospace; padding: 3px 7px; border-radius: 5px; display: none; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-shadow: 0 6px 18px rgba(0,0,0,0.28); }
-      .pop { position: fixed; right: 16px; bottom: 64px; width: min(390px, calc(100vw - 32px)); pointer-events: auto; background: #fff; color: #111827; border: 1px solid rgba(17,24,39,0.14); border-radius: 12px; box-shadow: 0 24px 64px rgba(17,24,39,0.26); padding: 14px; display: none; flex-direction: column; gap: 10px; }
+      .btn.frozen { background: #D97706; color: #fff; }
+      .pill { font-family: ui-monospace, monospace; font-size: 10.5px; padding: 1px 5px; border-radius: 99px; background: rgba(255,255,255,0.18); }
+
+      .hb { position: fixed; pointer-events: none; border: 2px solid #4450BE; background: rgba(68,80,190,0.12); border-radius: 4px; display: none; z-index: 5; }
+      .ht { position: fixed; pointer-events: none; background: #111827; color: #fff; font-size: 11px; font-family: ui-monospace, monospace; padding: 3px 7px; border-radius: 5px; display: none; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-shadow: 0 6px 18px rgba(0,0,0,0.28); z-index: 6; }
+      .marquee { position: fixed; pointer-events: none; border: 2px dashed #4450BE; background: rgba(68,80,190,0.14); border-radius: 4px; display: none; z-index: 12; }
+      .marquee-dim { position: absolute; right: 4px; bottom: -24px; background: #111827; color: #fff; font-size: 10.5px; font-family: ui-monospace, monospace; padding: 2px 6px; border-radius: 4px; white-space: nowrap; }
+
+      .pop { position: fixed; right: 16px; bottom: 64px; width: min(410px, calc(100vw - 32px)); max-height: calc(100vh - 96px); overflow-y: auto; pointer-events: auto; background: #fff; color: #111827; border: 1px solid rgba(17,24,39,0.14); border-radius: 12px; box-shadow: 0 24px 64px rgba(17,24,39,0.28); padding: 14px; display: none; flex-direction: column; gap: 9px; z-index: 18; }
       .pop.open { display: flex; }
       .pop-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
       .pop-sub { font-size: 11px; color: #6B7280; font-family: ui-monospace, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .pop-preview { width: 100%; max-height: 128px; object-fit: cover; object-position: top; border-radius: 7px; border: 1px solid rgba(17,24,39,0.12); display: none; }
-      textarea { width: 100%; border: 1px solid rgba(17,24,39,0.18); border-radius: 8px; padding: 8px 10px; font-size: 13px; resize: vertical; min-height: 78px; color: #111827; font-family: inherit; }
-      textarea:focus { outline: none; border-color: #4450BE; box-shadow: 0 0 0 3px #EEF0FC; }
+      .pop-quote { font-size: 12px; background: #FEFCE8; border-left: 3px solid #CA8A04; padding: 6px 9px; border-radius: 4px; color: #713F12; display: none; }
+      .preview-wrap { position: relative; display: none; border-radius: 8px; overflow: hidden; border: 1px solid rgba(17,24,39,0.14); background: #F3F4F6; }
+      .preview-wrap.show { display: block; }
+      .pop-preview { width: 100%; max-height: 138px; object-fit: cover; object-position: top; display: block; cursor: pointer; }
+      .pop-video { width: 100%; max-height: 160px; display: none; border-radius: 8px; background: #000; }
+      .preview-edit-btn { position: absolute; right: 7px; bottom: 7px; border: 0; border-radius: 6px; padding: 4px 8px; font-size: 11px; font-weight: 600; background: rgba(17,24,39,0.86); color: #fff; cursor: pointer; }
+      .preview-edit-btn:hover { background: #111827; }
+      textarea, .tinput { width: 100%; border: 1px solid rgba(17,24,39,0.18); border-radius: 8px; padding: 8px 10px; font-size: 13px; color: #111827; font-family: inherit; }
+      textarea { resize: vertical; min-height: 74px; }
+      textarea:focus, .tinput:focus { outline: none; border-color: #4450BE; box-shadow: 0 0 0 3px #EEF0FC; }
       .sev-row { display: flex; gap: 5px; }
-      .sev { flex: 1; border: 1px solid rgba(17,24,39,0.12); background: #F9FAFB; color: #374151; border-radius: 6px; padding: 5px; font-size: 11.5px; font-weight: 600; cursor: pointer; }
+      .sev { flex: 1; border: 1px solid rgba(17,24,39,0.12); background: #F9FAFB; color: #374151; border-radius: 6px; padding: 5px; font-size: 11px; font-weight: 600; cursor: pointer; }
       .sev.on { background: #EEF0FC; border-color: #4450BE; color: #3742A8; }
-      .meta { font-size: 11px; color: #6B7280; }
-      .foot { display: flex; gap: 7px; justify-content: flex-end; align-items: center; }
-      .lbtn { border: 1px solid rgba(17,24,39,0.16); background: #fff; color: #111827; border-radius: 7px; padding: 6px 11px; font-size: 12px; font-weight: 600; cursor: pointer; }
+      .meta { font-size: 11px; color: #6B7280; line-height: 1.4; }
+      .foot { display: flex; gap: 6px; justify-content: flex-end; align-items: center; flex-wrap: wrap; }
+      .lbtn { border: 1px solid rgba(17,24,39,0.16); background: #fff; color: #111827; border-radius: 7px; padding: 5px 10px; font-size: 11.5px; font-weight: 600; cursor: pointer; }
+      .lbtn:hover { background: #F3F4F6; }
       .lbtn.primary { background: #4450BE; color: #fff; border-color: transparent; }
+      .lbtn.primary:hover { background: #3742A8; }
       .lbtn.rec { background: #FEF2F2; color: #B91C1C; border-color: #FCA5A5; }
-      .toast { position: fixed; right: 16px; bottom: 64px; pointer-events: auto; background: #111827; color: #fff; padding: 8px 12px; border-radius: 8px; font-size: 12px; display: none; box-shadow: 0 12px 28px rgba(0,0,0,0.28); max-width: 360px; }
-      .pin { position: fixed; pointer-events: auto; width: 22px; height: 22px; border-radius: 99px; background: #4450BE; color: #fff; font-size: 10.5px; font-weight: 700; display: grid; place-items: center; border: 2px solid #fff; box-shadow: 0 3px 10px rgba(0,0,0,0.28); cursor: pointer; transform: translate(-50%, -50%); }
+      .lbtn.danger { color: #B91C1C; border-color: #FECACA; }
+      .toast { position: fixed; right: 16px; bottom: 64px; pointer-events: auto; background: #111827; color: #fff; padding: 8px 12px; border-radius: 8px; font-size: 12px; display: none; box-shadow: 0 12px 28px rgba(0,0,0,0.28); max-width: 380px; z-index: 25; }
+
+      /* Interactive Multi-Pin Markers & Thread Popover */
+      .pin { position: fixed; pointer-events: auto; width: 24px; height: 24px; border-radius: 99px; background: #4450BE; color: #fff; font-size: 10.5px; font-weight: 700; display: grid; place-items: center; border: 2px solid #fff; box-shadow: 0 3px 10px rgba(0,0,0,0.28); cursor: pointer; transform: translate(-50%, -50%); z-index: 10; transition: transform 120ms ease; }
+      .pin:hover { transform: translate(-50%, -50%) scale(1.14); }
       .pin.resolved { background: #0F6B48; }
+      .pin-card { position: fixed; pointer-events: auto; width: 320px; max-height: 410px; overflow-y: auto; background: #fff; color: #111827; border: 1px solid rgba(17,24,39,0.16); border-radius: 11px; box-shadow: 0 20px 50px rgba(17,24,39,0.28); padding: 12px; display: none; flex-direction: column; gap: 8px; z-index: 22; }
+      .pin-card.open { display: flex; }
+      .pc-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 12px; }
+      .pc-tag { font-family: ui-monospace, monospace; font-size: 10.5px; padding: 2px 6px; border-radius: 99px; background: #EEF0FC; color: #3742A8; font-weight: 600; }
+      .pc-tag.res { background: #ECFDF5; color: #0F6B48; }
+      .pc-comments { display: flex; flex-direction: column; gap: 6px; max-height: 150px; overflow-y: auto; border-top: 1px solid rgba(17,24,39,0.08); padding-top: 7px; }
+      .pc-cmt { font-size: 12px; background: #F9FAFB; padding: 6px 8px; border-radius: 7px; }
+      .pc-cmt strong { font-size: 11px; color: #374151; }
+
+      /* Fullscreen Canvas Annotation Editor */
+      .ed-backdrop { position: fixed; inset: 0; pointer-events: auto; background: rgba(11,15,25,0.88); backdrop-filter: blur(6px); display: none; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 18px; z-index: 30; }
+      .ed-backdrop.open { display: flex; }
+      .ed-bar { display: flex; align-items: center; gap: 6px; background: #111827; border: 1px solid rgba(255,255,255,0.16); padding: 7px 10px; border-radius: 10px; color: #fff; flex-wrap: wrap; }
+      .ed-tool { border: 0; border-radius: 7px; padding: 5px 10px; font-size: 12px; font-weight: 600; cursor: pointer; background: rgba(255,255,255,0.10); color: #F9FAFB; }
+      .ed-tool.on { background: #4450BE; color: #fff; }
+      .ed-color { width: 20px; height: 20px; border-radius: 99px; border: 2px solid transparent; cursor: pointer; padding: 0; }
+      .ed-color.on { border-color: #fff; transform: scale(1.12); }
+      .ed-canvas-wrap { position: relative; max-width: calc(100vw - 48px); max-height: calc(100vh - 130px); overflow: hidden; border-radius: 10px; border: 1px solid rgba(255,255,255,0.2); box-shadow: 0 24px 64px rgba(0,0,0,0.5); }
+      .ed-canvas { display: block; max-width: calc(100vw - 48px); max-height: calc(100vh - 130px); cursor: crosshair; }
     </style>
+
     <div id="pins-layer"></div>
+    <div class="pin-card" id="pin-card"></div>
+
     <div class="hud" id="hud">
       <span class="hud-dot"></span>
-      <span>wrkl Pin Mode — Click any element to capture</span>
+      <span id="hud-text">wrkl Pin Mode — Click any element to capture</span>
       <kbd>Esc</kbd>
-      <button class="hud-cancel" id="hud-cancel" type="button">Cancel</button>
+      <button class="hud-btn" id="hud-action" type="button">Cancel</button>
     </div>
+
     <div class="hb" id="hb"></div>
     <div class="ht" id="ht"></div>
+    <div class="marquee" id="marquee"><span class="marquee-dim" id="marquee-dim"></span></div>
+
     <div class="pop" id="pop">
       <div class="pop-head"><strong id="pop-title" style="font-size:13.5px">Pin Bug</strong><button class="lbtn" id="pop-close" type="button" style="padding:3px 8px">Esc</button></div>
       <div class="pop-sub" id="pop-target"></div>
-      <img class="pop-preview" id="pop-preview" alt="Captured screenshot preview" />
+      <div class="pop-quote" id="pop-quote"></div>
+      <div class="preview-wrap" id="preview-wrap">
+        <img class="pop-preview" id="pop-preview" alt="Captured screenshot preview" />
+        <button class="preview-edit-btn" id="btn-annotate" type="button">✏️ Annotate / Blur</button>
+      </div>
+      <video class="pop-video" id="pop-video" controls muted></video>
       <textarea id="pop-note" placeholder="Click Mic and speak for 10s, or type what is broken…"></textarea>
       <div class="sev-row">
         <button class="sev" data-sev="p0" type="button">P0 Blocker</button>
@@ -74,15 +131,42 @@
       </div>
       <div class="meta" id="pop-meta"></div>
       <div class="foot">
-        <button class="lbtn" id="pop-mic" type="button" style="margin-right:auto">Mic (Speak)</button>
+        <button class="lbtn" id="pop-mic" type="button" style="margin-right:auto">Mic</button>
+        <button class="lbtn" id="pop-copy-md" type="button" title="Copy structured Markdown for Cursor/Claude/Codex">Copy MD</button>
         <button class="lbtn" id="pop-cancel" type="button">Cancel</button>
         <button class="lbtn primary" id="pop-save" type="button">Drop Capture</button>
       </div>
     </div>
+
+    <div class="ed-backdrop" id="ed-backdrop">
+      <div class="ed-bar">
+        <button class="ed-tool on" data-tool="arrow" type="button">↗ Arrow</button>
+        <button class="ed-tool" data-tool="rect" type="button">▭ Box</button>
+        <button class="ed-tool" data-tool="pen" type="button">✎ Draw</button>
+        <button class="ed-tool" data-tool="text" type="button">T Text</button>
+        <input id="ed-text-in" placeholder="Callout text…" style="display:none;width:140px;padding:4px 7px;border-radius:6px;border:1px solid rgba(255,255,255,0.28);background:#1F2937;color:#fff;font-size:12px" />
+        <button class="ed-tool" data-tool="blur" type="button">▓ Blur PII</button>
+        <span style="width:1px;height:18px;background:rgba(255,255,255,0.2);margin:0 3px"></span>
+        <button class="ed-color on" data-color="#EF4444" style="background:#EF4444" type="button" title="Red"></button>
+        <button class="ed-color" data-color="#4450BE" style="background:#4450BE" type="button" title="Indigo"></button>
+        <button class="ed-color" data-color="#F59E0B" style="background:#F59E0B" type="button" title="Amber"></button>
+        <button class="ed-color" data-color="#10B981" style="background:#10B981" type="button" title="Green"></button>
+        <span style="width:1px;height:18px;background:rgba(255,255,255,0.2);margin:0 3px"></span>
+        <button class="ed-tool" id="ed-undo" type="button">↶ Undo</button>
+        <button class="ed-tool" id="ed-clear" type="button">Clear</button>
+        <button class="ed-tool" id="ed-cancel" type="button">Cancel</button>
+        <button class="ed-tool on" id="ed-apply" style="background:#10B981" type="button">Apply ✓</button>
+      </div>
+      <div class="ed-canvas-wrap"><canvas class="ed-canvas" id="ed-canvas"></canvas></div>
+    </div>
+
     <div class="toast" id="toast"></div>
     <div class="dock" id="dock">
-      <button class="btn primary" id="btn-pin" type="button">Pin Element</button>
-      <button class="btn" id="btn-flow" type="button">Flow Bug</button>
+      <button class="btn primary" id="btn-pin" type="button" title="Pin DOM element or highlighted text (Alt+Shift+B)">Pin</button>
+      <button class="btn" id="btn-area" type="button" title="Drag a marquee box over any region">▭ Area</button>
+      <button class="btn" id="btn-replay" type="button" title="Capture last 90 seconds of DOM, clicks & errors retroactively">⏪ Replay</button>
+      <button class="btn" id="btn-video" type="button" title="Record up to 60s Video + Mic clip with synced timeline">● Video</button>
+      <button class="btn" id="btn-freeze" type="button" title="Freeze all CSS animations & videos">⏸ Freeze</button>
       <button class="btn" id="btn-send" type="button">Send <span class="pill" id="open-cnt">0</span></button>
       <button class="btn" id="btn-hide" type="button" title="Hide bar (Alt+Shift+B to reopen)">×</button>
     </div>
@@ -90,27 +174,61 @@
   (document.documentElement || document.body).appendChild(host);
 
   const hud = shadow.getElementById('hud');
+  const hudText = shadow.getElementById('hud-text');
+  const hudAction = shadow.getElementById('hud-action');
   const dock = shadow.getElementById('dock');
   const hb = shadow.getElementById('hb');
   const ht = shadow.getElementById('ht');
+  const marqueeEl = shadow.getElementById('marquee');
+  const marqueeDim = shadow.getElementById('marquee-dim');
   const pop = shadow.getElementById('pop');
+  const popQuote = shadow.getElementById('pop-quote');
+  const previewWrap = shadow.getElementById('preview-wrap');
   const popPreview = shadow.getElementById('pop-preview');
+  const popVideo = shadow.getElementById('pop-video');
   const noteEl = shadow.getElementById('pop-note');
   const targetEl = shadow.getElementById('pop-target');
   const metaEl = shadow.getElementById('pop-meta');
   const openCnt = shadow.getElementById('open-cnt');
   const toastEl = shadow.getElementById('toast');
   const btnPin = shadow.getElementById('btn-pin');
+  const btnArea = shadow.getElementById('btn-area');
+  const btnVideo = shadow.getElementById('btn-video');
+  const btnFreeze = shadow.getElementById('btn-freeze');
   const pinsLayer = shadow.getElementById('pins-layer');
+  const pinCard = shadow.getElementById('pin-card');
 
   let alive = true;
-  let picking = false;
+  let mode = 'idle'; // 'idle' | 'pin' | 'area' | 'recording'
+  let frozen = false;
+  let pausedVideos = [];
+  let dragStart = null;
+  let dragRect = null;
+
+  let pendingKind = 'element_pin';
   let pendingEl = null;
+  let pendingRegionRect = null;
+  let pendingSelectedText = null;
   let pendingTelemetry = null;
   let pendingShotDataUrl = null;
+  let pendingVideoDataUrl = null;
+  let pendingVideoDurationMs = 0;
+  let pendingTranscriptSegments = [];
+  let pendingReplayEvents = null;
   let selectedSev = 'p1';
   let recognition = null;
   let toastTimer = null;
+  let activeCapturesOnPage = [];
+
+  // Video recording state
+  let mediaRecorder = null;
+  let recStreams = [];
+  let recChunks = [];
+  let recStartMs = 0;
+  let recTimerInterval = null;
+  let recSpeech = null;
+
+  const esc = (s) => String(s || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
   const showToast = (msg, ms = 3200) => {
     toastEl.textContent = msg;
@@ -137,10 +255,38 @@
     if (on && !st) {
       st = document.createElement('style');
       st.id = 'wrkl-ext-cursor-style';
-      st.textContent = '* { cursor: crosshair !important; }';
+      st.textContent = '* { cursor: crosshair !important; user-select: none !important; }';
       (document.head || document.documentElement).appendChild(st);
     } else if (!on && st) {
       st.remove();
+    }
+  }
+
+  function toggleAnimationFreeze(forceState = null) {
+    frozen = forceState != null ? forceState : !frozen;
+    let st = document.getElementById('wrkl-ext-freeze-style');
+    if (frozen) {
+      if (!st) {
+        st = document.createElement('style');
+        st.id = 'wrkl-ext-freeze-style';
+        st.textContent = '*, *::before, *::after { animation-play-state: paused !important; transition-duration: 0.001ms !important; }';
+        (document.head || document.documentElement).appendChild(st);
+      }
+      pausedVideos = [];
+      document.querySelectorAll('video').forEach((v) => {
+        if (!v.paused) { try { v.pause(); pausedVideos.push(v); } catch {} }
+      });
+      btnFreeze.classList.add('frozen');
+      btnFreeze.textContent = '▶ Resume';
+      dock.classList.add('visible');
+      showToast('Animations & videos frozen — pin or snap the exact frame!');
+    } else {
+      if (st) st.remove();
+      for (const v of pausedVideos) { try { v.play(); } catch {} }
+      pausedVideos = [];
+      btnFreeze.classList.remove('frozen');
+      btnFreeze.textContent = '⏸ Freeze';
+      showToast('Animations resumed');
     }
   }
 
@@ -162,13 +308,13 @@
     return parts.join(' > ');
   }
 
-  function requestPageTelemetry(x = null, y = null) {
+  function requestPageTelemetry({ x = null, y = null, includeReplay = false, sinceTs = 0 } = {}) {
     return new Promise((resolve) => {
       const reqId = Math.random().toString(36).slice(2);
       const timer = setTimeout(() => {
         window.removeEventListener('message', onMsg);
-        resolve({ consoleLogs: [], networkLogs: [], breadcrumbs: [], reactInfo: null });
-      }, 650);
+        resolve({ consoleLogs: [], networkLogs: [], wsLogs: [], breadcrumbs: [], env: null, storageSnapshot: null, reactInfo: null, replayEvents: null });
+      }, 900);
       function onMsg(ev) {
         if (ev.source !== window || ev.data?.source !== 'wrkl-ext-page' || ev.data?.reqId !== reqId) return;
         clearTimeout(timer);
@@ -176,7 +322,7 @@
         resolve(ev.data);
       }
       window.addEventListener('message', onMsg);
-      window.postMessage({ source: 'wrkl-ext-content', type: 'GET_TELEMETRY', reqId, x, y }, '*');
+      window.postMessage({ source: 'wrkl-ext-content', type: 'GET_TELEMETRY', reqId, x, y, includeReplay, sinceTs }, '*');
     });
   }
 
@@ -199,7 +345,7 @@
           const rh = Math.max(12, rect.height * sy);
           ctx.strokeStyle = '#EF4444';
           ctx.lineWidth = Math.max(3, 2.5 * sx);
-          ctx.fillStyle = 'rgba(239, 68, 68, 0.10)';
+          ctx.fillStyle = 'rgba(239, 68, 68, 0.08)';
           ctx.fillRect(rx, ry, rw, rh);
           ctx.strokeRect(rx, ry, rw, rh);
           ctx.beginPath();
@@ -233,56 +379,381 @@
     }
   }
 
+  // Build crisp Copy-for-AI-Agent Markdown right in the browser!
+  function buildLocalMarkdown(captureObj) {
+    const c = captureObj;
+    const failedNet = (c.networkLogs || []).filter((n) => !n.ok || n.status >= 400 || n.status === 0);
+    const errCon = (c.consoleLogs || []).filter((l) => l.level === 'error' || l.level === 'unhandledrejection');
+    const lines = [
+      `## [${String(c.severity || 'p1').toUpperCase()}] ${c.id ? `${c.id} — ` : ''}${c.title || (c.note || '').split('\n')[0] || 'Visual Bug Capture'}`,
+      `- **URL:** ${c.url || location.href}`,
+      `- **Viewport:** ${window.innerWidth}×${window.innerHeight} @${window.devicePixelRatio || 1}x`,
+      c.element?.reactComponent ? `- **React Component:** \`<${c.element.reactComponent}>\`${c.element.sourceFile ? ` (\`${c.element.sourceFile}${c.element.sourceLine ? `:${c.element.sourceLine}` : ''}\`)` : ''}` : null,
+      c.element?.reactTree?.length ? `- **Component Tree:** ${c.element.reactTree.map((x) => `\`<${x}>\``).join(' → ')}` : null,
+      c.element?.selector ? `- **CSS Selector:** \`${c.element.selector}\`` : null,
+      c.regionRect ? `- **Area Selection:** x=${c.regionRect.x}, y=${c.regionRect.y}, ${c.regionRect.width}×${c.regionRect.height}px` : null,
+      c.selectedText ? `- **Highlighted Text:** "${c.selectedText}"` : null,
+      '',
+      '### Issue Description',
+      c.note || '(see target above)',
+    ].filter((x) => x !== null);
+    if (c.element?.computedStyles) {
+      lines.push('', '### Computed Styles', '```json', JSON.stringify(c.element.computedStyles, null, 2), '```');
+    }
+    if (errCon.length) {
+      lines.push('', `### Console Errors (${errCon.length})`, ...errCon.slice(-6).map((e) => `- [${e.level}] \`${String(e.message).slice(0, 240)}\``));
+    }
+    if (failedNet.length) {
+      lines.push('', `### Failed API / GraphQL Calls (${failedNet.length})`, ...failedNet.slice(-6).map((n) => `- **${n.status || 'ERR'} ${n.method}** \`${n.url}\`${n.graphqlOperation ? ` (GraphQL: \`${n.graphqlOperation}\`)` : ''} — ${n.durationMs}ms${n.responseSnippet ? `\n  > ${n.responseSnippet.slice(0, 200)}` : ''}`));
+    }
+    if ((c.breadcrumbs || []).length) {
+      lines.push('', '### Recent User Steps', ...c.breadcrumbs.slice(-8).map((b) => `- ${b.type}: \`${b.target}\`${b.text ? ` ("${b.text.slice(0, 70)}")` : ''}`));
+    }
+    return lines.join('\n');
+  }
+
+  async function copyText(text, okMsg = 'Copied Markdown for AI Agent!') {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(okMsg);
+    } catch {
+      showToast('Could not write to clipboard');
+    }
+  }
+
+  // Interactive Multi-Pin Thread Card
+  function closePinCard() {
+    pinCard.classList.remove('open');
+    hb.style.display = 'none';
+  }
+
+  async function openPinThreadCard(capSummary, anchorX, anchorY) {
+    const left = Math.max(12, Math.min(window.innerWidth - 336, anchorX + 16));
+    const top = Math.max(12, Math.min(window.innerHeight - 360, anchorY - 12));
+    pinCard.style.left = `${left}px`;
+    pinCard.style.top = `${top}px`;
+    pinCard.innerHTML = `<div style="font-size:12px;color:#6B7280">Loading #${capSummary.seq}…</div>`;
+    pinCard.classList.add('open');
+
+    const fullRes = await safeSendMessage({ type: 'API_REQUEST', path: `/api/captures/${encodeURIComponent(capSummary.id)}` });
+    const c = fullRes?.ok && fullRes.data?.capture ? fullRes.data.capture : capSummary;
+    const comments = c.comments || [];
+
+    pinCard.innerHTML = `
+      <div class="pc-head">
+        <div style="display:flex;align-items:center;gap:6px">
+          <strong>#${c.seq}</strong>
+          <span class="pc-tag">${esc(String(c.severity || 'p1').toUpperCase())}</span>
+          <span class="pc-tag ${c.status === 'resolved' ? 'res' : ''}">${esc(c.status)}</span>
+        </div>
+        <button class="lbtn" id="pc-close" type="button" style="padding:2px 7px">×</button>
+      </div>
+      <div class="pop-sub">${esc(c.element?.reactComponent ? `<${c.element.reactComponent}> · ` : '')}${esc(c.element?.selector || c.selector || c.pathname)}</div>
+      <div id="pc-note-view" style="font-size:12.5px;line-height:1.45;white-space:pre-wrap">${esc(c.note || c.title)}</div>
+      ${c.resolution?.commitSha ? `<div style="font-size:11px;color:#0F6B48;background:#ECFDF5;padding:5px 7px;border-radius:6px">Fixed in <code>${esc(c.resolution.commitSha)}</code>${c.resolution.notes ? ` · ${esc(c.resolution.notes)}` : ''}</div>` : ''}
+      <div class="pc-comments">
+        ${comments.length ? comments.map((cm) => `<div class="pc-cmt"><strong>${esc(cm.author)}</strong><div>${esc(cm.text)}</div></div>`).join('') : '<div style="font-size:11.5px;color:#9CA3AF">No replies yet — add a comment or clarification below.</div>'}
+      </div>
+      <div style="display:flex;gap:5px">
+        <input class="tinput" id="pc-reply-in" placeholder="Reply to thread…" style="padding:6px 8px;font-size:12px" />
+        <button class="lbtn primary" id="pc-reply-send" type="button">Send</button>
+      </div>
+      <div style="display:flex;gap:5px;flex-wrap:wrap;border-top:1px solid rgba(17,24,39,0.08);padding-top:7px">
+        <button class="lbtn" id="pc-resolve" type="button">${c.status === 'resolved' ? 'Reopen' : 'Resolve ✓'}</button>
+        <button class="lbtn" id="pc-edit" type="button">Edit</button>
+        <button class="lbtn" id="pc-copy-md" type="button">Copy MD</button>
+        <button class="lbtn danger" id="pc-delete" type="button" style="margin-left:auto">Delete</button>
+      </div>
+    `;
+
+    shadow.getElementById('pc-close').onclick = closePinCard;
+    shadow.getElementById('pc-copy-md').onclick = () => copyText(buildLocalMarkdown(c));
+
+    const sendReply = async () => {
+      const inp = shadow.getElementById('pc-reply-in');
+      const txt = inp.value.trim();
+      if (!txt) return;
+      const r = await safeSendMessage({ type: 'API_REQUEST', method: 'POST', path: `/api/captures/${encodeURIComponent(c.id)}/comments`, body: { author: 'owner', text: txt } });
+      if (r?.ok) {
+        openPinThreadCard(capSummary, anchorX, anchorY);
+        syncCountAndPins();
+      } else showToast(r?.error || 'Could not post reply');
+    };
+    shadow.getElementById('pc-reply-send').onclick = sendReply;
+    shadow.getElementById('pc-reply-in').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); sendReply(); } };
+
+    shadow.getElementById('pc-resolve').onclick = async () => {
+      const nextStatus = c.status === 'resolved' ? 'open' : 'resolved';
+      const r = await safeSendMessage({ type: 'API_REQUEST', method: 'PATCH', path: `/api/captures/${encodeURIComponent(c.id)}`, body: { status: nextStatus } });
+      if (r?.ok) {
+        showToast(`#${c.seq} → ${nextStatus}`);
+        closePinCard();
+        syncCountAndPins();
+      }
+    };
+
+    shadow.getElementById('pc-edit').onclick = () => {
+      const box = shadow.getElementById('pc-note-view');
+      box.innerHTML = `<textarea id="pc-edit-ta" style="min-height:60px">${esc(c.note || c.title)}</textarea><div style="display:flex;gap:5px;margin-top:5px"><button class="lbtn primary" id="pc-edit-save" type="button">Save</button><button class="lbtn" id="pc-edit-cancel" type="button">Cancel</button></div>`;
+      shadow.getElementById('pc-edit-cancel').onclick = () => openPinThreadCard(capSummary, anchorX, anchorY);
+      shadow.getElementById('pc-edit-save').onclick = async () => {
+        const newNote = shadow.getElementById('pc-edit-ta').value.trim();
+        if (!newNote) return;
+        const r = await safeSendMessage({ type: 'API_REQUEST', method: 'PATCH', path: `/api/captures/${encodeURIComponent(c.id)}`, body: { note: newNote } });
+        if (r?.ok) { showToast(`Updated #${c.seq}`); openPinThreadCard(capSummary, anchorX, anchorY); syncCountAndPins(); }
+      };
+    };
+
+    shadow.getElementById('pc-delete').onclick = async () => {
+      const r = await safeSendMessage({ type: 'API_REQUEST', method: 'DELETE', path: `/api/captures/${encodeURIComponent(c.id)}` });
+      if (r?.ok) { showToast(`Deleted #${c.seq}`); closePinCard(); syncCountAndPins(); }
+    };
+  }
+
   async function syncCountAndPins() {
-    const res = await safeSendMessage({ type: 'API_REQUEST', path: '/api/captures?limit=40' });
+    const res = await safeSendMessage({ type: 'API_REQUEST', path: '/api/captures?limit=50' });
     if (!res?.ok || !res.data?.counts) return;
     openCnt.textContent = String(res.data.counts.open || 0);
     pinsLayer.innerHTML = '';
     if (!dock.classList.contains('visible')) return;
-    const onThisPath = (res.data.captures || []).filter((c) => c.pathname === location.pathname && c.elementRect && (c.status === 'open' || c.status === 'resolved')).slice(0, 12);
+    const onThisPath = (res.data.captures || []).filter((c) => c.pathname === location.pathname && c.elementRect && (c.status === 'open' || c.status === 'in_progress' || c.status === 'resolved')).slice(0, 16);
+    activeCapturesOnPage = onThisPath;
     for (const c of onThisPath) {
       const p = document.createElement('div');
       p.className = `pin ${c.status === 'resolved' ? 'resolved' : ''}`;
       p.textContent = c.status === 'resolved' ? '✓' : String(c.seq);
-      p.title = `#${c.seq} [${c.status}] ${c.title}${c.resolution?.commitSha ? ` (${c.resolution.commitSha})` : ''}`;
+      p.title = `#${c.seq} [${c.status}] ${c.title}${c.commentCount ? ` (${c.commentCount} comments)` : ''}`;
       p.style.left = `${c.elementRect.x}px`;
       p.style.top = `${c.elementRect.y}px`;
+      p.onmouseenter = () => {
+        if (mode !== 'idle') return;
+        let r = c.elementRect;
+        if (c.selector) {
+          try { const el = document.querySelector(c.selector); if (el) r = el.getBoundingClientRect(); } catch {}
+        }
+        hb.style.display = 'block';
+        hb.style.left = `${r.left ?? r.x}px`;
+        hb.style.top = `${r.top ?? r.y}px`;
+        hb.style.width = `${r.width}px`;
+        hb.style.height = `${r.height}px`;
+      };
+      p.onmouseleave = () => { if (mode === 'idle') hb.style.display = 'none'; };
       p.onclick = (ev) => {
         ev.stopPropagation();
-        showToast(`#${c.seq} [${c.status}] ${c.title}${c.resolution?.commitSha ? ` · Fixed ${c.resolution.commitSha}` : ''}`, 4200);
+        openPinThreadCard(c, c.elementRect.x, c.elementRect.y);
       };
       pinsLayer.appendChild(p);
     }
   }
 
+  function resetModes() {
+    mode = 'idle';
+    dragStart = null;
+    dragRect = null;
+    btnPin.classList.remove('active');
+    btnPin.textContent = 'Pin';
+    btnArea.classList.remove('active');
+    btnArea.textContent = '▭ Area';
+    btnVideo.classList.remove('active');
+    btnVideo.textContent = '● Video';
+    hud.classList.remove('visible');
+    hudAction.classList.remove('stop');
+    hudAction.textContent = 'Cancel';
+    hb.style.display = 'none';
+    ht.style.display = 'none';
+    marqueeEl.style.display = 'none';
+    setCrosshairCursor(false);
+  }
+
   function startPicking() {
+    // Auto-detect highlighted text for Text-Quote Pin (Agentation parity!)
+    const sel = window.getSelection?.();
+    const selText = sel && !sel.isCollapsed ? sel.toString().trim() : '';
+    if (selText && selText.length >= 2 && selText.length <= 600) {
+      const range = sel.getRangeAt(0);
+      const r = range.getBoundingClientRect();
+      const anchorEl = range.commonAncestorContainer?.nodeType === 1 ? range.commonAncestorContainer : range.commonAncestorContainer?.parentElement;
+      resetModes();
+      beginCapture({
+        kind: 'text_pin',
+        el: anchorEl,
+        clickX: Math.round(r.left + r.width / 2),
+        clickY: Math.round(r.top + r.height / 2),
+        selectedText: selText,
+        highlightRect: { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) },
+      });
+      return;
+    }
+
+    resetModes();
     pop.classList.remove('open');
+    closePinCard();
     dock.classList.add('visible');
-    picking = true;
+    mode = 'pin';
     btnPin.classList.add('active');
-    btnPin.textContent = 'Click Element…';
+    btnPin.textContent = 'Click El…';
+    hudText.textContent = 'wrkl Pin Mode — Click any element to capture (or select text first to quote)';
+    hudAction.textContent = 'Cancel';
     hud.classList.add('visible');
     setCrosshairCursor(true);
     syncCountAndPins();
   }
 
-  function stopPicking() {
-    picking = false;
-    btnPin.classList.remove('active');
-    btnPin.textContent = 'Pin Element';
-    hud.classList.remove('visible');
-    hb.style.display = 'none';
-    ht.style.display = 'none';
-    setCrosshairCursor(false);
+  function startAreaSelect() {
+    resetModes();
+    pop.classList.remove('open');
+    closePinCard();
+    dock.classList.add('visible');
+    mode = 'area';
+    btnArea.classList.add('active');
+    btnArea.textContent = 'Dragging…';
+    hudText.textContent = 'wrkl Area Select — Drag a box over any region or empty space';
+    hudAction.textContent = 'Cancel';
+    hud.classList.add('visible');
+    setCrosshairCursor(true);
+    syncCountAndPins();
   }
 
-  async function beginCapture(el, clickX = null, clickY = null) {
+  async function startInstantReplay() {
+    resetModes();
+    pop.classList.remove('open');
+    closePinCard();
+    dock.classList.add('visible');
+    showToast('Capturing last 90s Instant Replay buffer…', 2000);
+    await beginCapture({ kind: 'instant_replay', includeReplay: true });
+  }
+
+  // Video + Mic Clip Recording (up to 60s, synced telemetry offsets + live speech transcript)
+  async function startVideoRecording() {
+    if (mode === 'recording') { stopVideoRecording(); return; }
+    resetModes();
+    pop.classList.remove('open');
+    closePinCard();
+    dock.classList.add('visible');
+
+    try {
+      const displayStream = await navigator.mediaDevices.getDisplayMedia({
+        video: { displaySurface: 'browser' },
+        audio: false,
+        preferCurrentTab: true,
+      });
+      const tracks = [...displayStream.getVideoTracks()];
+      recStreams = [displayStream];
+      // Best-effort mic capture (doesn't fail if no mic)
+      let micActive = false;
+      try {
+        const micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        recStreams.push(micStream);
+        tracks.push(...micStream.getAudioTracks());
+        micActive = true;
+      } catch {}
+
+      const combined = new MediaStream(tracks);
+      const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus')
+        ? 'video/webm;codecs=vp9,opus'
+        : (MediaRecorder.isTypeSupported('video/webm') ? 'video/webm' : '');
+      recChunks = [];
+      pendingTranscriptSegments = [];
+      recStartMs = Date.now();
+      mediaRecorder = mime ? new MediaRecorder(combined, { mimeType: mime, videoBitsPerSecond: 1400000 }) : new MediaRecorder(combined);
+      mediaRecorder.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) recChunks.push(ev.data); };
+      mediaRecorder.onstop = async () => {
+        clearInterval(recTimerInterval);
+        if (recSpeech) { try { recSpeech.stop(); } catch {} recSpeech = null; }
+        for (const s of recStreams) s.getTracks().forEach((t) => { try { t.stop(); } catch {} });
+        recStreams = [];
+        const durationMs = Date.now() - recStartMs;
+        const blob = new Blob(recChunks, { type: 'video/webm' });
+        recChunks = [];
+        resetModes();
+        if (!blob.size) { showToast('Empty video clip discarded.'); return; }
+        const videoDataUrl = await new Promise((resolve) => {
+          const fr = new FileReader();
+          fr.onloadend = () => resolve(fr.result);
+          fr.readAsDataURL(blob);
+        });
+        await beginCapture({
+          kind: 'video_clip',
+          videoDataUrl,
+          videoDurationMs: durationMs,
+          sinceTs: recStartMs,
+          transcriptSegments: pendingTranscriptSegments.slice(),
+        });
+      };
+
+      displayStream.getVideoTracks()[0]?.addEventListener('ended', () => {
+        if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
+      });
+
+      // Live Web Speech transcript synced to video timeline
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (micActive && SR) {
+        try {
+          recSpeech = new SR();
+          recSpeech.lang = 'en-US';
+          recSpeech.continuous = true;
+          recSpeech.interimResults = false;
+          recSpeech.onresult = (ev) => {
+            for (let i = ev.resultIndex; i < ev.results.length; i++) {
+              if (ev.results[i].isFinal) {
+                pendingTranscriptSegments.push({ tOffsetMs: Date.now() - recStartMs, text: ev.results[i][0].transcript.trim() });
+              }
+            }
+          };
+          recSpeech.start();
+        } catch {}
+      }
+
+      mode = 'recording';
+      btnVideo.classList.add('active');
+      btnVideo.textContent = '■ Stop';
+      hudAction.textContent = '■ Stop & Attach';
+      hudAction.classList.add('stop');
+      hud.classList.add('visible');
+      mediaRecorder.start(500);
+
+      const updateTimer = () => {
+        const sec = Math.floor((Date.now() - recStartMs) / 1000);
+        hudText.textContent = `REC 00:${String(sec).padStart(2, '0')} / 01:00${micActive ? ' · Mic ON' : ' · Video only'}`;
+        if (sec >= 60) stopVideoRecording();
+      };
+      updateTimer();
+      recTimerInterval = setInterval(updateTimer, 500);
+    } catch (err) {
+      resetModes();
+      showToast(err?.name === 'NotAllowedError' ? 'Screen recording cancelled.' : `Recording failed: ${err?.message || err}`);
+    }
+  }
+
+  function stopVideoRecording() {
+    if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+      try { mediaRecorder.stop(); } catch {}
+    } else {
+      resetModes();
+    }
+  }
+
+  async function beginCapture({
+    kind = 'element_pin',
+    el = null,
+    clickX = null,
+    clickY = null,
+    regionRect = null,
+    selectedText = null,
+    highlightRect = null,
+    includeReplay = false,
+    videoDataUrl = null,
+    videoDurationMs = 0,
+    sinceTs = 0,
+    transcriptSegments = [],
+  } = {}) {
     let elInfo = null;
-    let rect = null;
+    let rect = highlightRect || regionRect || null;
     if (el && el.nodeType === 1) {
       const r = el.getBoundingClientRect();
       const cs = getComputedStyle(el);
-      rect = { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height), pageX: Math.round(r.x + window.scrollX), pageY: Math.round(r.y + window.scrollY) };
+      const elRect = { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height), pageX: Math.round(r.x + window.scrollX), pageY: Math.round(r.y + window.scrollY) };
+      if (!rect) rect = elRect;
       elInfo = {
         selector: buildSelector(el),
         tagName: el.tagName.toLowerCase(),
@@ -290,48 +761,282 @@
         className: typeof el.className === 'string' ? el.className.slice(0, 240) : '',
         textSnippet: (el.innerText || '').trim().slice(0, 220),
         outerHtmlSnippet: (el.outerHTML || '').slice(0, 1200),
-        rect,
+        rect: elRect,
         computedStyles: { display: cs.display, position: cs.position, fontSize: cs.fontSize, color: cs.color, backgroundColor: cs.backgroundColor, zIndex: cs.zIndex, overflow: cs.overflow },
       };
     }
 
-    let tel = { consoleLogs: [], networkLogs: [], breadcrumbs: [], reactInfo: null };
+    let tel = { consoleLogs: [], networkLogs: [], wsLogs: [], breadcrumbs: [], env: null, storageSnapshot: null, reactInfo: null, replayEvents: null };
     let shot = null;
     try {
       [tel, shot] = await Promise.all([
-        requestPageTelemetry(clickX, clickY),
+        requestPageTelemetry({ x: clickX, y: clickY, includeReplay, sinceTs }),
         captureNativeScreenshot(rect),
       ]);
     } catch {}
 
     if (elInfo && tel?.reactInfo) Object.assign(elInfo, tel.reactInfo);
+    pendingKind = kind;
     pendingEl = elInfo;
+    pendingRegionRect = regionRect;
+    pendingSelectedText = selectedText;
     pendingTelemetry = tel;
     pendingShotDataUrl = shot;
+    pendingVideoDataUrl = videoDataUrl;
+    pendingVideoDurationMs = videoDurationMs;
+    pendingTranscriptSegments = transcriptSegments;
+    pendingReplayEvents = includeReplay ? (tel?.replayEvents || []) : null;
 
-    shadow.getElementById('pop-title').textContent = elInfo ? 'Pin Element Capture' : 'Flow Bug Capture';
+    const titleMap = {
+      element_pin: 'Pin Element Capture',
+      area_pin: 'Area Selection Capture',
+      text_pin: 'Text Quote Capture',
+      instant_replay: '⏪ Instant Replay (Last 90s)',
+      video_clip: `● Video + Mic Clip (${Math.max(1, Math.round(videoDurationMs / 1000))}s)`,
+      flow_bug: 'Flow Bug Capture',
+    };
+    shadow.getElementById('pop-title').textContent = titleMap[kind] || 'Capture';
     targetEl.textContent = elInfo
       ? `${elInfo.reactComponent ? `<${elInfo.reactComponent}> · ` : ''}${elInfo.selector}${elInfo.sourceFile ? ` (${elInfo.sourceFile.split('/').slice(-2).join('/')})` : ''}`
-      : `${location.pathname}${location.hash}`;
+      : (regionRect ? `Region ${regionRect.width}×${regionRect.height}px at (${regionRect.x}, ${regionRect.y})` : `${location.pathname}${location.hash}`);
+
+    if (selectedText) {
+      popQuote.textContent = `“${selectedText.slice(0, 220)}”`;
+      popQuote.style.display = 'block';
+    } else {
+      popQuote.style.display = 'none';
+    }
+
     if (shot) {
       popPreview.src = shot;
-      popPreview.style.display = 'block';
+      previewWrap.classList.add('show');
     } else {
-      popPreview.style.display = 'none';
+      previewWrap.classList.remove('show');
     }
+
+    if (videoDataUrl) {
+      popVideo.src = videoDataUrl;
+      popVideo.style.display = 'block';
+    } else {
+      popVideo.removeAttribute('src');
+      popVideo.style.display = 'none';
+    }
+
     const errC = (tel?.consoleLogs || []).filter((c) => c.level === 'error' || c.level === 'unhandledrejection').length;
     const failN = (tel?.networkLogs || []).filter((n) => !n.ok || n.status >= 400).length;
-    metaEl.textContent = `${shot ? 'Retina PNG ready · ' : 'No PNG · '}${errC} console err · ${failN} failed API · ${(tel?.breadcrumbs || []).length} clicks`;
-    noteEl.value = '';
+    const wsC = (tel?.wsLogs || []).length;
+    const repC = pendingReplayEvents ? pendingReplayEvents.length : 0;
+    metaEl.textContent = [
+      shot ? 'Retina PNG' : null,
+      videoDataUrl ? `WebM ${Math.max(1, Math.round(videoDurationMs / 1000))}s` : null,
+      repC ? `${repC} replay frames` : null,
+      `${errC} console err`,
+      `${failN} failed API`,
+      wsC ? `${wsC} WS` : null,
+      `${(tel?.breadcrumbs || []).length} steps`,
+    ].filter(Boolean).join(' · ');
+
+    const spokenText = transcriptSegments.map((s) => s.text).join(' ').trim();
+    noteEl.value = spokenText || (selectedText ? `Copy issue on "${selectedText.slice(0, 90)}": ` : '');
     dock.classList.add('visible');
     pop.classList.add('open');
     noteEl.focus();
   }
 
-  btnPin.onclick = () => (picking ? stopPicking() : startPicking());
-  shadow.getElementById('hud-cancel').onclick = () => stopPicking();
-  shadow.getElementById('btn-flow').onclick = () => { stopPicking(); beginCapture(null); };
-  shadow.getElementById('btn-hide').onclick = () => { stopPicking(); closePop(); dock.classList.remove('visible'); pinsLayer.innerHTML = ''; };
+  // ==================== SCREENSHOT ANNOTATION EDITOR (Arrows, Boxes, Freehand, Text, Blur) ====================
+  const edBackdrop = shadow.getElementById('ed-backdrop');
+  const edCanvas = shadow.getElementById('ed-canvas');
+  const edCtx = edCanvas.getContext('2d');
+  let edBaseImg = null;
+  let edTool = 'arrow';
+  let edColor = '#EF4444';
+  let edOps = [];
+  let edDraft = null;
+
+  function drawArrow(ctx, x1, y1, x2, y2, color, lw) {
+    const head = Math.max(14, lw * 4);
+    const angle = Math.atan2(y2 - y1, x2 - x1);
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = lw;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - head * Math.cos(angle - Math.PI / 6), y2 - head * Math.sin(angle - Math.PI / 6));
+    ctx.lineTo(x2 - head * Math.cos(angle + Math.PI / 6), y2 - head * Math.sin(angle + Math.PI / 6));
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function applyPixelBlur(ctx, x, y, w, h) {
+    const rx = Math.max(0, Math.round(Math.min(x, x + w)));
+    const ry = Math.max(0, Math.round(Math.min(y, y + h)));
+    const rw = Math.min(edCanvas.width - rx, Math.round(Math.abs(w)));
+    const rh = Math.min(edCanvas.height - ry, Math.round(Math.abs(h)));
+    if (rw < 4 || rh < 4) return;
+    const block = Math.max(10, Math.round(Math.min(edCanvas.width, edCanvas.height) / 90));
+    const imgData = ctx.getImageData(rx, ry, rw, rh);
+    const d = imgData.data;
+    for (let py = 0; py < rh; py += block) {
+      for (let px = 0; px < rw; px += block) {
+        const idx = (py * rw + px) * 4;
+        const r = d[idx], g = d[idx + 1], b = d[idx + 2], a = d[idx + 3];
+        for (let by = 0; by < block && py + by < rh; by++) {
+          for (let bx = 0; bx < block && px + bx < rw; bx++) {
+            const bi = ((py + by) * rw + (px + bx)) * 4;
+            d[bi] = r; d[bi + 1] = g; d[bi + 2] = b; d[bi + 3] = a;
+          }
+        }
+      }
+    }
+    ctx.putImageData(imgData, rx, ry);
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(rx, ry, rw, rh);
+  }
+
+  function redrawEditor() {
+    if (!edBaseImg) return;
+    edCtx.clearRect(0, 0, edCanvas.width, edCanvas.height);
+    edCtx.drawImage(edBaseImg, 0, 0);
+    const lw = Math.max(3, Math.round(edCanvas.width / 380));
+    const allOps = edDraft ? [...edOps, edDraft] : edOps;
+    for (const op of allOps) {
+      if (op.type === 'blur') {
+        applyPixelBlur(edCtx, op.x1, op.y1, op.x2 - op.x1, op.y2 - op.y1);
+      } else if (op.type === 'rect') {
+        edCtx.save();
+        edCtx.strokeStyle = op.color;
+        edCtx.lineWidth = lw;
+        edCtx.strokeRect(op.x1, op.y1, op.x2 - op.x1, op.y2 - op.y1);
+        edCtx.restore();
+      } else if (op.type === 'arrow') {
+        drawArrow(edCtx, op.x1, op.y1, op.x2, op.y2, op.color, lw);
+      } else if (op.type === 'pen' && op.points.length > 1) {
+        edCtx.save();
+        edCtx.strokeStyle = op.color;
+        edCtx.lineWidth = lw;
+        edCtx.lineCap = 'round';
+        edCtx.lineJoin = 'round';
+        edCtx.beginPath();
+        edCtx.moveTo(op.points[0].x, op.points[0].y);
+        for (let i = 1; i < op.points.length; i++) edCtx.lineTo(op.points[i].x, op.points[i].y);
+        edCtx.stroke();
+        edCtx.restore();
+      } else if (op.type === 'text' && op.text) {
+        const fs = Math.max(18, Math.round(edCanvas.width / 62));
+        edCtx.save();
+        edCtx.font = `700 ${fs}px Inter, -apple-system, sans-serif`;
+        const tw = edCtx.measureText(op.text).width;
+        edCtx.fillStyle = op.color;
+        edCtx.fillRect(op.x1 - 8, op.y1 - fs - 4, tw + 16, fs + 12);
+        edCtx.fillStyle = '#FFFFFF';
+        edCtx.fillText(op.text, op.x1, op.y1);
+        edCtx.restore();
+      }
+    }
+  }
+
+  function openAnnotationEditor() {
+    if (!pendingShotDataUrl) return;
+    const img = new Image();
+    img.onload = () => {
+      edBaseImg = img;
+      edCanvas.width = img.width;
+      edCanvas.height = img.height;
+      edOps = [];
+      edDraft = null;
+      redrawEditor();
+      edBackdrop.classList.add('open');
+    };
+    img.src = pendingShotDataUrl;
+  }
+
+  function canvasCoords(ev) {
+    const r = edCanvas.getBoundingClientRect();
+    return {
+      x: (ev.clientX - r.left) * (edCanvas.width / r.width),
+      y: (ev.clientY - r.top) * (edCanvas.height / r.height),
+    };
+  }
+
+  const edTextIn = shadow.getElementById('ed-text-in');
+  edCanvas.addEventListener('mousedown', (ev) => {
+    const pt = canvasCoords(ev);
+    if (edTool === 'text') {
+      const txt = (edTextIn.value || '').trim() || 'Fix this';
+      edOps.push({ type: 'text', x1: pt.x, y1: pt.y, text: txt.slice(0, 80), color: edColor });
+      redrawEditor();
+      return;
+    }
+    edDraft = edTool === 'pen'
+      ? { type: 'pen', points: [pt], color: edColor }
+      : { type: edTool, x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y, color: edColor };
+    redrawEditor();
+  });
+  edCanvas.addEventListener('mousemove', (ev) => {
+    if (!edDraft) return;
+    const pt = canvasCoords(ev);
+    if (edDraft.type === 'pen') edDraft.points.push(pt);
+    else { edDraft.x2 = pt.x; edDraft.y2 = pt.y; }
+    redrawEditor();
+  });
+  const finishEdStroke = () => {
+    if (!edDraft) return;
+    edOps.push(edDraft);
+    edDraft = null;
+    redrawEditor();
+  };
+  edCanvas.addEventListener('mouseup', finishEdStroke);
+  edCanvas.addEventListener('mouseleave', finishEdStroke);
+
+  shadow.querySelectorAll('.ed-tool[data-tool]').forEach((b) => {
+    b.onclick = () => {
+      edTool = b.dataset.tool;
+      shadow.querySelectorAll('.ed-tool[data-tool]').forEach((x) => x.classList.toggle('on', x === b));
+      edTextIn.style.display = edTool === 'text' ? 'inline-block' : 'none';
+      if (edTool === 'text') edTextIn.focus();
+    };
+  });
+  shadow.querySelectorAll('.ed-color').forEach((b) => {
+    b.onclick = () => {
+      edColor = b.dataset.color;
+      shadow.querySelectorAll('.ed-color').forEach((x) => x.classList.toggle('on', x === b));
+    };
+  });
+  shadow.getElementById('ed-undo').onclick = () => { edOps.pop(); redrawEditor(); };
+  shadow.getElementById('ed-clear').onclick = () => { edOps = []; redrawEditor(); };
+  shadow.getElementById('ed-cancel').onclick = () => { edBackdrop.classList.remove('open'); };
+  shadow.getElementById('ed-apply').onclick = () => {
+    pendingShotDataUrl = edCanvas.toDataURL('image/png');
+    popPreview.src = pendingShotDataUrl;
+    edBackdrop.classList.remove('open');
+    showToast('Annotations applied to Retina PNG ✓');
+  };
+  shadow.getElementById('btn-annotate').onclick = openAnnotationEditor;
+  popPreview.onclick = openAnnotationEditor;
+
+  // ==================== DOCK & POPOVER CONTROLS ====================
+  btnPin.onclick = () => (mode === 'pin' ? resetModes() : startPicking());
+  btnArea.onclick = () => (mode === 'area' ? resetModes() : startAreaSelect());
+  shadow.getElementById('btn-replay').onclick = () => startInstantReplay();
+  btnVideo.onclick = () => startVideoRecording();
+  btnFreeze.onclick = () => toggleAnimationFreeze();
+  hudAction.onclick = () => (mode === 'recording' ? stopVideoRecording() : resetModes());
+  shadow.getElementById('btn-hide').onclick = () => {
+    if (mode === 'recording') stopVideoRecording();
+    resetModes();
+    closePop();
+    closePinCard();
+    dock.classList.remove('visible');
+    pinsLayer.innerHTML = '';
+  };
 
   shadow.getElementById('btn-send').onclick = async () => {
     const b = shadow.getElementById('btn-send');
@@ -357,24 +1062,39 @@
   shadow.getElementById('pop-close').onclick = closePop;
   shadow.getElementById('pop-cancel').onclick = closePop;
 
+  shadow.getElementById('pop-copy-md').onclick = () => {
+    const md = buildLocalMarkdown({
+      severity: selectedSev,
+      note: noteEl.value.trim(),
+      url: location.href,
+      element: pendingEl,
+      regionRect: pendingRegionRect,
+      selectedText: pendingSelectedText,
+      consoleLogs: pendingTelemetry?.consoleLogs || [],
+      networkLogs: pendingTelemetry?.networkLogs || [],
+      breadcrumbs: pendingTelemetry?.breadcrumbs || [],
+    });
+    copyText(md);
+  };
+
   const micBtn = shadow.getElementById('pop-mic');
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) micBtn.style.display = 'none';
   micBtn.onclick = () => {
     if (!SR) return;
-    if (recognition) { try { recognition.stop(); } catch {} recognition = null; micBtn.classList.remove('rec'); micBtn.textContent = 'Mic (Speak)'; return; }
+    if (recognition) { try { recognition.stop(); } catch {} recognition = null; micBtn.classList.remove('rec'); micBtn.textContent = 'Mic'; return; }
     recognition = new SR();
     recognition.lang = 'en-US';
     recognition.continuous = true;
     recognition.interimResults = false;
     micBtn.classList.add('rec');
-    micBtn.textContent = 'Listening… (Stop)';
+    micBtn.textContent = 'Stop Mic';
     recognition.onresult = (ev) => {
       let chunk = '';
       for (let i = ev.resultIndex; i < ev.results.length; i++) if (ev.results[i].isFinal) chunk += ev.results[i][0].transcript + ' ';
       if (chunk) noteEl.value = `${noteEl.value}${noteEl.value && !noteEl.value.endsWith(' ') ? ' ' : ''}${chunk.trim()}`;
     };
-    recognition.onend = () => { recognition = null; micBtn.classList.remove('rec'); micBtn.textContent = 'Mic (Speak)'; };
+    recognition.onend = () => { recognition = null; micBtn.classList.remove('rec'); micBtn.textContent = 'Mic'; };
     recognition.start();
   };
 
@@ -383,7 +1103,7 @@
     if (!note) { noteEl.focus(); return; }
     const saveBtn = shadow.getElementById('pop-save');
     saveBtn.disabled = true;
-    saveBtn.textContent = 'Saving…';
+    saveBtn.textContent = 'Uploading…';
     const res = await safeSendMessage({
       type: 'API_REQUEST',
       method: 'POST',
@@ -391,16 +1111,25 @@
       body: {
         note,
         severity: selectedSev,
-        kind: pendingEl ? 'element_pin' : 'flow_bug',
+        kind: pendingKind,
         url: location.href,
         pathname: location.pathname,
         viewport: { width: window.innerWidth, height: window.innerHeight, dpr: window.devicePixelRatio || 1 },
         userAgent: navigator.userAgent,
+        env: pendingTelemetry?.env || null,
+        storageSnapshot: pendingTelemetry?.storageSnapshot || null,
         element: pendingEl,
+        regionRect: pendingRegionRect,
+        selectedText: pendingSelectedText,
         consoleLogs: pendingTelemetry?.consoleLogs || [],
         networkLogs: pendingTelemetry?.networkLogs || [],
+        wsLogs: pendingTelemetry?.wsLogs || [],
         breadcrumbs: pendingTelemetry?.breadcrumbs || [],
         screenshotDataUrl: pendingShotDataUrl,
+        videoDataUrl: pendingVideoDataUrl,
+        videoDurationMs: pendingVideoDurationMs,
+        transcriptSegments: pendingTranscriptSegments,
+        replayEvents: pendingReplayEvents,
       },
     });
     saveBtn.disabled = false;
@@ -418,32 +1147,79 @@
     const next = forceShow != null ? forceShow : !dock.classList.contains('visible');
     dock.classList.toggle('visible', next);
     if (next) syncCountAndPins();
-    else { stopPicking(); closePop(); pinsLayer.innerHTML = ''; }
+    else { resetModes(); closePop(); closePinCard(); pinsLayer.innerHTML = ''; }
   }
 
+  // ==================== DOCUMENT INTERACTION LISTENERS ====================
+  const onMouseDown = (e) => {
+    if (!alive || mode !== 'area' || e.target === host) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dragStart = { x: e.clientX, y: e.clientY };
+    dragRect = { x: e.clientX, y: e.clientY, width: 0, height: 0 };
+    marqueeEl.style.display = 'block';
+    marqueeEl.style.left = `${e.clientX}px`;
+    marqueeEl.style.top = `${e.clientY}px`;
+    marqueeEl.style.width = '0px';
+    marqueeEl.style.height = '0px';
+  };
+
   const onMouseMove = (e) => {
-    if (!alive || !picking || e.target === host) return;
-    const r = e.target.getBoundingClientRect();
-    hb.style.display = 'block';
-    hb.style.left = `${r.left}px`;
-    hb.style.top = `${r.top}px`;
-    hb.style.width = `${r.width}px`;
-    hb.style.height = `${r.height}px`;
-    ht.textContent = buildSelector(e.target);
-    ht.style.display = 'block';
-    ht.style.left = `${Math.max(8, Math.min(window.innerWidth - 360, r.left))}px`;
-    ht.style.top = `${Math.max(8, r.top - 26)}px`;
+    if (!alive || e.target === host) return;
+    if (mode === 'pin') {
+      const r = e.target.getBoundingClientRect();
+      hb.style.display = 'block';
+      hb.style.left = `${r.left}px`;
+      hb.style.top = `${r.top}px`;
+      hb.style.width = `${r.width}px`;
+      hb.style.height = `${r.height}px`;
+      ht.textContent = buildSelector(e.target);
+      ht.style.display = 'block';
+      ht.style.left = `${Math.max(8, Math.min(window.innerWidth - 360, r.left))}px`;
+      ht.style.top = `${Math.max(8, r.top - 26)}px`;
+    } else if (mode === 'area' && dragStart) {
+      const x = Math.min(dragStart.x, e.clientX);
+      const y = Math.min(dragStart.y, e.clientY);
+      const w = Math.abs(e.clientX - dragStart.x);
+      const h = Math.abs(e.clientY - dragStart.y);
+      dragRect = { x: Math.round(x), y: Math.round(y), width: Math.round(w), height: Math.round(h), pageX: Math.round(x + window.scrollX), pageY: Math.round(y + window.scrollY) };
+      marqueeEl.style.left = `${x}px`;
+      marqueeEl.style.top = `${y}px`;
+      marqueeEl.style.width = `${w}px`;
+      marqueeEl.style.height = `${h}px`;
+      marqueeDim.textContent = `${dragRect.width} × ${dragRect.height}px`;
+    }
+  };
+
+  const onMouseUp = (e) => {
+    if (!alive || mode !== 'area' || !dragStart) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const r = dragRect;
+    resetModes();
+    if (!r || r.width < 12 || r.height < 12) {
+      showToast('Drag a larger box to capture an area.');
+      return;
+    }
+    const centerEl = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    beginCapture({
+      kind: 'area_pin',
+      el: centerEl && centerEl !== host ? centerEl : null,
+      clickX: Math.round(r.x + r.width / 2),
+      clickY: Math.round(r.y + r.height / 2),
+      regionRect: r,
+    });
   };
 
   const onClick = (e) => {
-    if (!alive || !picking || e.target === host) return;
+    if (!alive || mode !== 'pin' || e.target === host) return;
     e.preventDefault();
     e.stopPropagation();
     const target = e.target;
     const x = e.clientX;
     const y = e.clientY;
-    stopPicking();
-    beginCapture(target, x, y);
+    resetModes();
+    beginCapture({ kind: 'element_pin', el: target, clickX: x, clickY: y });
   };
 
   const onKeyDown = (e) => {
@@ -451,44 +1227,59 @@
     if (e.altKey && (e.code === 'KeyB' || String(e.key || '').toLowerCase() === 'b')) {
       e.preventDefault();
       startPicking();
-    } else if (e.key === 'Escape' && (picking || pop.classList.contains('open'))) {
-      stopPicking();
-      closePop();
+    } else if (e.altKey && e.shiftKey && (e.code === 'KeyA' || String(e.key || '').toLowerCase() === 'a')) {
+      e.preventDefault();
+      startAreaSelect();
+    } else if (e.altKey && e.shiftKey && (e.code === 'KeyP' || String(e.key || '').toLowerCase() === 'p')) {
+      e.preventDefault();
+      toggleAnimationFreeze();
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && edBackdrop.classList.contains('open')) {
+      e.preventDefault();
+      edOps.pop();
+      redrawEditor();
+    } else if (e.key === 'Escape') {
+      if (edBackdrop.classList.contains('open')) { edBackdrop.classList.remove('open'); return; }
+      if (pinCard.classList.contains('open')) { closePinCard(); return; }
+      if (mode === 'recording') { stopVideoRecording(); return; }
+      if (mode !== 'idle' || pop.classList.contains('open')) {
+        resetModes();
+        closePop();
+      }
     }
   };
 
   const onTeardown = (ev) => {
     if (ev?.detail?.next === INSTANCE_ID) return;
     alive = false;
-    stopPicking();
+    if (frozen) toggleAnimationFreeze(false);
+    resetModes();
     closePop();
+    closePinCard();
+    document.removeEventListener('mousedown', onMouseDown, true);
     document.removeEventListener('mousemove', onMouseMove, true);
+    document.removeEventListener('mouseup', onMouseUp, true);
     document.removeEventListener('click', onClick, true);
     document.removeEventListener('keydown', onKeyDown, true);
     window.removeEventListener('wrkl-ext-teardown', onTeardown);
     host.remove();
   };
 
+  document.addEventListener('mousedown', onMouseDown, true);
   document.addEventListener('mousemove', onMouseMove, true);
+  document.addEventListener('mouseup', onMouseUp, true);
   document.addEventListener('click', onClick, true);
   document.addEventListener('keydown', onKeyDown, true);
   window.addEventListener('wrkl-ext-teardown', onTeardown);
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (!alive) return;
-    if (msg.type === 'PING') {
-      sendResponse({ ok: true, instance: INSTANCE_ID });
-    } else if (msg.type === 'TOGGLE_OVERLAY') {
-      toggleOverlay(msg.show ?? null);
-      sendResponse({ ok: true, visible: dock.classList.contains('visible') });
-    } else if (msg.type === 'START_PIN') {
-      startPicking();
-      sendResponse({ ok: true, picking: true });
-    } else if (msg.type === 'START_FLOW') {
-      stopPicking();
-      toggleOverlay(true);
-      beginCapture(null);
-      sendResponse({ ok: true });
-    }
+    if (msg.type === 'PING') sendResponse({ ok: true, instance: INSTANCE_ID });
+    else if (msg.type === 'TOGGLE_OVERLAY') { toggleOverlay(msg.show ?? null); sendResponse({ ok: true, visible: dock.classList.contains('visible') }); }
+    else if (msg.type === 'START_PIN') { startPicking(); sendResponse({ ok: true, mode }); }
+    else if (msg.type === 'START_AREA') { startAreaSelect(); sendResponse({ ok: true, mode }); }
+    else if (msg.type === 'START_REPLAY') { startInstantReplay(); sendResponse({ ok: true }); }
+    else if (msg.type === 'START_VIDEO') { startVideoRecording(); sendResponse({ ok: true }); }
+    else if (msg.type === 'TOGGLE_FREEZE') { toggleAnimationFreeze(); sendResponse({ ok: true, frozen }); }
+    else if (msg.type === 'START_FLOW') { resetModes(); toggleOverlay(true); beginCapture({ kind: 'flow_bug' }); sendResponse({ ok: true }); }
   });
 })();
