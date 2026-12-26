@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { totalmem } from 'node:os';
 
 function runCmd(cmd, args, cwd, timeout = 45_000, extraEnv = {}, onLine = null) {
   return new Promise((resolve) => {
@@ -126,14 +127,22 @@ export function createRefinery({ mcpPlane, home = process.env.HOME || '$HOME' })
     saveState();
     lastMessage = persisted.lastVerifySummary;
 
+    const hostGb = Math.floor(totalmem() / (1024 ** 3));
+    const refHigh = process.env.WRKL_REFINERY_MEM_HIGH || (hostGb >= 64 ? '28G' : hostGb >= 32 ? '16G' : '8G');
+    const refMax = process.env.WRKL_REFINERY_MEM_MAX || (hostGb >= 64 ? '36G' : hostGb >= 32 ? '20G' : '12G');
+    const refCpu = process.env.WRKL_REFINERY_CPU_QUOTA || (hostGb >= 64 ? '600%' : '350%');
+    const sharedTurboCache = process.env.TURBO_CACHE_DIR || join(worktreeDir, '..', '.turbo-cache');
+    mkdirSync(sharedTurboCache, { recursive: true });
+
     const cmd = existsSync('/usr/bin/systemd-run') ? 'systemd-run' : 'nice';
     const args = cmd === 'systemd-run'
-      ? ['--user', '--scope', '--quiet', '-p', 'MemoryHigh=8G', '-p', 'MemoryMax=10G', '-p', 'CPUQuota=300%', '--', 'nice', '-n', '10', 'corepack', 'pnpm', 'verify']
+      ? ['--user', '--scope', '--quiet', '-p', `MemoryHigh=${refHigh}`, '-p', `MemoryMax=${refMax}`, '-p', 'MemorySwapMax=0', '-p', `CPUQuota=${refCpu}`, '--', 'nice', '-n', '10', 'corepack', 'pnpm', 'verify']
       : ['-n', '10', 'corepack', 'pnpm', 'verify'];
 
     const res = await runCmd(cmd, args, worktreeDir, 15 * 60_000, {
       HOME: home,
       PATH: `${join(home, '.local', 'bin')}:${process.env.PATH || '/usr/bin:/bin'}`,
+      TURBO_CACHE_DIR: sharedTurboCache,
       VITEST_MAX_WORKERS: '2',
       UV_THREADPOOL_SIZE: '2',
     });
@@ -308,7 +317,7 @@ export function createRefinery({ mcpPlane, home = process.env.HOME || '$HOME' })
                 HOME: home,
                 PATH: `${join(home, '.local', 'bin')}:${process.env.PATH || '/usr/bin:/bin'}`,
                 NODE_OPTIONS: '--max-old-space-size=8192',
-                TURBO_CACHE_DIR: join(worktreeDir, '.turbo', 'cache'),
+                TURBO_CACHE_DIR: process.env.TURBO_CACHE_DIR || join(worktreeDir, '..', '.turbo-cache'),
               },
               (line) => { if (activeJob) activeJob.lastOutputLine = line; },
             );

@@ -13,6 +13,7 @@
 import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
+import { totalmem } from 'node:os';
 
 const POLL_MS = 15_000;
 const BACKOFF_MS = 90_000;
@@ -162,9 +163,15 @@ export function createWorkerSupervisor({ mcpPlane, config }) {
     const logStream = createWriteStream(w.logPath, { flags: 'a' });
     logStream.write(`\n=== [${w.lastRunAt}] wrkl ${w.id} (run #${w.runs}) ===\n`);
 
+    const hostGb = Math.floor(totalmem() / (1024 ** 3));
+    const memHigh = process.env.WRKL_WORKER_MEM_HIGH || (hostGb >= 64 ? '20G' : hostGb >= 32 ? '16G' : '8G');
+    const memMax = process.env.WRKL_WORKER_MEM_MAX || (hostGb >= 64 ? '26G' : hostGb >= 32 ? '20G' : '12G');
+    const sharedTurboCache = process.env.TURBO_CACHE_DIR || join(config.worktreesDir || config.repoDir, '.turbo-cache');
+    mkdirSync(sharedTurboCache, { recursive: true });
+
     const spawnCmd = useSystemd ? 'systemd-run' : cmd;
     const spawnArgs = useSystemd
-      ? ['--user', '--scope', '--quiet', '-p', 'MemoryHigh=8G', '-p', 'MemoryMax=12G', '--', cmd, ...args]
+      ? ['--user', '--scope', '--quiet', '-p', `MemoryHigh=${memHigh}`, '-p', `MemoryMax=${memMax}`, '-p', 'MemorySwapMax=0', '--', cmd, ...args]
       : args;
 
     const runStart = Date.now();
@@ -172,7 +179,7 @@ export function createWorkerSupervisor({ mcpPlane, config }) {
       cwd: workdir,
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: true,
-      env: { ...process.env },
+      env: { ...process.env, TURBO_CACHE_DIR: sharedTurboCache },
     });
     w.child = child;
     w.pid = child.pid ?? null;
