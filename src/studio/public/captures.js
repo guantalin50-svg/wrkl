@@ -51,6 +51,7 @@
       text_pin: 'Text Quote',
       video_clip: 'Video + Mic',
       instant_replay: 'Instant Replay',
+      journey: 'Multi-Step Journey',
       flow_bug: 'Flow Bug',
       ux_tweak: 'UX Tweak',
     })[k] || k || 'Capture';
@@ -407,7 +408,53 @@
             </div>
           ` : ''}
 
-          ${c.screenshotUrl ? `
+          ${(c.journeySteps || []).length ? `
+            <div style="border:1px solid var(--v2-line);border-radius:10px;padding:12px 14px;background:var(--v2-sunken)">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+                <div class="eyebrow">Multi-Step Journey Storyboard (${c.journeySteps.length} steps${c.journeyWaitMs ? ` · ${Math.round(c.journeyWaitMs / 1000)}s async wait` : ''})</div>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:10px">
+                ${c.journeySteps.map((s) => {
+                  if (s.role === 'wait') {
+                    return `
+                      <div style="padding:8px 12px;border:1px dashed var(--v2-warn);border-radius:8px;background:var(--v2-warn-bg);color:var(--v2-warn);font-size:12px;display:flex;justify-content:space-between;align-items:center">
+                        <strong>⏱ Step ${s.index} · Waited ${Math.round((s.waitMs || 0) / 1000)}s</strong>
+                        <span>${esc(s.note || 'Async wait period')}${s.failedNetworkCount || s.consoleErrorCount ? ` · ${s.consoleErrorCount} console err, ${s.failedNetworkCount} failed API` : ''}</span>
+                      </div>
+                    `;
+                  }
+                  const tone = s.role === 'bug' ? 'is-bad' : (s.role === 'blast_radius' ? 'is-warn' : 'is-info');
+                  const rlbl = s.role === 'blast_radius' ? 'BLAST RADIUS' : String(s.role || 'step').toUpperCase();
+                  return `
+                    <div style="border:1px solid var(--v2-line);border-radius:9px;background:var(--v2-surface);overflow:hidden">
+                      <div style="padding:8px 12px;border-bottom:1px solid var(--v2-line);display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                        <div style="display:flex;align-items:center;gap:7px">
+                          <span class="v2-status-pill ${tone}">Step ${s.index} · ${esc(rlbl)}</span>
+                          <span class="mono muted" style="font-size:11.5px">${esc(s.pathname || s.url || 'page')}</span>
+                          ${s.element?.reactComponent ? `<span class="mono" style="font-size:11px">&lt;${esc(s.element.reactComponent)}&gt;</span>` : ''}
+                        </div>
+                        <div style="font-size:11px" class="muted">
+                          ${s.failedNetworkCount ? `<span style="color:var(--v2-bad)">${s.failedNetworkCount} failed API</span> · ` : ''}
+                          ${s.consoleErrorCount ? `<span style="color:var(--v2-bad)">${s.consoleErrorCount} console err</span> · ` : ''}
+                          ${esc(fmtTime(s.at))}
+                        </div>
+                      </div>
+                      <div style="padding:10px 12px;font-size:13px;line-height:1.5;white-space:pre-wrap">${esc(s.note || '(no note)')}</div>
+                      ${s.screenshotUrl ? `
+                        <div style="padding:0 12px 12px">
+                          <a href="${esc(s.screenshotUrl)}" target="_blank" rel="noopener">
+                            <img src="${esc(s.screenshotUrl)}" alt="Step ${s.index} screenshot" style="width:100%;max-height:240px;object-fit:cover;object-position:top;border-radius:7px;border:1px solid var(--v2-line);display:block" />
+                          </a>
+                        </div>
+                      ` : ''}
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+          ` : ''}
+
+          ${c.screenshotUrl && !(c.journeySteps || []).length ? `
             <div style="border:1px solid var(--v2-line);border-radius:10px;overflow:hidden;background:var(--v2-sunken)">
               <div style="padding:8px 12px;border-bottom:1px solid var(--v2-line);display:flex;justify-content:space-between;align-items:center">
                 <strong style="font-size:12px">Annotated Screenshot</strong>
@@ -633,6 +680,7 @@
                     <span>${esc(kindLabel(c.kind))}</span> ·
                     ${c.reactComponent ? `<span class="mono">&lt;${esc(c.reactComponent)}&gt;</span> · ` : ''}
                     ${esc(c.pathname || c.url || 'page')}
+                    ${c.journeyStepCount ? ` · ${c.journeyStepCount} steps${c.journeyWaitMs ? ` (${Math.round(c.journeyWaitMs / 1000)}s wait)` : ''}` : ''}
                     ${c.videoUrl ? ` · Video ${Math.max(1, Math.round((c.videoDurationMs || 0) / 1000))}s` : ''}
                     ${c.replayUrl ? ` · ⏪ Replay` : ''}
                     ${c.failedNetworkCount ? ` · <span style="color:var(--v2-bad)">${c.failedNetworkCount} failed API</span>` : ''}

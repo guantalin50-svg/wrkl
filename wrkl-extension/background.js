@@ -59,8 +59,8 @@ async function transcribeWithElevenLabs({ audioDataUrl, apiKey }) {
   const { blob, mime } = dataUrlToBlob(audioDataUrl, 'audio/webm');
   const ext = mime.includes('mp4') ? 'mp4' : (mime.includes('ogg') ? 'ogg' : 'webm');
 
-  // Prefer scribe_v2; automatically fall back to scribe_v1 if account tier rejects v2
-  for (const modelId of ['scribe_v2', 'scribe_v1']) {
+  // Prefer scribe_v3 (latest 2026 ElevenLabs STT flagship); fall back cleanly to scribe_v2 -> scribe_v1
+  for (const modelId of ['scribe_v3', 'scribe_v2', 'scribe_v1']) {
     const fd = new FormData();
     fd.append('file', blob, `capture-voice.${ext}`);
     fd.append('model_id', modelId);
@@ -80,7 +80,7 @@ async function transcribeWithElevenLabs({ audioDataUrl, apiKey }) {
       return { ok: true, provider: 'elevenlabs', model: modelId, text, segments };
     }
     const detail = data?.detail?.message || data?.detail || data?.message || `HTTP ${res.status}`;
-    if (modelId === 'scribe_v2' && (res.status === 400 || res.status === 404 || res.status === 422)) {
+    if (modelId !== 'scribe_v1' && (res.status === 400 || res.status === 404 || res.status === 422)) {
       continue;
     }
     return { ok: false, error: `ElevenLabs STT failed: ${String(detail).slice(0, 180)}` };
@@ -206,6 +206,133 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return sendResponse({ ok: true, dataUrl });
       } catch (err) {
         return sendResponse({ ok: false, error: err?.message || 'Screenshot capture failed' });
+      }
+    }
+
+    if (msg.type === 'JOURNEY_GET') {
+      const d = await chrome.storage.local.get(['wrklActiveJourney']);
+      return sendResponse({ ok: true, journey: d.wrklActiveJourney || null });
+    }
+
+    if (msg.type === 'JOURNEY_START') {
+      const journey = {
+        id: `JRN-${Date.now().toString(36)}`,
+        startedAt: new Date().toISOString(),
+        paused: false,
+        pauseStartedAt: null,
+        totalWaitMs: 0,
+        steps: [],
+      };
+      await chrome.storage.local.set({ wrklActiveJourney: journey });
+      return sendResponse({ ok: true, journey });
+    }
+
+    if (msg.type === 'JOURNEY_TOGGLE_PAUSE') {
+      const d = await chrome.storage.local.get(['wrklActiveJourney']);
+      const j = d.wrklActiveJourney;
+      if (!j) return sendResponse({ ok: false, error: 'No active journey' });
+      const now = Date.now();
+      if (!j.paused) {
+        j.paused = true;
+        j.pauseStartedAt = now;
+      } else {
+        const waitMs = Math.max(0, now - Number(j.pauseStartedAt || now));
+        j.paused = false;
+        j.pauseStartedAt = null;
+        j.totalWaitMs = Number(j.totalWaitMs || 0) + waitMs;
+        if (waitMs >= 2000) {
+          j.steps.push({
+            index: j.steps.length + 1,
+            role: 'wait',
+            at: new Date(now).toISOString(),
+            waitMs,
+            url: msg.url || '',
+            pathname: msg.pathname || '',
+            note: `Waited ${Math.round(waitMs / 1000)}s for async process`,
+            consoleLogs: Array.isArray(msg.consoleLogs) ? msg.consoleLogs : [],
+            networkLogs: Array.isArray(msg.networkLogs) ? msg.networkLogs : [],
+            wsLogs: Array.isArray(msg.wsLogs) ? msg.wsLogs : [],
+            breadcrumbs: Array.isArray(msg.breadcrumbs) ? msg.breadcrumbs : [],
+          });
+        }
+      }
+      await chrome.storage.local.set({ wrklActiveJourney: j });
+      return sendResponse({ ok: true, journey: j });
+    }
+
+    if (msg.type === 'JOURNEY_ADD_STEP') {
+      const d = await chrome.storage.local.get(['wrklActiveJourney']);
+      const j = d.wrklActiveJourney;
+      if (!j) return sendResponse({ ok: false, error: 'No active journey' });
+      const now = Date.now();
+      if (j.paused && j.pauseStartedAt) {
+        const waitMs = Math.max(0, now - Number(j.pauseStartedAt));
+        j.paused = false;
+        j.pauseStartedAt = null;
+        j.totalWaitMs = Number(j.totalWaitMs || 0) + waitMs;
+        if (waitMs >= 2000) {
+          j.steps.push({
+            index: j.steps.length + 1,
+            role: 'wait',
+            at: new Date(now).toISOString(),
+            waitMs,
+            url: msg.step?.url || '',
+            pathname: msg.step?.pathname || '',
+            note: `Waited ${Math.round(waitMs / 1000)}s for async process`,
+          });
+        }
+      }
+      if (j.steps.length >= 25) return sendResponse({ ok: false, error: 'Max 25 steps per journey reached.' });
+      const step = { ...(msg.step || {}), index: j.steps.length + 1, at: new Date(now).toISOString() };
+      j.steps.push(step);
+      await chrome.storage.local.set({ wrklActiveJourney: j });
+      return sendResponse({ ok: true, journey: j, step });
+    }
+
+    if (msg.type === 'JOURNEY_UNDO_STEP') {
+      const d = await chrome.storage.local.get(['wrklActiveJourney']);
+      const j = d.wrklActiveJourney;
+      if (!j) return sendResponse({ ok: false, error: 'No active journey' });
+      j.steps.pop();
+      await chrome.storage.local.set({ wrklActiveJourney: j });
+      return sendResponse({ ok: true, journey: j });
+    }
+
+    if (msg.type === 'JOURNEY_CANCEL') {
+      await chrome.storage.local.remove(['wrklActiveJourney']);
+      return sendResponse({ ok: true });
+    }
+
+    if (msg.type === 'JOURNEY_FINISH') {
+      const d = await chrome.storage.local.get(['wrklActiveJourney']);
+      const j = d.wrklActiveJourney;
+      if (!j || !j.steps.length) return sendResponse({ ok: false, error: 'Add at least 1 step before finishing.' });
+      const payload = {
+        kind: 'journey',
+        title: msg.title || '',
+        note: msg.note || `Multi-step journey (${j.steps.length} steps)`,
+        severity: msg.severity || 'p1',
+        url: msg.url || j.steps[0]?.url || '',
+        pathname: msg.pathname || j.steps[0]?.pathname || '',
+        viewport: msg.viewport || null,
+        userAgent: msg.userAgent || '',
+        env: msg.env || null,
+        storageSnapshot: msg.storageSnapshot || null,
+        journeySteps: j.steps,
+      };
+      try {
+        const res = await fetch(`${base}/api/captures`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data?.ok) {
+          await chrome.storage.local.remove(['wrklActiveJourney']);
+        }
+        return sendResponse({ ok: res.ok && Boolean(data?.ok), status: res.status, data });
+      } catch (err) {
+        return sendResponse({ ok: false, status: 0, error: err?.message || `Cannot reach Studio at ${base}` });
       }
     }
 

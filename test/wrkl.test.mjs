@@ -1080,6 +1080,36 @@ test('wrkl Capture v2: video Range 206, 90s Instant Replay, HAR 1.2 + GraphQL + 
     assert.equal(delRes.ok, true);
     assert.equal(fs.existsSync(created.capture.videoPath), false);
     assert.equal(fs.existsSync(created.capture.replayPath), false);
+
+    // 7. Multi-Step Journey (cross-page trigger -> 84s async wait -> bug -> blast radius) + storyboard Markdown + cleanup
+    const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const jrn = await fetch(`${srv.url}/api/captures`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        kind: 'journey',
+        note: 'Campaign send stalls after 84s and leaves deals & inbox out of sync',
+        severity: 'p0',
+        journeySteps: [
+          { role: 'trigger', url: 'https://app.example.com/campaigns', note: 'Clicked Launch Campaign', screenshotDataUrl: tinyPng },
+          { role: 'wait', waitMs: 84000, url: 'https://app.example.com/campaigns', note: 'Waited 84s for batch worker', networkLogs: [{ method: 'POST', url: '/api/campaigns/send', status: 504, ok: false, durationMs: 60000 }] },
+          { role: 'bug', url: 'https://app.example.com/campaigns', note: 'Job failed silently with 504', screenshotDataUrl: tinyPng },
+          { role: 'blast_radius', url: 'https://app.example.com/deals', note: 'Deal stage stuck in Queued', screenshotDataUrl: tinyPng },
+        ],
+      }),
+    }).then((r) => r.json());
+    assert.equal(jrn.ok, true);
+    assert.equal(jrn.capture.kind, 'journey');
+    assert.equal(jrn.capture.journeySteps.length, 4);
+    assert.equal(jrn.capture.journeyWaitMs, 84000);
+    assert.equal(jrn.capture.networkLogs.length, 1);
+    assert.match(jrn.markdown, /WAIT · 84s/);
+    assert.match(jrn.markdown, /BLAST_RADIUS/);
+    const stepPaths = jrn.capture.journeySteps.map((s) => s.screenshotPath).filter(Boolean);
+    assert.equal(stepPaths.length, 3);
+    const delJrn = await fetch(`${srv.url}/api/captures/${jrn.capture.id}`, { method: 'DELETE' }).then((r) => r.json());
+    assert.equal(delJrn.ok, true);
+    for (const p of stepPaths) assert.equal(fs.existsSync(p), false, 'All journey step screenshots must be deleted cleanly');
   } finally {
     await srv.close();
     fs.rmSync(tmp, { recursive: true, force: true });

@@ -49,7 +49,7 @@
     <label for="stt-provider">Mic Transcription</label>
     <select id="stt-provider">
       <option value="browser">Native Browser (Free · Instant)</option>
-      <option value="elevenlabs">ElevenLabs Scribe (BYOK API Key)</option>
+      <option value="elevenlabs">ElevenLabs Scribe v3 (BYOK API Key)</option>
     </select>
     <div id="elevenlabs-key-wrap" style="display:none;margin-top:7px">
       <div class="url-row" style="margin-bottom:0">
@@ -69,6 +69,9 @@
     <button id="btn-replay" type="button">⏪ Instant Replay</button>
     <button class="rec" id="btn-video" type="button">● Video + Mic</button>
     <button id="btn-freeze" type="button">⏸ Freeze Anim</button>
+  </div>
+  <div class="stack">
+    <button id="btn-journey" type="button" style="background:#EEF0FC;color:#3742A8;border-color:#C7D2FE">▶ Multi-Step Journey (Cross-Page + Wait)</button>
   </div>
   <div class="sep"></div>
   <div class="stack">

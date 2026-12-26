@@ -68,6 +68,21 @@ export function formatCaptureMarkdown(c) {
     c.note || c.title,
   ].filter((x) => x !== null);
 
+  if (c.journeySteps?.length) {
+    lines.push('', `### Multi-Step Journey Storyboard (${c.journeySteps.length} steps)`);
+    for (const s of c.journeySteps) {
+      const tag = String(s.role || 'step').toUpperCase();
+      if (s.role === 'wait') {
+        lines.push(`- **Step ${s.index} [WAIT · ${Math.round((s.waitMs || 0) / 1000)}s]** — ${s.note || 'Async wait period'}${s.failedNetworkCount || s.consoleErrorCount ? ` (${s.consoleErrorCount || 0} console err, ${s.failedNetworkCount || 0} failed API during wait)` : ''}`);
+      } else {
+        const target = s.element?.reactComponent ? `<${s.element.reactComponent}> (${s.element.selector || ''})` : (s.element?.selector || s.pathname || s.url || 'page');
+        lines.push(
+          `- **Step ${s.index} [${tag}]** on \`${s.url || s.pathname || 'page'}\` — ${s.note || '(no note)'}`,
+          `  - Target: \`${target}\`${s.screenshotPath ? ` | Screenshot: \`${s.screenshotPath}\`` : ''}${s.failedNetworkCount || s.consoleErrorCount ? ` | Errors: ${s.consoleErrorCount || 0} console, ${s.failedNetworkCount || 0} API` : ''}`
+        );
+      }
+    }
+  }
   if (c.element?.computedStyles) {
     lines.push('', '### Computed Styles', '```json', JSON.stringify(c.element.computedStyles, null, 2), '```');
   }
@@ -193,12 +208,13 @@ export const CAPTURE_TOOLS = [
         note: { type: 'string' },
         url: { type: 'string' },
         severity: { type: 'string', enum: ['p0', 'p1', 'p2', 'ux'] },
-        kind: { type: 'string', enum: ['element_pin', 'area_pin', 'text_pin', 'flow_bug', 'video_clip', 'instant_replay', 'ux_tweak'] },
+        kind: { type: 'string', enum: ['element_pin', 'area_pin', 'text_pin', 'flow_bug', 'video_clip', 'instant_replay', 'journey', 'ux_tweak'] },
         projectId: { type: 'string' },
         batchId: { type: 'string' },
         element: { type: 'object' },
         selectedText: { type: 'string' },
         regionRect: { type: 'object' },
+        journeySteps: { type: 'array', items: { type: 'object' } },
         consoleLogs: { type: 'array', items: { type: 'object' } },
         networkLogs: { type: 'array', items: { type: 'object' } },
         wsLogs: { type: 'array', items: { type: 'object' } },
@@ -282,14 +298,14 @@ export function createCaptureStore({ dataDir, mcpPlane = null } = {}) {
     renameSync(tmp, indexPath);
   }
 
-  function saveScreenshot(id, dataUrl) {
+  function saveScreenshot(id, dataUrl, suffix = '') {
     if (!dataUrl || typeof dataUrl !== 'string') return { screenshotFile: null, screenshotPath: null, screenshotUrl: null };
     const m = dataUrl.match(/^data:image\/(png|jpeg|jpg|webp);base64,(.+)$/i);
     if (!m) return { screenshotFile: null, screenshotPath: null, screenshotUrl: null };
     const ext = m[1].toLowerCase() === 'jpeg' ? 'jpg' : m[1].toLowerCase();
     const buf = Buffer.from(m[2], 'base64');
     if (!buf.length || buf.length > 15 * 1024 * 1024) return { screenshotFile: null, screenshotPath: null, screenshotUrl: null };
-    const file = `${id}.${ext}`;
+    const file = `${id}${suffix}.${ext}`;
     const full = join(mediaDir, file);
     writeFileSync(full, buf);
     return {
@@ -371,6 +387,8 @@ export function createCaptureStore({ dataDir, mcpPlane = null } = {}) {
       replayUrl: it.replayUrl || null,
       replayEventCount: it.replayEventCount || 0,
       replayDurationMs: it.replayDurationMs || 0,
+      journeyStepCount: (it.journeySteps || []).length,
+      journeyWaitMs: it.journeyWaitMs || 0,
       consoleErrorCount: errConsole,
       consoleCount: con.length,
       failedNetworkCount: failedNet,
@@ -402,18 +420,71 @@ export function createCaptureStore({ dataDir, mcpPlane = null } = {}) {
     const vid = saveVideo(id, payload.videoDataUrl, payload.videoDurationMs);
     const rep = saveReplay(id, payload.replayEvents);
 
-    const consoleLogs = Array.isArray(payload.consoleLogs)
-      ? payload.consoleLogs.slice(-60).map((c) => ({
+    // Multi-step Journey storyboard steps (cross-page, pause/wait, blast radius)
+    const rawSteps = Array.isArray(payload.journeySteps) ? payload.journeySteps.slice(0, 30) : [];
+    const mergedConsole = Array.isArray(payload.consoleLogs) ? [...payload.consoleLogs] : [];
+    const mergedNet = Array.isArray(payload.networkLogs) ? [...payload.networkLogs] : [];
+    const mergedWs = Array.isArray(payload.wsLogs) ? [...payload.wsLogs] : [];
+    const mergedCrumbs = Array.isArray(payload.breadcrumbs) ? [...payload.breadcrumbs] : [];
+    let journeyWaitMs = 0;
+
+    const journeySteps = rawSteps.map((s, idxStep) => {
+      const stepNum = idxStep + 1;
+      const stepShot = s.screenshotDataUrl ? saveScreenshot(id, s.screenshotDataUrl, `-step-${stepNum}`) : { screenshotFile: null, screenshotPath: null, screenshotUrl: null };
+      const sCon = Array.isArray(s.consoleLogs) ? s.consoleLogs : [];
+      const sNet = Array.isArray(s.networkLogs) ? s.networkLogs : [];
+      const sWs = Array.isArray(s.wsLogs) ? s.wsLogs : [];
+      const sCrumbs = Array.isArray(s.breadcrumbs) ? s.breadcrumbs : [];
+      if (sCon.length) mergedConsole.push(...sCon);
+      if (sNet.length) mergedNet.push(...sNet);
+      if (sWs.length) mergedWs.push(...sWs);
+      if (sCrumbs.length) mergedCrumbs.push(...sCrumbs);
+      const waitMs = Math.max(0, Math.round(Number(s.waitMs || 0)));
+      if (s.role === 'wait') journeyWaitMs += waitMs;
+      let spath = '';
+      try { spath = s.url ? new URL(s.url).pathname : String(s.pathname || ''); } catch { spath = String(s.pathname || ''); }
+      return {
+        index: stepNum,
+        role: ['trigger', 'step', 'wait', 'bug', 'blast_radius'].includes(s.role) ? s.role : 'step',
+        at: s.at || now,
+        waitMs,
+        url: sanitizeString(s.url || '', 1000),
+        pathname: spath,
+        note: sanitizeString(s.note || '', 1600),
+        element: s.element && typeof s.element === 'object' ? {
+          selector: sanitizeString(s.element.selector || '', 400),
+          reactComponent: s.element.reactComponent ? sanitizeString(s.element.reactComponent, 160) : null,
+          sourceFile: s.element.sourceFile ? sanitizeString(s.element.sourceFile, 300) : null,
+          sourceLine: s.element.sourceLine ? Number(s.element.sourceLine) : null,
+          rect: s.element.rect || null,
+        } : null,
+        consoleErrorCount: sCon.filter((c) => c.level === 'error' || c.level === 'unhandledrejection').length,
+        failedNetworkCount: sNet.filter((n) => !n.ok || Number(n.status) >= 400 || Number(n.status) === 0).length,
+        ...stepShot,
+      };
+    });
+
+    // If journey has no top-level screenshot, use the Bug step (or first step) screenshot as cover!
+    if (!shot.screenshotUrl && journeySteps.length) {
+      const coverStep = journeySteps.find((s) => s.role === 'bug' && s.screenshotUrl) || journeySteps.find((s) => s.screenshotUrl);
+      if (coverStep) {
+        shot.screenshotFile = coverStep.screenshotFile;
+        shot.screenshotPath = coverStep.screenshotPath;
+        shot.screenshotUrl = coverStep.screenshotUrl;
+      }
+    }
+
+    const consoleLogs = mergedConsole
+      .slice(-100).map((c) => ({
         at: c.at || now,
         tOffsetMs: c.tOffsetMs != null ? Number(c.tOffsetMs) : null,
         level: String(c.level || 'log'),
         message: sanitizeString(c.message || '', 1200),
         stack: c.stack ? sanitizeString(c.stack, 1500) : null,
-      }))
-      : [];
+      }));
 
-    const networkLogs = Array.isArray(payload.networkLogs)
-      ? payload.networkLogs.slice(-50).map((n) => ({
+    const networkLogs = mergedNet
+      .slice(-100).map((n) => ({
         at: n.at || now,
         tOffsetMs: n.tOffsetMs != null ? Number(n.tOffsetMs) : null,
         transport: String(n.transport || 'fetch'),
@@ -427,30 +498,27 @@ export function createCaptureStore({ dataDir, mcpPlane = null } = {}) {
         responseHeaders: n.responseHeaders ? sanitizeData(n.responseHeaders) : null,
         requestSnippet: n.requestSnippet ? sanitizeString(n.requestSnippet, 1000) : null,
         responseSnippet: n.responseSnippet ? sanitizeString(n.responseSnippet, 1400) : null,
-      }))
-      : [];
+      }));
 
-    const wsLogs = Array.isArray(payload.wsLogs)
-      ? payload.wsLogs.slice(-50).map((w) => ({
+    const wsLogs = mergedWs
+      .slice(-80).map((w) => ({
         at: w.at || now,
         tOffsetMs: w.tOffsetMs != null ? Number(w.tOffsetMs) : null,
         type: String(w.type || 'message'),
         url: sanitizeString(w.url || '', 400),
         code: w.code != null ? Number(w.code) : null,
         payload: w.payload ? sanitizeString(w.payload, 600) : null,
-      }))
-      : [];
+      }));
 
-    const breadcrumbs = Array.isArray(payload.breadcrumbs)
-      ? payload.breadcrumbs.slice(-40).map((b) => ({
+    const breadcrumbs = mergedCrumbs
+      .slice(-80).map((b) => ({
         at: b.at || now,
         tOffsetMs: b.tOffsetMs != null ? Number(b.tOffsetMs) : null,
         type: String(b.type || 'click'),
         target: sanitizeString(b.target || '', 260),
         text: sanitizeString(b.text || '', 160),
         url: b.url ? sanitizeString(b.url, 300) : null,
-      }))
-      : [];
+      }));
 
     const element = payload.element && typeof payload.element === 'object'
       ? {
@@ -487,8 +555,8 @@ export function createCaptureStore({ dataDir, mcpPlane = null } = {}) {
       }
       : null;
 
-    const validKinds = ['element_pin', 'area_pin', 'text_pin', 'flow_bug', 'video_clip', 'instant_replay', 'ux_tweak'];
-    const inferredKind = vid.videoUrl ? 'video_clip' : (rep.replayUrl ? 'instant_replay' : (regionRect ? 'area_pin' : (payload.selectedText ? 'text_pin' : (element ? 'element_pin' : 'flow_bug'))));
+    const validKinds = ['element_pin', 'area_pin', 'text_pin', 'flow_bug', 'video_clip', 'instant_replay', 'journey', 'ux_tweak'];
+    const inferredKind = journeySteps.length ? 'journey' : (vid.videoUrl ? 'video_clip' : (rep.replayUrl ? 'instant_replay' : (regionRect ? 'area_pin' : (payload.selectedText ? 'text_pin' : (element ? 'element_pin' : 'flow_bug')))));
 
     const item = {
       id,
@@ -517,6 +585,8 @@ export function createCaptureStore({ dataDir, mcpPlane = null } = {}) {
         text: sanitizeString(s.text || '', 400),
       })) : [],
       element,
+      journeySteps,
+      journeyWaitMs,
       consoleLogs,
       networkLogs,
       wsLogs,
@@ -632,8 +702,9 @@ export function createCaptureStore({ dataDir, mcpPlane = null } = {}) {
     const pos = idx.items.findIndex((i) => i.id === id);
     if (pos === -1) return { ok: false, error: `Capture '${id}' not found.` };
     const [removed] = idx.items.splice(pos, 1);
-    for (const f of [removed?.screenshotPath, removed?.videoPath, removed?.replayPath]) {
-      if (f && existsSync(f)) {
+    const files = [removed?.screenshotPath, removed?.videoPath, removed?.replayPath, ...((removed?.journeySteps || []).map((s) => s.screenshotPath))];
+    for (const f of new Set(files.filter(Boolean))) {
+      if (existsSync(f)) {
         try { unlinkSync(f); } catch {}
       }
     }

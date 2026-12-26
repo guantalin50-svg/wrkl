@@ -33,6 +33,24 @@
       .hud-btn.stop { background: #EF4444; }
       .hud-btn:hover { opacity: 0.9; }
 
+      /* Cross-Page Multi-Step Journey Bar */
+      .jbar { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); pointer-events: auto; display: none; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px; background: rgba(17,24,39,0.96); color: #F9FAFB; border: 1px solid rgba(255,255,255,0.18); box-shadow: 0 16px 40px rgba(0,0,0,0.38); backdrop-filter: blur(10px); font-size: 12px; font-weight: 600; z-index: 21; flex-wrap: wrap; max-width: calc(100vw - 24px); }
+      .jbar.visible { display: flex; }
+      .jdot { width: 8px; height: 8px; border-radius: 99px; background: #4450BE; box-shadow: 0 0 0 3px rgba(68,80,190,0.35); }
+      .jdot.wait { background: #F59E0B; box-shadow: 0 0 0 3px rgba(245,158,11,0.35); }
+      .jbtn { border: 0; border-radius: 99px; padding: 4px 9px; font-size: 11.5px; font-weight: 600; cursor: pointer; background: rgba(255,255,255,0.13); color: #fff; white-space: nowrap; }
+      .jbtn:hover { background: rgba(255,255,255,0.23); }
+      .jbtn.bug { background: #DC2626; }
+      .jbtn.blast { background: #7C3AED; }
+      .jbtn.wait { background: #D97706; }
+      .jbtn.finish { background: #10B981; }
+      .j-steps-list { display: flex; flex-direction: column; gap: 6px; max-height: 200px; overflow-y: auto; border: 1px solid rgba(17,24,39,0.10); border-radius: 8px; padding: 7px; background: #F9FAFB; }
+      .j-step-row { display: flex; align-items: center; gap: 7px; font-size: 11.5px; padding: 4px 6px; border-radius: 6px; background: #fff; border: 1px solid rgba(17,24,39,0.08); }
+      .j-role { font-family: ui-monospace, monospace; font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 4px; text-transform: uppercase; background: #EEF0FC; color: #3742A8; }
+      .j-role.bug { background: #FEF2F2; color: #B91C1C; }
+      .j-role.blast_radius { background: #F5F3FF; color: #6D28D9; }
+      .j-role.wait { background: #FFFBEB; color: #B45309; }
+
       .dock { position: fixed; right: 16px; bottom: 16px; pointer-events: auto; display: none; align-items: center; gap: 5px; padding: 6px 8px; border-radius: 12px; background: rgba(17,24,39,0.94); color: #F9FAFB; border: 1px solid rgba(255,255,255,0.14); box-shadow: 0 18px 42px rgba(0,0,0,0.34); backdrop-filter: blur(10px); z-index: 15; }
       .dock.visible { display: flex; }
       .btn { border: 0; border-radius: 8px; padding: 6px 9px; font-size: 11.5px; font-weight: 600; cursor: pointer; background: rgba(255,255,255,0.10); color: #F9FAFB; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
@@ -109,6 +127,17 @@
       <button class="hud-btn" id="hud-action" type="button">Cancel</button>
     </div>
 
+    <div class="jbar" id="jbar">
+      <span class="jdot" id="jbar-dot"></span>
+      <span id="jbar-label">Journey · 0 steps</span>
+      <button class="jbtn" id="j-add-step" type="button" title="Capture current screen or click an element as next step">+ Step</button>
+      <button class="jbtn bug" id="j-add-bug" type="button" title="Mark the exact bug moment">+ Bug</button>
+      <button class="jbtn blast" id="j-add-blast" type="button" title="Mark downstream blast radius on this page">+ Blast Radius</button>
+      <button class="jbtn" id="j-pause" type="button" title="Pause while waiting 60-90s for an async job (keeps logging errors)">⏸ Wait</button>
+      <button class="jbtn finish" id="j-finish" type="button">■ Finish</button>
+      <button class="jbtn" id="j-cancel" type="button" title="Cancel journey">×</button>
+    </div>
+
     <div class="hb" id="hb"></div>
     <div class="ht" id="ht"></div>
     <div class="marquee" id="marquee"><span class="marquee-dim" id="marquee-dim"></span></div>
@@ -117,6 +146,7 @@
       <div class="pop-head"><strong id="pop-title" style="font-size:13.5px">Pin Bug</strong><button class="lbtn" id="pop-close" type="button" style="padding:3px 8px">Esc</button></div>
       <div class="pop-sub" id="pop-target"></div>
       <div class="pop-quote" id="pop-quote"></div>
+      <div id="j-summary-list" class="j-steps-list" style="display:none"></div>
       <div class="preview-wrap" id="preview-wrap">
         <img class="pop-preview" id="pop-preview" alt="Captured screenshot preview" />
         <button class="preview-edit-btn" id="btn-annotate" type="button">✏️ Annotate / Blur</button>
@@ -164,6 +194,7 @@
     <div class="dock" id="dock">
       <button class="btn primary" id="btn-pin" type="button" title="Pin DOM element or highlighted text (Alt+Shift+B)">Pin</button>
       <button class="btn" id="btn-area" type="button" title="Drag a marquee box over any region">▭ Area</button>
+      <button class="btn" id="btn-journey" type="button" title="Record a multi-step cross-page Journey with pause/wait & blast radius">▶ Journey</button>
       <button class="btn" id="btn-replay" type="button" title="Capture last 90 seconds of DOM, clicks & errors retroactively">⏪ Replay</button>
       <button class="btn" id="btn-video" type="button" title="Record up to 60s Video + Mic clip with synced timeline">● Video</button>
       <button class="btn" id="btn-freeze" type="button" title="Freeze all CSS animations & videos">⏸ Freeze</button>
@@ -176,6 +207,11 @@
   const hud = shadow.getElementById('hud');
   const hudText = shadow.getElementById('hud-text');
   const hudAction = shadow.getElementById('hud-action');
+  const jbar = shadow.getElementById('jbar');
+  const jbarDot = shadow.getElementById('jbar-dot');
+  const jbarLabel = shadow.getElementById('jbar-label');
+  const jPauseBtn = shadow.getElementById('j-pause');
+  const jSummaryList = shadow.getElementById('j-summary-list');
   const dock = shadow.getElementById('dock');
   const hb = shadow.getElementById('hb');
   const ht = shadow.getElementById('ht');
@@ -219,6 +255,9 @@
   let recognition = null;
   let toastTimer = null;
   let activeCapturesOnPage = [];
+  let activeJourney = null;
+  let journeyWaitInterval = null;
+  let pendingJourneyRole = null; // null | 'trigger' | 'step' | 'bug' | 'blast_radius' | 'finish'
 
   // Video recording state
   let mediaRecorder = null;
@@ -380,6 +419,118 @@
       img.onerror = () => resolve(rawDataUrl);
       img.src = rawDataUrl;
     });
+  }
+
+  async function compressScreenshotForStep(dataUrl) {
+    if (!dataUrl) return null;
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxW = 1440;
+          const scale = img.width > maxW ? (maxW / img.width) : 1;
+          const c = document.createElement('canvas');
+          c.width = Math.round(img.width * scale);
+          c.height = Math.round(img.height * scale);
+          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+          resolve(c.toDataURL('image/webp', 0.82));
+        } catch { resolve(dataUrl); }
+      };
+      img.onerror = () => resolve(dataUrl);
+      img.src = dataUrl;
+    });
+  }
+
+  function renderJourneyBar() {
+    clearInterval(journeyWaitInterval);
+    if (!activeJourney) {
+      jbar.classList.remove('visible');
+      return;
+    }
+    jbar.classList.add('visible');
+    const cnt = (activeJourney.steps || []).length;
+    const updateLbl = () => {
+      if (activeJourney?.paused && activeJourney.pauseStartedAt) {
+        const s = Math.max(0, Math.floor((Date.now() - activeJourney.pauseStartedAt) / 1000));
+        const mm = String(Math.floor(s / 60)).padStart(2, '0');
+        const ss = String(s % 60).padStart(2, '0');
+        jbarDot.classList.add('wait');
+        jbarLabel.textContent = `⏸ Waiting ${mm}:${ss} · ${cnt} step${cnt === 1 ? '' : 's'}`;
+        jPauseBtn.textContent = '▶ Resume';
+        jPauseBtn.classList.add('wait');
+      } else {
+        jbarDot.classList.remove('wait');
+        jbarLabel.textContent = `Journey · ${cnt} step${cnt === 1 ? '' : 's'}`;
+        jPauseBtn.textContent = '⏸ Wait';
+        jPauseBtn.classList.remove('wait');
+      }
+    };
+    updateLbl();
+    if (activeJourney.paused) journeyWaitInterval = setInterval(updateLbl, 1000);
+  }
+
+  async function syncActiveJourney() {
+    const r = await safeSendMessage({ type: 'JOURNEY_GET' });
+    activeJourney = r?.ok ? (r.journey || null) : null;
+    renderJourneyBar();
+  }
+
+  async function startJourneyMode() {
+    resetModes();
+    closePop();
+    closePinCard();
+    const r = await safeSendMessage({ type: 'JOURNEY_START' });
+    if (r?.ok) {
+      activeJourney = r.journey;
+      renderJourneyBar();
+      showToast('Journey started — persists across page navigations & waits! Click + Step, + Bug, or ⏸ Wait.');
+    }
+  }
+
+  async function captureJourneyStep(role) {
+    resetModes();
+    if (!activeJourney) await startJourneyMode();
+    const effectiveRole = role === 'step' && !(activeJourney?.steps?.length) ? 'trigger' : role;
+    pendingJourneyRole = effectiveRole;
+    await beginCapture({ kind: 'journey', journeyRole: effectiveRole });
+  }
+
+  async function openFinishJourneyPopover() {
+    await syncActiveJourney();
+    if (!activeJourney || !activeJourney.steps.length) {
+      showToast('Capture at least 1 step (+ Step / + Bug) before finishing.');
+      return;
+    }
+    resetModes();
+    pendingJourneyRole = 'finish';
+    pendingKind = 'journey';
+    pendingEl = null;
+    pendingRegionRect = null;
+    pendingSelectedText = null;
+    pendingShotDataUrl = null;
+    pendingVideoDataUrl = null;
+    pendingReplayEvents = null;
+    pendingTelemetry = await requestPageTelemetry();
+
+    shadow.getElementById('pop-title').textContent = `Finish Multi-Step Journey (${activeJourney.steps.length} steps)`;
+    targetEl.textContent = `Cross-page storyboard · ${Math.round((activeJourney.totalWaitMs || 0) / 1000)}s recorded wait`;
+    popQuote.style.display = 'none';
+    previewWrap.classList.remove('show');
+    popVideo.style.display = 'none';
+    jSummaryList.style.display = 'flex';
+    jSummaryList.innerHTML = activeJourney.steps.map((s) => `
+      <div class="j-step-row">
+        <span class="j-role ${esc(s.role)}">${esc(s.role === 'blast_radius' ? 'Blast' : s.role)}</span>
+        <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.note || s.pathname || s.url)}</span>
+        <span style="font-size:10px;color:#6B7280;font-family:ui-monospace,monospace">${s.role === 'wait' ? `${Math.round((s.waitMs || 0) / 1000)}s` : esc(s.pathname || '')}</span>
+      </div>
+    `).join('');
+    metaEl.textContent = 'Saves ONE unified Capture with every step screenshot, cross-page HAR, console errors & wait timeline.';
+    noteEl.placeholder = 'Overall summary of the bug flow & blast radius…';
+    noteEl.value = '';
+    shadow.getElementById('pop-save').textContent = 'Save Journey';
+    pop.classList.add('open');
+    noteEl.focus();
   }
 
   async function captureNativeScreenshot(rect) {
@@ -789,6 +940,7 @@
 
   async function beginCapture({
     kind = 'element_pin',
+    journeyRole = null,
     el = null,
     clickX = null,
     clickY = null,
@@ -801,6 +953,8 @@
     sinceTs = 0,
     transcriptSegments = [],
   } = {}) {
+    pendingJourneyRole = journeyRole;
+    jSummaryList.style.display = 'none';
     let elInfo = null;
     let rect = highlightRect || regionRect || null;
     if (el && el.nodeType === 1) {
@@ -848,8 +1002,14 @@
       instant_replay: '⏪ Instant Replay (Last 90s)',
       video_clip: `● Video + Mic Clip (${Math.max(1, Math.round(videoDurationMs / 1000))}s)`,
       flow_bug: 'Flow Bug Capture',
+      journey: journeyRole === 'bug'
+        ? `Journey Step #${(activeJourney?.steps?.length || 0) + 1} · Bug Moment`
+        : (journeyRole === 'blast_radius'
+          ? `Journey Step #${(activeJourney?.steps?.length || 0) + 1} · Blast Radius`
+          : (journeyRole === 'trigger' ? 'Journey Step #1 · Trigger' : `Journey Step #${(activeJourney?.steps?.length || 0) + 1}`)),
     };
     shadow.getElementById('pop-title').textContent = titleMap[kind] || 'Capture';
+    shadow.getElementById('pop-save').textContent = journeyRole ? `Add Step #${(activeJourney?.steps?.length || 0) + 1}` : 'Drop Capture';
     targetEl.textContent = elInfo
       ? `${elInfo.reactComponent ? `<${elInfo.reactComponent}> · ` : ''}${elInfo.selector}${elInfo.sourceFile ? ` (${elInfo.sourceFile.split('/').slice(-2).join('/')})` : ''}`
       : (regionRect ? `Region ${regionRect.width}×${regionRect.height}px at (${regionRect.x}, ${regionRect.y})` : `${location.pathname}${location.hash}`);
@@ -1079,10 +1239,41 @@
   // ==================== DOCK & POPOVER CONTROLS ====================
   btnPin.onclick = () => (mode === 'pin' ? resetModes() : startPicking());
   btnArea.onclick = () => (mode === 'area' ? resetModes() : startAreaSelect());
+  shadow.getElementById('btn-journey').onclick = () => startJourneyMode();
   shadow.getElementById('btn-replay').onclick = () => startInstantReplay();
   btnVideo.onclick = () => startVideoRecording();
   btnFreeze.onclick = () => toggleAnimationFreeze();
   hudAction.onclick = () => (mode === 'recording' ? stopVideoRecording() : resetModes());
+
+  // Journey top bar handlers
+  shadow.getElementById('j-add-step').onclick = () => captureJourneyStep('step');
+  shadow.getElementById('j-add-bug').onclick = () => captureJourneyStep('bug');
+  shadow.getElementById('j-add-blast').onclick = () => captureJourneyStep('blast_radius');
+  jPauseBtn.onclick = async () => {
+    const tel = activeJourney?.paused ? await requestPageTelemetry() : null;
+    const r = await safeSendMessage({
+      type: 'JOURNEY_TOGGLE_PAUSE',
+      url: location.href,
+      pathname: location.pathname,
+      consoleLogs: tel?.consoleLogs || [],
+      networkLogs: tel?.networkLogs || [],
+      wsLogs: tel?.wsLogs || [],
+      breadcrumbs: tel?.breadcrumbs || [],
+    });
+    if (r?.ok) {
+      activeJourney = r.journey;
+      renderJourneyBar();
+      showToast(activeJourney.paused ? 'Wait timer running — background API/console errors still logging!' : 'Resumed Journey — wait duration logged.');
+    }
+  };
+  shadow.getElementById('j-finish').onclick = () => openFinishJourneyPopover();
+  shadow.getElementById('j-cancel').onclick = async () => {
+    await safeSendMessage({ type: 'JOURNEY_CANCEL' });
+    activeJourney = null;
+    renderJourneyBar();
+    closePop();
+    showToast('Journey cancelled');
+  };
   shadow.getElementById('btn-hide').onclick = () => {
     if (mode === 'recording') stopVideoRecording();
     resetModes();
@@ -1225,6 +1416,69 @@
     if (!note) { noteEl.focus(); return; }
     const saveBtn = shadow.getElementById('pop-save');
     saveBtn.disabled = true;
+
+    // Journey Mode: either adding a step OR finishing the unified Journey!
+    if (pendingJourneyRole === 'finish') {
+      saveBtn.textContent = 'Saving Journey…';
+      const res = await safeSendMessage({
+        type: 'JOURNEY_FINISH',
+        title: note.split(/\r?\n/)[0].slice(0, 110),
+        note,
+        severity: selectedSev,
+        url: location.href,
+        pathname: location.pathname,
+        viewport: { width: window.innerWidth, height: window.innerHeight, dpr: window.devicePixelRatio || 1 },
+        userAgent: navigator.userAgent,
+        env: pendingTelemetry?.env || null,
+        storageSnapshot: pendingTelemetry?.storageSnapshot || null,
+      });
+      saveBtn.disabled = false;
+      saveBtn.textContent = 'Drop Capture';
+      if (res?.ok && res.data?.ok) {
+        activeJourney = null;
+        pendingJourneyRole = null;
+        renderJourneyBar();
+        closePop();
+        showToast(`Saved Journey #${res.data.capture.seq} (${res.data.capture.id})`);
+        syncCountAndPins();
+      } else {
+        showToast(res?.data?.error || res?.error || 'Failed to save journey');
+      }
+      return;
+    }
+
+    if (pendingJourneyRole) {
+      saveBtn.textContent = 'Adding Step…';
+      const compactShot = await compressScreenshotForStep(pendingShotDataUrl);
+      const res = await safeSendMessage({
+        type: 'JOURNEY_ADD_STEP',
+        step: {
+          role: pendingJourneyRole,
+          url: location.href,
+          pathname: location.pathname,
+          note,
+          element: pendingEl,
+          screenshotDataUrl: compactShot,
+          consoleLogs: pendingTelemetry?.consoleLogs || [],
+          networkLogs: pendingTelemetry?.networkLogs || [],
+          wsLogs: pendingTelemetry?.wsLogs || [],
+          breadcrumbs: pendingTelemetry?.breadcrumbs || [],
+        },
+      });
+      saveBtn.disabled = false;
+      saveBtn.textContent = 'Drop Capture';
+      if (res?.ok) {
+        activeJourney = res.journey;
+        pendingJourneyRole = null;
+        renderJourneyBar();
+        closePop();
+        showToast(`Added Step #${res.step.index} (${res.step.role}) — navigate or ⏸ Wait next!`);
+      } else {
+        showToast(res?.error || 'Could not add journey step');
+      }
+      return;
+    }
+
     saveBtn.textContent = 'Uploading…';
     const res = await safeSendMessage({
       type: 'API_REQUEST',
@@ -1401,7 +1655,11 @@
     else if (msg.type === 'START_AREA') { startAreaSelect(); sendResponse({ ok: true, mode }); }
     else if (msg.type === 'START_REPLAY') { startInstantReplay(); sendResponse({ ok: true }); }
     else if (msg.type === 'START_VIDEO') { startVideoRecording(); sendResponse({ ok: true }); }
+    else if (msg.type === 'START_JOURNEY') { startJourneyMode(); sendResponse({ ok: true }); }
     else if (msg.type === 'TOGGLE_FREEZE') { toggleAnimationFreeze(); sendResponse({ ok: true, frozen }); }
     else if (msg.type === 'START_FLOW') { resetModes(); toggleOverlay(true); beginCapture({ kind: 'flow_bug' }); sendResponse({ ok: true }); }
   });
+
+  // Restore any active multi-page Journey bar immediately on page load!
+  syncActiveJourney();
 })();

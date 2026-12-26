@@ -19,11 +19,11 @@ function renderSttUi(stt) {
   elWrap.style.display = provider === 'elevenlabs' ? 'block' : 'none';
   if (stt?.hasApiKey) {
     elKeyInput.placeholder = '•••••••••••• (key saved — paste new to replace)';
-    elHint.textContent = 'ElevenLabs Scribe active (stored locally in chrome.storage.local).';
+    elHint.textContent = 'ElevenLabs Scribe v3 active (stored locally in chrome.storage.local).';
     elHint.classList.add('ok');
   } else {
     elKeyInput.placeholder = 'sk_… ElevenLabs API key';
-    elHint.textContent = 'Add your ElevenLabs API key for Scribe STT (falls back to native browser if empty).';
+    elHint.textContent = 'Add your ElevenLabs API key for Scribe v3 STT (falls back to native browser if empty).';
     elHint.classList.remove('ok');
   }
 }
@@ -113,6 +113,7 @@ document.getElementById('btn-area').onclick = () => sendToActiveTab({ type: 'STA
 document.getElementById('btn-replay').onclick = () => sendToActiveTab({ type: 'START_REPLAY' });
 document.getElementById('btn-video').onclick = () => sendToActiveTab({ type: 'START_VIDEO' });
 document.getElementById('btn-freeze').onclick = () => sendToActiveTab({ type: 'TOGGLE_FREEZE' });
+document.getElementById('btn-journey').onclick = () => sendToActiveTab({ type: 'START_JOURNEY' });
 document.getElementById('btn-toggle').onclick = () => sendToActiveTab({ type: 'TOGGLE_OVERLAY' });
 document.getElementById('btn-send').onclick = async () => {
   setStatus('Sending open batch…');
