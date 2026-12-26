@@ -902,3 +902,82 @@ test('3-Layer Progressive Codebase Diligence: covers app-packages & capabilities
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('wrkl Capture v1: element pin, screenshot, PII redaction, CORS, 2-way MCP resolve & batch dispatch', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wrkl-cap-'));
+  const cfg = validateConfig({
+    ...buildDefaultConfig(tmp),
+    studio: { host: '127.0.0.1', port: 0, dataDir: '.wrkl/data', registryDir: '.wrkl/registry', artifactsDir: '.wrkl/artifacts' },
+  }, tmp);
+  const srv = await startStudioServer({ config: cfg, demoMode: true });
+  try {
+    // 1. CORS preflight works for Chrome Extension & cross-origin staging apps
+    const optRes = await fetch(`${srv.url}/api/captures`, { method: 'OPTIONS' });
+    assert.equal(optRes.status, 204);
+    assert.equal(optRes.headers.get('access-control-allow-origin'), '*');
+
+    // 2. Drop a capture with 1x1 PNG screenshot + React Fiber + Bearer token that MUST be redacted
+    const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const created = await fetch(`${srv.url}/api/captures`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        note: 'Save button fails silently with Bearer secret_token_1234567890',
+        severity: 'p0',
+        url: 'https://app.example.com/crm/deals',
+        element: {
+          selector: 'button.save-deal',
+          reactComponent: 'DealEditorDrawer',
+          reactTree: ['DealEditorDrawer', 'DealsScreen'],
+          sourceFile: 'apps/web/src/crm/DealEditorDrawer.tsx',
+          sourceLine: 142,
+          rect: { x: 100, y: 200, width: 120, height: 36 },
+        },
+        consoleLogs: [{ level: 'error', message: 'TypeError: Cannot read properties of undefined' }],
+        networkLogs: [{ method: 'POST', url: '/api/deals', status: 500, ok: false, durationMs: 412, responseSnippet: '{"error":"boom"}' }],
+        breadcrumbs: [{ type: 'click', target: 'button.save-deal', text: 'Save Deal' }],
+        screenshotDataUrl: tinyPng,
+      }),
+    }).then((r) => r.json());
+    assert.equal(created.ok, true);
+    assert.equal(created.capture.seq, 1);
+    assert.ok(created.capture.id.startsWith('CAP-'));
+    assert.ok(!created.capture.note.includes('secret_token_1234567890'), 'Must redact Bearer token');
+    assert.ok(created.capture.screenshotUrl);
+
+    // 3. Screenshot serves HTTP 200 PNG
+    const imgRes = await fetch(`${srv.url}${created.capture.screenshotUrl}`);
+    assert.equal(imgRes.status, 200);
+    assert.equal(imgRes.headers.get('content-type'), 'image/png');
+
+    // 4. Native MCP tools: wl_capture_list -> wl_capture_get -> wl_capture_batch_send -> wl_capture_resolve
+    const mcpCall = (name, args) => fetch(`${srv.url}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+    }).then((r) => r.json()).then((j) => JSON.parse(j.result.content[0].text));
+
+    const listOut = await mcpCall('wl_capture_list', { status: 'open' });
+    assert.equal(listOut.ok, true);
+    assert.equal(listOut.counts.open, 1);
+    assert.equal(listOut.captures[0].reactComponent, 'DealEditorDrawer');
+
+    const getOut = await mcpCall('wl_capture_get', { id: created.capture.id });
+    assert.equal(getOut.ok, true);
+    assert.equal(getOut.capture.element.sourceFile, 'apps/web/src/crm/DealEditorDrawer.tsx');
+    assert.equal(getOut.capture.networkLogs[0].status, 500);
+
+    const batchOut = await mcpCall('wl_capture_batch_send', { note: 'Fix P0 before demo' });
+    assert.equal(batchOut.ok, true);
+    assert.equal(batchOut.count, 1);
+    assert.ok(batchOut.batchId.startsWith('BATCH-'));
+
+    const resOut = await mcpCall('wl_capture_resolve', { id: created.capture.id, status: 'resolved', commitSha: 'abc1234', notes: 'Fixed null guard' });
+    assert.equal(resOut.ok, true);
+    assert.equal(resOut.capture.status, 'resolved');
+    assert.equal(resOut.capture.resolution.commitSha, 'abc1234');
+  } finally {
+    await srv.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

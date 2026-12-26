@@ -19,6 +19,7 @@ import { randomBytes } from 'node:crypto';
 import { BRAIN_TOOLS } from './brain.mjs';
 import { CALL_TOOLS } from './meet-bridge.mjs';
 import { CXO_TOOLS } from './cxo-tools.mjs';
+import { CAPTURE_TOOLS, handleCaptureTool } from './captures.mjs';
 
 export const ARTIFACT_KINDS = [
   'competitor_dossier',
@@ -201,6 +202,7 @@ export const DEPARTMENT_TOOLS = [
   ...BRAIN_TOOLS,
   ...CALL_TOOLS,
   ...CXO_TOOLS,
+  ...CAPTURE_TOOLS,
 ];
 
 function kindPrefix(kind) {
@@ -315,6 +317,10 @@ export function handleDepartmentTool(plane, state, name, args = {}) {
 
   const defaultProj = args.projectId || state.fleet?.focusProjectId || (state.projects?.[0]?.id) || 'default';
   const now = new Date().toISOString();
+
+  if (name.startsWith('wl_capture_')) {
+    return handleCaptureTool(plane, name, args);
+  }
 
   switch (name) {
     case 'wl_artifact_upsert': {

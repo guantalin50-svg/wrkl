@@ -23,6 +23,7 @@
     home: 'home',
     live: 'live',
     departments: 'departments',
+    captures: 'captures',
     briefing: 'briefing',
     stories: 'briefing',
     inbox: 'briefing',
@@ -35,6 +36,7 @@
     home: 'Overview',
     live: 'Reports & Audits',
     departments: 'Product Planning',
+    captures: 'Captures & QA',
     briefing: 'Engineering',
     stories: 'Engineering · Queue & Runners',
     inbox: 'Engineering · Messages',
@@ -292,6 +294,7 @@
     if (target === 'home') renderHomeView();
     if (target === 'org' && typeof window.renderOrgMapView === 'function') window.renderOrgMapView();
     if (target === 'departments' && typeof window.renderDepartmentsView === 'function') window.renderDepartmentsView();
+    if (target === 'captures' && typeof window.renderCapturesView === 'function') window.renderCapturesView();
     if (target === 'briefing' && typeof window.__refreshBrief === 'function') window.__refreshBrief();
     if (target === 'inbox' && typeof window.__refreshInbox === 'function') window.__refreshInbox(true);
     if ((target === 'stories' || target === 'health') && typeof window.__refreshStudioWorkers === 'function') window.__refreshStudioWorkers();
@@ -549,6 +552,11 @@
       const bSub = document.getElementById('home-stat-brain-sub');
       if (bSub) bSub.textContent = `Hygiene: ${brainSt.hygieneStatus || 'clean'}`;
     });
+
+    apiJson('/api/captures?status=open&limit=1').catch(() => ({})).then((capRes) => {
+      const cb = document.getElementById('nav-badge-captures');
+      if (cb && capRes?.counts) cb.textContent = String(capRes.counts.open || 0);
+    });
   }
 
   function openActionDrawer(action) {
@@ -669,6 +677,7 @@
       { label: 'Reports & Audits', sub: 'Deep research, codebase audits, PDFs & slide decks', run: () => window.openConsultancyCases?.() },
       { label: 'Model Routing Matrix', sub: 'Inspect or configure model assignments per analysis stage', run: () => window.openConsultancyModels?.() },
       { label: 'Product Planning', sub: 'Research dossiers, PRDs, UI prototypes & feasibility reviews', run: () => switchView('departments') },
+      { label: 'Captures & QA', sub: 'Visual bug pins, screenshots, React components & network/console traces', run: () => switchView('captures') },
       { label: 'Engineering · Overview', sub: 'Active delivery waves, charter & progress', run: () => switchView('briefing') },
       { label: 'Engineering · Queue & Runners', sub: 'Task queue, automated runners & merge queue', run: () => switchView('stories') },
       { label: 'Engineering · Messages', sub: 'Structured engineering threads & updates', run: () => switchView('inbox') },
@@ -1021,7 +1030,7 @@
     syncThemeIcon();
 
     // 2. Ensure core view containers exist
-    for (const [id, innerId] of [['home', 'home-root'], ['live', 'live-root'], ['departments', 'departments-root'], ['brain', 'brain-root'], ['org', 'org-map-root']]) {
+    for (const [id, innerId] of [['home', 'home-root'], ['live', 'live-root'], ['departments', 'departments-root'], ['captures', 'captures-root'], ['brain', 'brain-root'], ['org', 'org-map-root']]) {
       if (!document.getElementById(`view-${id}`)) {
         const s = document.createElement('section');
         s.id = `view-${id}`;
@@ -1052,6 +1061,10 @@
       <button class="v2-nav-btn" data-view="departments" type="button">
         <svg class="v2-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="9" y1="10" x2="9" y2="20"/></svg>
         <span>Product Planning</span><span class="v2-nav-pill" id="nav-badge-specs">·</span>
+      </button>
+      <button class="v2-nav-btn" data-view="captures" type="button">
+        <svg class="v2-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><line x1="12" y1="3" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="21"/><line x1="3" y1="12" x2="6" y2="12"/><line x1="18" y1="12" x2="21" y2="12"/></svg>
+        <span>Captures &amp; QA</span><span class="v2-nav-pill" id="nav-badge-captures">0</span>
       </button>
       <button class="v2-nav-btn" data-view="briefing" type="button">
         <svg class="v2-ico" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
@@ -1124,6 +1137,7 @@
         if (activeSec?.id === 'view-home') renderHomeView();
         else if (activeSec?.id === 'view-live') window.renderConsultancyHub?.();
         else if (activeSec?.id === 'view-departments') window.renderDepartmentsView?.();
+        else if (activeSec?.id === 'view-captures') window.renderCapturesView?.();
       });
       // Fast-populate project selector immediately from /api/projects instead of waiting for /api/brief
       apiJson('/api/projects').then((res) => {

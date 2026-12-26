@@ -17,6 +17,7 @@ import { createAiBrain } from './brain.mjs';
 import { createMeetBridge } from './meet-bridge.mjs';
 import { createConsultancyEngine } from './consultancy.mjs';
 import { createMeetingOrchestrator } from './meet-orchestrator.mjs';
+import { createCaptureStore } from './captures.mjs';
 
 const MEDIA_MIME = {
   '.png': 'image/png',
@@ -28,11 +29,17 @@ const MEDIA_MIME = {
   '.html': 'text/html; charset=utf-8',
 };
 
-function sendJson(res, status, data) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+function sendJson(res, status, data, extraHeaders = {}) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...extraHeaders });
   res.end(JSON.stringify(data));
   return true;
 }
+
+const CAPTURE_CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+};
 
 export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = null, repoDir, artifactsDir, skillsDirs = [] } = {}) {
   const effectiveArtifactsDir = artifactsDir || config?.artifactsDir || resolveArtifactsDir(mcpPlane);
@@ -45,6 +52,7 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
   const consultancy = mcpPlane._consultancy || (mcpPlane._consultancy = createConsultancyEngine({ mcpPlane, dataDir: mcpPlane.dataDir, repoDir: effectiveRepoDir, aiBrain, cpoRunner }));
   const liveProvider = createLiveProvider({ config, repoDir: effectiveRepoDir, mcpPlane, aiBrain, webSearchFn: webSearch });
   const meetOrchestrator = mcpPlane._meetOrchestrator || (mcpPlane._meetOrchestrator = createMeetingOrchestrator({ liveProvider, meetBridge, mcpPlane, aiBrain, webSearchFn: webSearch, repoDir: effectiveRepoDir }));
+  const captureStore = mcpPlane._captureStore || (mcpPlane._captureStore = createCaptureStore({ dataDir: mcpPlane.dataDir, mcpPlane }));
 
   function resolveLiveKitClientBundle() {
     const candidates = [
@@ -654,6 +662,63 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
         res.writeHead(200, { 'Content-Type': MEDIA_MIME[ext] || 'application/octet-stream', 'Cache-Control': 'private, max-age=300' });
         res.end(readFileSync(full));
         return true;
+      }
+
+      // 7. Visual Bug & UX Captures (Agentation + Jam.dev core parity with CORS for Extension & /capture.js)
+      if (pathname.startsWith('/api/captures') && req.method === 'OPTIONS') {
+        res.writeHead(204, CAPTURE_CORS);
+        res.end();
+        return true;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/captures') {
+        const out = captureStore.listCaptures({
+          status: url.searchParams.get('status') || 'all',
+          projectId: url.searchParams.get('projectId') || null,
+          batchId: url.searchParams.get('batchId') || null,
+          urlContains: url.searchParams.get('url') || null,
+          limit: Number(url.searchParams.get('limit') || 100),
+        });
+        return sendJson(res, 200, out, CAPTURE_CORS);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/captures') {
+        const body = await readJsonBody(req, 12 * 1024 * 1024);
+        const out = captureStore.createCapture(body || {});
+        return sendJson(res, 201, out, CAPTURE_CORS);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/captures/send-batch') {
+        const body = await readJsonBody(req, 262144);
+        const out = captureStore.sendBatchToLead(body || {});
+        return sendJson(res, out.ok ? 200 : 400, out, CAPTURE_CORS);
+      }
+
+      const capMediaMatch = pathname.match(/^\/api\/captures\/media\/([A-Za-z0-9._-]+)$/);
+      if (req.method === 'GET' && capMediaMatch) {
+        const file = captureStore.resolveMediaFile(capMediaMatch[1]);
+        if (!file) return sendJson(res, 404, { error: 'Capture screenshot not found' }, CAPTURE_CORS);
+        res.writeHead(200, { 'Content-Type': MEDIA_MIME[file.ext] || 'application/octet-stream', 'Cache-Control': 'private, max-age=300', ...CAPTURE_CORS });
+        res.end(readFileSync(file.full));
+        return true;
+      }
+
+      const capIdMatch = pathname.match(/^\/api\/captures\/(CAP-[A-Za-z0-9]+)$/);
+      if (capIdMatch) {
+        const cid = capIdMatch[1];
+        if (req.method === 'GET') {
+          const item = captureStore.getCapture(cid);
+          return sendJson(res, item ? 200 : 404, item ? { ok: true, capture: item } : { ok: false, error: 'Not found' }, CAPTURE_CORS);
+        }
+        if (req.method === 'PATCH') {
+          const body = await readJsonBody(req, 262144);
+          const out = captureStore.updateCapture(cid, body || {});
+          return sendJson(res, out.ok ? 200 : 404, out, CAPTURE_CORS);
+        }
+        if (req.method === 'DELETE') {
+          const out = captureStore.deleteCapture(cid);
+          return sendJson(res, out.ok ? 200 : 404, out, CAPTURE_CORS);
+        }
       }
 
       return false;
