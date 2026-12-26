@@ -222,11 +222,28 @@
 
   // Video recording state
   let mediaRecorder = null;
+  let recAudioRecorder = null;
+  let recAudioChunks = [];
   let recStreams = [];
   let recChunks = [];
   let recStartMs = 0;
   let recTimerInterval = null;
   let recSpeech = null;
+  let recUseElevenLabs = false;
+
+  // Popover mic recording state (for ElevenLabs BYOK mode)
+  let micRecorder = null;
+  let micStream = null;
+  let micChunks = [];
+
+  function blobToDataUrl(blob) {
+    return new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onloadend = () => resolve(fr.result);
+      fr.onerror = reject;
+      fr.readAsDataURL(blob);
+    });
+  }
 
   const esc = (s) => String(s || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -632,6 +649,9 @@
     dock.classList.add('visible');
 
     try {
+      const sttCfg = await safeSendMessage({ type: 'GET_STT_CONFIG' });
+      recUseElevenLabs = Boolean(sttCfg?.ok && sttCfg.provider === 'elevenlabs' && sttCfg.hasApiKey);
+
       const displayStream = await navigator.mediaDevices.getDisplayMedia({
         video: { displaySurface: 'browser' },
         audio: false,
@@ -641,10 +661,11 @@
       recStreams = [displayStream];
       // Best-effort mic capture (doesn't fail if no mic)
       let micActive = false;
+      let micTrackStream = null;
       try {
-        const micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        recStreams.push(micStream);
-        tracks.push(...micStream.getAudioTracks());
+        micTrackStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        recStreams.push(micTrackStream);
+        tracks.push(...micTrackStream.getAudioTracks());
         micActive = true;
       } catch {}
 
@@ -653,31 +674,63 @@
         ? 'video/webm;codecs=vp9,opus'
         : (MediaRecorder.isTypeSupported('video/webm') ? 'video/webm' : '');
       recChunks = [];
+      recAudioChunks = [];
+      recAudioRecorder = null;
       pendingTranscriptSegments = [];
       recStartMs = Date.now();
       mediaRecorder = mime ? new MediaRecorder(combined, { mimeType: mime, videoBitsPerSecond: 1400000 }) : new MediaRecorder(combined);
       mediaRecorder.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) recChunks.push(ev.data); };
+
+      // If ElevenLabs BYOK is active, record clean standalone audio track for high-accuracy Scribe word-timestamped STT
+      let audioBlobPromise = null;
+      if (micActive && recUseElevenLabs && micTrackStream) {
+        try {
+          const aMime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm';
+          recAudioRecorder = new MediaRecorder(micTrackStream, { mimeType: aMime });
+          recAudioRecorder.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) recAudioChunks.push(ev.data); };
+          audioBlobPromise = new Promise((resolve) => {
+            recAudioRecorder.onstop = () => resolve(new Blob(recAudioChunks, { type: aMime }));
+          });
+          recAudioRecorder.start(500);
+        } catch { recAudioRecorder = null; audioBlobPromise = null; }
+      }
+
       mediaRecorder.onstop = async () => {
         clearInterval(recTimerInterval);
         if (recSpeech) { try { recSpeech.stop(); } catch {} recSpeech = null; }
+        if (recAudioRecorder && recAudioRecorder.state !== 'inactive') { try { recAudioRecorder.stop(); } catch {} }
+        const audioBlob = audioBlobPromise ? await audioBlobPromise.catch(() => null) : null;
         for (const s of recStreams) s.getTracks().forEach((t) => { try { t.stop(); } catch {} });
         recStreams = [];
         const durationMs = Date.now() - recStartMs;
         const blob = new Blob(recChunks, { type: 'video/webm' });
         recChunks = [];
+        recAudioChunks = [];
         resetModes();
         if (!blob.size) { showToast('Empty video clip discarded.'); return; }
-        const videoDataUrl = await new Promise((resolve) => {
-          const fr = new FileReader();
-          fr.onloadend = () => resolve(fr.result);
-          fr.readAsDataURL(blob);
-        });
+        const videoDataUrl = await blobToDataUrl(blob);
+
+        let segments = pendingTranscriptSegments.slice();
+        if (audioBlob && audioBlob.size > 200 && recUseElevenLabs) {
+          showToast('Transcribing audio with ElevenLabs Scribe…', 6000);
+          try {
+            const audioDataUrl = await blobToDataUrl(audioBlob);
+            const tr = await safeSendMessage({ type: 'TRANSCRIBE_AUDIO', audioDataUrl });
+            if (tr?.ok && (tr.text || tr.segments?.length)) {
+              segments = tr.segments?.length ? tr.segments : [{ tOffsetMs: 0, text: tr.text }];
+              showToast('ElevenLabs transcript ready ✓');
+            } else if (tr?.error) {
+              showToast(tr.error, 4500);
+            }
+          } catch {}
+        }
+
         await beginCapture({
           kind: 'video_clip',
           videoDataUrl,
           videoDurationMs: durationMs,
           sinceTs: recStartMs,
-          transcriptSegments: pendingTranscriptSegments.slice(),
+          transcriptSegments: segments,
         });
       };
 
@@ -685,9 +738,9 @@
         if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
       });
 
-      // Live Web Speech transcript synced to video timeline
+      // Native Browser live SpeechRecognition (default free mode)
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (micActive && SR) {
+      if (micActive && !recUseElevenLabs && SR) {
         try {
           recSpeech = new SR();
           recSpeech.lang = 'en-US';
@@ -714,7 +767,8 @@
 
       const updateTimer = () => {
         const sec = Math.floor((Date.now() - recStartMs) / 1000);
-        hudText.textContent = `REC 00:${String(sec).padStart(2, '0')} / 01:00${micActive ? ' · Mic ON' : ' · Video only'}`;
+        const micLbl = micActive ? (recUseElevenLabs ? ' · Mic ON (ElevenLabs)' : ' · Mic ON (Browser)') : ' · Video only';
+        hudText.textContent = `REC 00:${String(sec).padStart(2, '0')} / 01:00${micLbl}`;
         if (sec >= 60) stopVideoRecording();
       };
       updateTimer();
@@ -1058,7 +1112,12 @@
     };
   });
 
-  const closePop = () => { pop.classList.remove('open'); if (recognition) { try { recognition.stop(); } catch {} } };
+  const stopPopoverMic = () => {
+    if (recognition) { try { recognition.stop(); } catch {} recognition = null; }
+    if (micRecorder && micRecorder.state !== 'inactive') { try { micRecorder.stop(); } catch {} }
+    if (micStream) { micStream.getTracks().forEach((t) => { try { t.stop(); } catch {} }); micStream = null; }
+  };
+  const closePop = () => { pop.classList.remove('open'); stopPopoverMic(); };
   shadow.getElementById('pop-close').onclick = closePop;
   shadow.getElementById('pop-cancel').onclick = closePop;
 
@@ -1079,10 +1138,70 @@
 
   const micBtn = shadow.getElementById('pop-mic');
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) micBtn.style.display = 'none';
-  micBtn.onclick = () => {
-    if (!SR) return;
-    if (recognition) { try { recognition.stop(); } catch {} recognition = null; micBtn.classList.remove('rec'); micBtn.textContent = 'Mic'; return; }
+  micBtn.onclick = async () => {
+    // Stop active recording (either native browser or ElevenLabs MediaRecorder)
+    if (recognition) {
+      try { recognition.stop(); } catch {}
+      recognition = null;
+      micBtn.classList.remove('rec');
+      micBtn.textContent = 'Mic';
+      return;
+    }
+    if (micRecorder && micRecorder.state !== 'inactive') {
+      micRecorder.stop();
+      return;
+    }
+
+    const sttCfg = await safeSendMessage({ type: 'GET_STT_CONFIG' });
+    const useElevenLabs = Boolean(sttCfg?.ok && sttCfg.provider === 'elevenlabs' && sttCfg.hasApiKey);
+
+    if (useElevenLabs) {
+      try {
+        micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const aMime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm';
+        micChunks = [];
+        micRecorder = new MediaRecorder(micStream, { mimeType: aMime });
+        micRecorder.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) micChunks.push(ev.data); };
+        micRecorder.onstop = async () => {
+          if (micStream) { micStream.getTracks().forEach((t) => { try { t.stop(); } catch {} }); micStream = null; }
+          const blob = new Blob(micChunks, { type: aMime });
+          micChunks = [];
+          micRecorder = null;
+          micBtn.classList.remove('rec');
+          if (!blob.size) { micBtn.textContent = 'Mic'; return; }
+          micBtn.disabled = true;
+          micBtn.textContent = 'Transcribing…';
+          try {
+            const audioDataUrl = await blobToDataUrl(blob);
+            const tr = await safeSendMessage({ type: 'TRANSCRIBE_AUDIO', audioDataUrl });
+            if (tr?.ok && tr.text) {
+              noteEl.value = `${noteEl.value}${noteEl.value && !noteEl.value.endsWith(' ') ? ' ' : ''}${tr.text.trim()}`;
+              showToast('Transcribed via ElevenLabs Scribe ✓');
+            } else {
+              showToast(tr?.error || 'ElevenLabs transcription failed', 4500);
+            }
+          } catch (err) {
+            showToast(err?.message || 'Transcription failed', 4000);
+          } finally {
+            micBtn.disabled = false;
+            micBtn.textContent = 'Mic';
+            noteEl.focus();
+          }
+        };
+        micRecorder.start(250);
+        micBtn.classList.add('rec');
+        micBtn.textContent = '■ Stop (11Labs)';
+      } catch (err) {
+        showToast(err?.name === 'NotAllowedError' ? 'Mic permission denied.' : `Mic error: ${err?.message || err}`);
+      }
+      return;
+    }
+
+    // Default: Native Browser SpeechRecognition (free, instant)
+    if (!SR) {
+      showToast('Browser SpeechRecognition unavailable — add an ElevenLabs API key in the extension popup for mic STT.', 4500);
+      return;
+    }
     recognition = new SR();
     recognition.lang = 'en-US';
     recognition.continuous = true;
@@ -1093,6 +1212,9 @@
       let chunk = '';
       for (let i = ev.resultIndex; i < ev.results.length; i++) if (ev.results[i].isFinal) chunk += ev.results[i][0].transcript + ' ';
       if (chunk) noteEl.value = `${noteEl.value}${noteEl.value && !noteEl.value.endsWith(' ') ? ' ' : ''}${chunk.trim()}`;
+    };
+    recognition.onerror = (ev) => {
+      showToast(`Mic error: ${ev.error || 'unavailable'}`);
     };
     recognition.onend = () => { recognition = null; micBtn.classList.remove('rec'); micBtn.textContent = 'Mic'; };
     recognition.start();

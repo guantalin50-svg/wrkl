@@ -3,10 +3,29 @@ const urlInput = document.getElementById('url');
 const cntEl = document.getElementById('cnt');
 const statusEl = document.getElementById('status');
 const openLink = document.getElementById('btn-open');
+const sttSelect = document.getElementById('stt-provider');
+const elWrap = document.getElementById('elevenlabs-key-wrap');
+const elKeyInput = document.getElementById('el-key');
+const elHint = document.getElementById('el-hint');
 
 function setStatus(msg, isErr = false) {
   statusEl.textContent = msg;
   statusEl.classList.toggle('err', isErr);
+}
+
+function renderSttUi(stt) {
+  const provider = stt?.provider === 'elevenlabs' ? 'elevenlabs' : 'browser';
+  sttSelect.value = provider;
+  elWrap.style.display = provider === 'elevenlabs' ? 'block' : 'none';
+  if (stt?.hasApiKey) {
+    elKeyInput.placeholder = '•••••••••••• (key saved — paste new to replace)';
+    elHint.textContent = 'ElevenLabs Scribe active (stored locally in chrome.storage.local).';
+    elHint.classList.add('ok');
+  } else {
+    elKeyInput.placeholder = 'sk_… ElevenLabs API key';
+    elHint.textContent = 'Add your ElevenLabs API key for Scribe STT (falls back to native browser if empty).';
+    elHint.classList.remove('ok');
+  }
 }
 
 async function loadState() {
@@ -14,6 +33,10 @@ async function loadState() {
   const base = String(cfg.studioUrl || DEFAULT_STUDIO).replace(/\/+$/, '');
   urlInput.value = base;
   openLink.href = `${base}/#captures`;
+
+  const stt = await chrome.runtime.sendMessage({ type: 'GET_STT_CONFIG' }).catch(() => ({ provider: 'browser', hasApiKey: false }));
+  renderSttUi(stt);
+
   const res = await chrome.runtime.sendMessage({ type: 'API_REQUEST', path: '/api/captures?status=open&limit=1' }).catch(() => null);
   if (res?.ok && res.data?.counts) {
     cntEl.textContent = `${res.data.counts.open} open`;
@@ -33,6 +56,39 @@ async function saveUrlAndConnect() {
   await chrome.storage.sync.set({ studioUrl: clean });
   await loadState();
 }
+
+sttSelect.addEventListener('change', async () => {
+  elWrap.style.display = sttSelect.value === 'elevenlabs' ? 'block' : 'none';
+  const stt = await chrome.runtime.sendMessage({ type: 'SET_STT_CONFIG', provider: sttSelect.value }).catch(() => null);
+  if (stt?.ok) {
+    renderSttUi(stt);
+    setStatus(stt.provider === 'elevenlabs'
+      ? (stt.hasApiKey ? 'Mic set to ElevenLabs Scribe' : 'Paste your ElevenLabs API key above and click Save')
+      : 'Mic set to Native Browser (Free)');
+  }
+});
+
+async function saveElevenLabsKey() {
+  const key = elKeyInput.value.trim();
+  if (!key) { elKeyInput.focus(); return; }
+  const stt = await chrome.runtime.sendMessage({ type: 'SET_STT_CONFIG', provider: 'elevenlabs', apiKey: key }).catch(() => null);
+  elKeyInput.value = '';
+  if (stt?.ok) {
+    renderSttUi(stt);
+    setStatus('ElevenLabs API key saved locally ✓');
+  }
+}
+
+document.getElementById('btn-save-el').onclick = saveElevenLabsKey;
+elKeyInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveElevenLabsKey(); } });
+document.getElementById('btn-clear-el').onclick = async () => {
+  const stt = await chrome.runtime.sendMessage({ type: 'SET_STT_CONFIG', provider: 'browser', apiKey: '' }).catch(() => null);
+  elKeyInput.value = '';
+  if (stt?.ok) {
+    renderSttUi(stt);
+    setStatus('Removed ElevenLabs key — switched to Native Browser mic');
+  }
+};
 
 urlInput.addEventListener('change', saveUrlAndConnect);
 urlInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveUrlAndConnect(); } });
