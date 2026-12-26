@@ -49,7 +49,7 @@ export const CXO_TOOLS = [
         depth: {
           type: 'string',
           enum: ['quick', 'standard', 'deep', 'exhaustive'],
-          description: 'Codebase diligence depth: quick (16 files), standard (28 files + Repo Truth Map), deep (48 files + 10 drill reads), or exhaustive (Layer 0 full Repo Truth Map + 4 parallel multi-turn gpt-6.2-sol subsystem investigators inspecting 120-250+ files + Red-Team live repo fact-check + DONE/PARTIAL/MISSING Verified Ledger).',
+          description: 'Audit depth (code + web): quick (16 files, 3 web queries/2 pages), standard (28 files + Truth Map, 4 queries/4 pages), deep (48 files + 10 drill reads, 6+2 two-round web queries/6 pages), or exhaustive (Layer 0 full Repo Truth Map + 4 parallel multi-turn gpt-6.2-sol investigators reading 120-250+ files + Red-Team live repo fact-check + 8+4 two-round web queries/10 domain-diversified pages).',
         },
         projectId: { type: 'string' },
       },

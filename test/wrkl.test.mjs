@@ -1246,6 +1246,15 @@ test('wrkl Capture v2: video Range 206, 90s Instant Replay, HAR 1.2 + GraphQL + 
     assert.equal(envBlock.ok, false);
     const travBlock = executeRepoTool(repoRoot, { tool: 'read_lines', args: { path: '../../etc/passwd' } });
     assert.equal(travBlock.ok, false);
+
+    // Depth-scaled 2-round web budgets check
+    const { DEPTH_BUDGETS } = await import('../src/departments/consultancy.mjs');
+    assert.equal(DEPTH_BUDGETS.quick.webQueriesRound1, 3);
+    assert.equal(DEPTH_BUDGETS.standard.webQueriesRound1, 4);
+    assert.equal(DEPTH_BUDGETS.deep.webQueriesRound1 + DEPTH_BUDGETS.deep.webQueriesRound2, 8);
+    assert.equal(DEPTH_BUDGETS.exhaustive.webQueriesRound1 + DEPTH_BUDGETS.exhaustive.webQueriesRound2, 12);
+    assert.equal(DEPTH_BUDGETS.exhaustive.webBrowsePages, 10);
+    assert.equal(DEPTH_BUDGETS.exhaustive.maxCitations, 36);
   } finally {
     await srv.close();
     fs.rmSync(tmp, { recursive: true, force: true });

@@ -170,20 +170,41 @@ function safeWriteJson(filePath, value) {
   renameSync(tmp, filePath);
 }
 
-const DEPTH_BUDGETS = {
-  quick: { maxFiles: 16, maxChars: 16000, perPkgCap: 2, drillMaxReads: 3 },
-  standard: { maxFiles: 28, maxChars: 32000, perPkgCap: 3, drillMaxReads: 6 },
-  deep: { maxFiles: 48, maxChars: 60000, perPkgCap: 5, drillMaxReads: 10 },
+export const DEPTH_BUDGETS = {
+  quick: {
+    maxFiles: 16, maxChars: 16000, perPkgCap: 2, drillMaxReads: 3,
+    webQueriesRound1: 3, webQueriesRound2: 0, webBrowsePages: 2, webPageChars: 2000, maxCitations: 10,
+  },
+  standard: {
+    maxFiles: 28, maxChars: 32000, perPkgCap: 3, drillMaxReads: 6,
+    webQueriesRound1: 4, webQueriesRound2: 0, webBrowsePages: 4, webPageChars: 2400, maxCitations: 18,
+  },
+  deep: {
+    maxFiles: 48, maxChars: 60000, perPkgCap: 5, drillMaxReads: 10,
+    webQueriesRound1: 6, webQueriesRound2: 2, webBrowsePages: 6, webPageChars: 3000, maxCitations: 26,
+  },
   exhaustive: {
-    maxFiles: 96,
-    maxChars: 110000,
-    perPkgCap: 8,
-    drillMaxReads: 16,
-    investigatorTracks: 4,
-    investigatorTurns: 5,
-    redTeamVerifyCalls: 6,
+    maxFiles: 96, maxChars: 110000, perPkgCap: 8, drillMaxReads: 16,
+    investigatorTracks: 4, investigatorTurns: 5, redTeamVerifyCalls: 6,
+    webQueriesRound1: 8, webQueriesRound2: 4, webBrowsePages: 10, webPageChars: 3500, maxCitations: 36,
   },
 };
+
+function selectDomainDiversifiedUrls(citations = [], maxPages = 4, maxPerHost = 2) {
+  const out = [];
+  const hostCounts = new Map();
+  for (const c of citations) {
+    if (out.length >= maxPages) break;
+    if (!c?.url) continue;
+    let host = 'unknown';
+    try { host = new URL(c.url).hostname.replace(/^www\./, '').toLowerCase(); } catch {}
+    const cnt = hostCounts.get(host) || 0;
+    if (cnt >= maxPerHost) continue;
+    hostCounts.set(host, cnt + 1);
+    out.push(c);
+  }
+  return out;
+}
 
 const CODE_SCAN_ROOTS = ['app-packages', 'capabilities', 'packages', 'apps', 'src'];
 const IGNORE_DIRS = new Set(['node_modules', '.git', '.next', 'dist', 'build', 'coverage', '.wrkl', '.turbo', 'tmp', '.worktrees']);
@@ -905,6 +926,7 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
       const brainSummary = (brainHits.hits || []).map((h) => `[${h.id}] ${h.title}: ${h.excerpt.slice(0, 180)}`).join('\n');
 
       // ─── STAGE 1: Managing Partner Problem Framing (SCQA + MECE Issue Tree + Day-1 Hypothesis) ───
+      const depthBudget = DEPTH_BUDGETS[eng.depth || 'standard'] || DEPTH_BUDGETS.standard;
       logStep('stage_1_framing', '1. Partner Framing (SCQA & MECE Tree)', 'running', 'Decomposing problem into MECE branches & search queries');
       const mpAssign = cfg.managing_partner || { provider: 'azure-foundry', model: 'gpt-6.3-astra' };
       const framingPrompt = [
@@ -915,7 +937,7 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
         `\nEXISTING PRODUCT BIBLE:\n${(contracts.productBible?.excerpt || '(none)').slice(0, 1400)}`,
         `\nEXISTING DESIGN.md:\n${(contracts.designSystem?.excerpt || '(none)').slice(0, 1000)}`,
         `\nACTIVE 4-LAYER AI BRAIN MEMORY:\n${brainSummary || '(none)'}`,
-        `\nReturn ONLY a JSON object with keys: "title" (crisp 6-10 word engagement title), "scqa" ({situation, complication, question, day1Hypothesis}), "meceBranches" (array of 3-4 {branch, keyQuestion, metric}), "webQueries" (array of 4 deep competitor, pricing, market & UX search queries), "codeKeywords" (array of 6 codebase search keywords).`,
+        `\nReturn ONLY a JSON object with keys: "title" (crisp 6-10 word engagement title), "scqa" ({situation, complication, question, day1Hypothesis}), "meceBranches" (array of 3-4 {branch, keyQuestion, metric}), "webQueries" (array of ${depthBudget.webQueriesRound1} distinct, high-signal competitor, pricing, docs, benchmark & UX search queries), "codeKeywords" (array of 8 codebase search keywords).`,
       ].join('\n');
 
       const framingRes = await callConsultantModel({
@@ -947,15 +969,16 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
       });
       logStep('stage_1_framing', '1. Partner Framing (SCQA & MECE Tree)', 'done', `Framed ${(framing.meceBranches || []).length} MECE branches`, `${framingRes.provider}/${framingRes.model}`);
 
-      // ─── STAGE 2: Parallel Deep-Deep Fact-Finding Workstreams (Multi-Query Searlo + Full Primary-Source Page Browse + Codebase + UX + Economics) ───
-      logStep('stage_2_workstreams', '2. Deep Fact-Finding Workstreams', 'running', 'Running multi-query Searlo web research, full primary-source page browsing, read-only codebase diligence, UX & economics');
+      // ─── STAGE 2: Depth-Scaled 2-Round Searlo Web Research + Domain-Diversified Primary-Source Browse + Codebase Diligence ───
+      logStep('stage_2_workstreams', '2. Deep Fact-Finding Workstreams', 'running', `Running ${depthBudget.webQueriesRound1}${depthBudget.webQueriesRound2 ? `+${depthBudget.webQueriesRound2}` : ''} Searlo web queries, browsing up to ${depthBudget.webBrowsePages} primary-source pages & codebase diligence`);
 
-      const webQueries = (framing.webQueries || []).slice(0, 4);
+      const round1Queries = (framing.webQueries || []).slice(0, depthBudget.webQueriesRound1);
       const citations = [];
       const deepWebPages = [];
-      if (activeIds.has('market_associate') || activeIds.has('economics_analyst')) {
-        const batches = await Promise.all(webQueries.map((q) => webSearch({ query: q, limit: 5 }).catch(() => ({ results: [] }))));
-        const seenUrls = new Set();
+      const seenUrls = new Set();
+      let webQueriesExecuted = 0;
+
+      const ingestSearchBatches = (batches) => {
         for (const sr of batches) {
           for (const r of (sr?.results || [])) {
             if (!r?.url || seenUrls.has(r.url)) continue;
@@ -963,17 +986,58 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
             citations.push({ title: r.title, url: r.url, snippet: (r.snippet || '').slice(0, 260) });
           }
         }
-        // Deep-read full primary-source text from top 4 distinct URLs in parallel (pricing, benchmarks, specs)
-        const browseTargets = citations.slice(0, 4);
+      };
+
+      if (activeIds.has('market_associate') || activeIds.has('economics_analyst') || eng.depth === 'exhaustive') {
+        // Round 1: Parallel broad competitor, pricing, docs & UX searches
+        if (round1Queries.length) {
+          webQueriesExecuted += round1Queries.length;
+          const r1Batches = await Promise.all(round1Queries.map((q) => webSearch({ query: q, limit: 5 }).catch(() => ({ results: [] }))));
+          ingestSearchBatches(r1Batches);
+        }
+
+        // Round 2 (deep & exhaustive): Precision follow-up queries to fill missing pricing, docs, or benchmark gaps
+        if (depthBudget.webQueriesRound2 > 0 && citations.length > 0) {
+          try {
+            const plannerAssign = getProviderStatus()['azure-foundry']?.configured
+              ? { provider: 'azure-foundry', model: 'gpt-6.2-sol' }
+              : (cfg.market_associate || { provider: 'google-gemini', model: 'gemini-4-helium' });
+            const r2PlanRes = await callConsultantModel({
+              provider: plannerAssign.provider,
+              model: plannerAssign.model,
+              system: `You are a Deep Research Planner. Review Round 1 web search results and propose up to ${depthBudget.webQueriesRound2} targeted follow-up search queries to find missing primary-source pricing pages, technical docs, real benchmarks, or counter-evidence. Return ONLY JSON: {"followUpQueries":["query 1","query 2"]}.`,
+              user: JSON.stringify({
+                problem: eng.problem,
+                scqa: framing.scqa,
+                round1Queries,
+                round1Results: citations.slice(0, 18).map((c) => ({ title: c.title, url: c.url, snippet: c.snippet.slice(0, 140) })),
+              }),
+              maxTokens: 900,
+            });
+            const r2Plan = tryParseJsonBlock(r2PlanRes.text);
+            const r2Queries = (r2Plan?.followUpQueries || [])
+              .map((q) => String(q || '').trim())
+              .filter((q) => q && !round1Queries.includes(q))
+              .slice(0, depthBudget.webQueriesRound2);
+            if (r2Queries.length) {
+              webQueriesExecuted += r2Queries.length;
+              const r2Batches = await Promise.all(r2Queries.map((q) => webSearch({ query: q, limit: 5 }).catch(() => ({ results: [] }))));
+              ingestSearchBatches(r2Batches);
+            }
+          } catch { /* non-fatal: continue with Round 1 results */ }
+        }
+
+        // Deep-read full primary-source text from domain-diversified top URLs in parallel (max 2 pages/domain)
+        const browseTargets = selectDomainDiversifiedUrls(citations, depthBudget.webBrowsePages, 2);
         const browsed = await Promise.all(browseTargets.map((c) => webBrowse({ url: c.url, screenshot: false }).catch(() => null)));
         for (let bi = 0; bi < browsed.length; bi++) {
           const br = browsed[bi];
           if (br?.text && br.text.length > 120) {
-            deepWebPages.push({ title: browseTargets[bi].title, url: browseTargets[bi].url, textExcerpt: br.text.slice(0, 2400) });
+            deepWebPages.push({ title: browseTargets[bi].title, url: browseTargets[bi].url, textExcerpt: br.text.slice(0, depthBudget.webPageChars) });
           }
         }
       }
-      const boundedCitations = citations.slice(0, 18);
+      const boundedCitations = citations.slice(0, depthBudget.maxCitations);
 
       // ─── LAYER 0: Deterministic Repo Truth Map (0 LLM tokens, <2s, cached per git HEAD) ───
       const cacheDir = dataDir ? join(dataDir, 'brain') : null;
@@ -1155,13 +1219,14 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
         : (codeDiligence.matches || []).map((m) => m.path);
       updateEngagement(engId, (e) => {
         e.citations = boundedCitations;
+        e.webQueriesExecuted = webQueriesExecuted;
         e.deepPagesReadCount = deepWebPages.length;
         e.codeFilesInspected = inspectedPaths;
         e.verifiedLedger = verifiedLedger;
         e.repoTruthStats = truthMap.stats || null;
         e.workstreams = workstreams;
       });
-      logStep('stage_2_workstreams', '2. Deep Fact-Finding Workstreams', 'done', `${workstreams.length} workstreams · ${boundedCitations.length} citations (${deepWebPages.length} full pages read) · ${inspectedPaths.length} code files (${(codeDiligence.packagesCovered || []).length} packages)`);
+      logStep('stage_2_workstreams', '2. Deep Fact-Finding Workstreams', 'done', `${workstreams.length} workstreams · ${webQueriesExecuted} web queries · ${boundedCitations.length} citations (${deepWebPages.length} full pages read) · ${inspectedPaths.length} code files (${(codeDiligence.packagesCovered || []).length} packages)`);
 
       // ─── STAGE 3: "The Bake" — Internal Red-Team Challenge + Active Repo Fact-Check ───
       let redTeamCritique = null;
