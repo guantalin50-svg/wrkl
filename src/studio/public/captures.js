@@ -440,7 +440,13 @@
                         </div>
                       </div>
                       <div style="padding:10px 12px;font-size:13px;line-height:1.5;white-space:pre-wrap">${esc(s.note || '(no note)')}</div>
-                      ${s.screenshotUrl ? `
+                      ${s.videoUrl ? `
+                        <div style="padding:0 12px 12px">
+                          <video src="${esc(s.videoUrl)}" controls style="width:100%;max-height:280px;border-radius:7px;background:#0b0f19;display:block"></video>
+                          ${(s.transcriptSegments || []).length ? `<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:5px">${s.transcriptSegments.slice(0, 10).map((t) => `<span class="v2-status-pill is-neutral" style="font-size:11px">${fmtOffset(t.tOffsetMs)} · ${esc(t.text.slice(0, 60))}</span>`).join('')}</div>` : ''}
+                        </div>
+                      ` : ''}
+                      ${s.screenshotUrl && !s.videoUrl ? `
                         <div style="padding:0 12px 12px">
                           <a href="${esc(s.screenshotUrl)}" target="_blank" rel="noopener">
                             <img src="${esc(s.screenshotUrl)}" alt="Step ${s.index} screenshot" style="width:100%;max-height:240px;object-fit:cover;object-position:top;border-radius:7px;border:1px solid var(--v2-line);display:block" />

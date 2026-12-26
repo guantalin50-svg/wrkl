@@ -75,10 +75,10 @@ export function formatCaptureMarkdown(c) {
       if (s.role === 'wait') {
         lines.push(`- **Step ${s.index} [WAIT · ${Math.round((s.waitMs || 0) / 1000)}s]** — ${s.note || 'Async wait period'}${s.failedNetworkCount || s.consoleErrorCount ? ` (${s.consoleErrorCount || 0} console err, ${s.failedNetworkCount || 0} failed API during wait)` : ''}`);
       } else {
-        const target = s.element?.reactComponent ? `<${s.element.reactComponent}> (${s.element.selector || ''})` : (s.element?.selector || s.pathname || s.url || 'page');
+        const target = s.element?.reactComponent ? `<${s.element.reactComponent}> (${s.element.selector || ''})` : (s.regionRect ? `Area ${s.regionRect.width}×${s.regionRect.height}px` : (s.element?.selector || s.pathname || s.url || 'page'));
         lines.push(
           `- **Step ${s.index} [${tag}]** on \`${s.url || s.pathname || 'page'}\` — ${s.note || '(no note)'}`,
-          `  - Target: \`${target}\`${s.screenshotPath ? ` | Screenshot: \`${s.screenshotPath}\`` : ''}${s.failedNetworkCount || s.consoleErrorCount ? ` | Errors: ${s.consoleErrorCount || 0} console, ${s.failedNetworkCount || 0} API` : ''}`
+          `  - Target: \`${target}\`${s.screenshotPath ? ` | Screenshot: \`${s.screenshotPath}\`` : ''}${s.videoPath ? ` | Video: \`${s.videoPath}\` (${Math.max(1, Math.round((s.videoDurationMs || 0) / 1000))}s)` : ''}${s.failedNetworkCount || s.consoleErrorCount ? ` | Errors: ${s.consoleErrorCount || 0} console, ${s.failedNetworkCount || 0} API` : ''}`
         );
       }
     }
@@ -315,14 +315,14 @@ export function createCaptureStore({ dataDir, mcpPlane = null } = {}) {
     };
   }
 
-  function saveVideo(id, dataUrl, durationMs = 0) {
+  function saveVideo(id, dataUrl, durationMs = 0, suffix = '') {
     if (!dataUrl || typeof dataUrl !== 'string') return { videoFile: null, videoPath: null, videoUrl: null, videoDurationMs: 0 };
     const m = dataUrl.match(/^data:video\/(webm|mp4)(?:;[^,]*)?;base64,(.+)$/i);
     if (!m) return { videoFile: null, videoPath: null, videoUrl: null, videoDurationMs: 0 };
     const ext = m[1].toLowerCase();
     const buf = Buffer.from(m[2], 'base64');
     if (!buf.length || buf.length > 42 * 1024 * 1024) return { videoFile: null, videoPath: null, videoUrl: null, videoDurationMs: 0 };
-    const file = `${id}.${ext}`;
+    const file = `${id}${suffix}.${ext}`;
     const full = join(mediaDir, file);
     writeFileSync(full, buf);
     return {
@@ -331,6 +331,21 @@ export function createCaptureStore({ dataDir, mcpPlane = null } = {}) {
       videoUrl: `/api/captures/media/${encodeURIComponent(file)}`,
       videoDurationMs: Math.max(0, Math.round(Number(durationMs || 0))),
     };
+  }
+
+  function stageMedia({ videoDataUrl = null, videoDurationMs = 0, screenshotDataUrl = null } = {}) {
+    const stgId = `STG-${randomBytes(4).toString('hex')}`;
+    if (videoDataUrl) {
+      const v = saveVideo(stgId, videoDataUrl, videoDurationMs);
+      if (!v.videoUrl) return { ok: false, error: 'Invalid or oversized video payload (max 42MB).' };
+      return { ok: true, ...v };
+    }
+    if (screenshotDataUrl) {
+      const s = saveScreenshot(stgId, screenshotDataUrl);
+      if (!s.screenshotUrl) return { ok: false, error: 'Invalid screenshot payload.' };
+      return { ok: true, ...s };
+    }
+    return { ok: false, error: 'Provide videoDataUrl or screenshotDataUrl.' };
   }
 
   function saveReplay(id, replayEvents) {
@@ -431,6 +446,20 @@ export function createCaptureStore({ dataDir, mcpPlane = null } = {}) {
     const journeySteps = rawSteps.map((s, idxStep) => {
       const stepNum = idxStep + 1;
       const stepShot = s.screenshotDataUrl ? saveScreenshot(id, s.screenshotDataUrl, `-step-${stepNum}`) : { screenshotFile: null, screenshotPath: null, screenshotUrl: null };
+      let stepVid = { videoFile: null, videoPath: null, videoUrl: null, videoDurationMs: 0 };
+      if (s.videoDataUrl) {
+        stepVid = saveVideo(id, s.videoDataUrl, s.videoDurationMs || 0, `-step-${stepNum}`);
+      } else if (s.videoFile) {
+        const staged = resolveMediaFile(s.videoFile);
+        if (staged) {
+          stepVid = {
+            videoFile: String(s.videoFile).replace(/[^A-Za-z0-9._-]/g, ''),
+            videoPath: staged.full,
+            videoUrl: `/api/captures/media/${encodeURIComponent(String(s.videoFile).replace(/[^A-Za-z0-9._-]/g, ''))}`,
+            videoDurationMs: Math.max(0, Math.round(Number(s.videoDurationMs || 0))),
+          };
+        }
+      }
       const sCon = Array.isArray(s.consoleLogs) ? s.consoleLogs : [];
       const sNet = Array.isArray(s.networkLogs) ? s.networkLogs : [];
       const sWs = Array.isArray(s.wsLogs) ? s.wsLogs : [];
@@ -445,12 +474,22 @@ export function createCaptureStore({ dataDir, mcpPlane = null } = {}) {
       try { spath = s.url ? new URL(s.url).pathname : String(s.pathname || ''); } catch { spath = String(s.pathname || ''); }
       return {
         index: stepNum,
-        role: ['trigger', 'step', 'wait', 'bug', 'blast_radius'].includes(s.role) ? s.role : 'step',
+        role: ['trigger', 'step', 'wait', 'bug', 'blast_radius', 'video'].includes(s.role) ? s.role : (stepVid.videoUrl ? 'video' : 'step'),
         at: s.at || now,
         waitMs,
         url: sanitizeString(s.url || '', 1000),
         pathname: spath,
         note: sanitizeString(s.note || '', 1600),
+        regionRect: s.regionRect && typeof s.regionRect === 'object' ? {
+          x: Math.round(Number(s.regionRect.x || 0)),
+          y: Math.round(Number(s.regionRect.y || 0)),
+          width: Math.round(Number(s.regionRect.width || 0)),
+          height: Math.round(Number(s.regionRect.height || 0)),
+        } : null,
+        transcriptSegments: Array.isArray(s.transcriptSegments) ? s.transcriptSegments.slice(0, 80).map((t) => ({
+          tOffsetMs: Number(t.tOffsetMs || 0),
+          text: sanitizeString(t.text || '', 300),
+        })) : [],
         element: s.element && typeof s.element === 'object' ? {
           selector: sanitizeString(s.element.selector || '', 400),
           reactComponent: s.element.reactComponent ? sanitizeString(s.element.reactComponent, 160) : null,
@@ -461,6 +500,7 @@ export function createCaptureStore({ dataDir, mcpPlane = null } = {}) {
         consoleErrorCount: sCon.filter((c) => c.level === 'error' || c.level === 'unhandledrejection').length,
         failedNetworkCount: sNet.filter((n) => !n.ok || Number(n.status) >= 400 || Number(n.status) === 0).length,
         ...stepShot,
+        ...stepVid,
       };
     });
 
@@ -702,7 +742,12 @@ export function createCaptureStore({ dataDir, mcpPlane = null } = {}) {
     const pos = idx.items.findIndex((i) => i.id === id);
     if (pos === -1) return { ok: false, error: `Capture '${id}' not found.` };
     const [removed] = idx.items.splice(pos, 1);
-    const files = [removed?.screenshotPath, removed?.videoPath, removed?.replayPath, ...((removed?.journeySteps || []).map((s) => s.screenshotPath))];
+    const files = [
+      removed?.screenshotPath,
+      removed?.videoPath,
+      removed?.replayPath,
+      ...((removed?.journeySteps || []).flatMap((s) => [s.screenshotPath, s.videoPath])),
+    ];
     for (const f of new Set(files.filter(Boolean))) {
       if (existsSync(f)) {
         try { unlinkSync(f); } catch {}
@@ -823,6 +868,7 @@ export function createCaptureStore({ dataDir, mcpPlane = null } = {}) {
     deleteCapture,
     sendBatchToLead,
     resolveMediaFile,
+    stageMedia,
     buildHar: (id) => {
       const item = getCapture(id);
       return item ? buildHarFromCapture(item) : null;

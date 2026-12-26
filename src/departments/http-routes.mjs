@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { extname, join, resolve } from 'node:path';
 import { readRepoContracts, resolveArtifactsDir } from './artifacts.mjs';
 import { runCompetitorCapture } from './researcher.mjs';
-import { createDesignProvider } from './design-provider.mjs';
+import { createDesignProvider, injectIconsIntoArtboardHtml } from './design-provider.mjs';
 import { createLiveProvider } from './live-provider.mjs';
 import { runLoopBProductQa } from './product-qa.mjs';
 import { buildOrgGraph, readOrgFile } from './org-graph.mjs';
@@ -46,10 +46,10 @@ const CAPTURE_CORS = {
 export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = null, repoDir, artifactsDir, skillsDirs = [] } = {}) {
   const effectiveArtifactsDir = artifactsDir || config?.artifactsDir || resolveArtifactsDir(mcpPlane);
   const effectiveRepoDir = repoDir || config?.repoDir || mcpPlane.repoDir || process.cwd();
-  const designProvider = createDesignProvider({ config, repoDir: effectiveRepoDir, artifactsDir: effectiveArtifactsDir });
+  const designProvider = createDesignProvider({ config, repoDir: effectiveRepoDir, artifactsDir: effectiveArtifactsDir, dataDir: mcpPlane.dataDir });
   const aiBrain = mcpPlane._aiBrain || (mcpPlane._aiBrain = createAiBrain({ dataDir: mcpPlane.dataDir, mcpPlane, repoDir: effectiveRepoDir }));
   try { aiBrain.syncFromWorkspace(); } catch {}
-  const cpoRunner = mcpPlane._cpoRunner || (mcpPlane._cpoRunner = createCpoRunner({ mcpPlane, repoDir: effectiveRepoDir, artifactsDir: effectiveArtifactsDir }));
+  const cpoRunner = mcpPlane._cpoRunner || (mcpPlane._cpoRunner = createCpoRunner({ mcpPlane, repoDir: effectiveRepoDir, artifactsDir: effectiveArtifactsDir, designProvider }));
   const meetBridge = mcpPlane._meetBridge || (mcpPlane._meetBridge = createMeetBridge({ mcpPlane, dataDir: mcpPlane.dataDir, aiBrain, cpoRunner }));
   const consultancy = mcpPlane._consultancy || (mcpPlane._consultancy = createConsultancyEngine({ mcpPlane, dataDir: mcpPlane.dataDir, repoDir: effectiveRepoDir, aiBrain, cpoRunner }));
   const liveProvider = createLiveProvider({ config, repoDir: effectiveRepoDir, mcpPlane, aiBrain, webSearchFn: webSearch });
@@ -161,9 +161,10 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
             html = readFileSync(artifact.htmlPreviewPath, 'utf8');
           }
           if (!html) return sendJson(res, 404, { error: 'No HTML artboard preview stored for this artifact.' });
+          html = injectIconsIntoArtboardHtml(html);
           res.writeHead(200, {
             'Content-Type': 'text/html; charset=utf-8',
-            'Content-Security-Policy': "default-src 'self' 'unsafe-inline' data:; script-src 'self' 'unsafe-inline';",
+            'Content-Security-Policy': "default-src 'self' 'unsafe-inline' data:; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; script-src 'self' 'unsafe-inline';",
           });
           res.end(html);
           return true;
@@ -447,9 +448,20 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
         return sendJson(res, 200, { ok: true, capture: { runId: cap.runId, citations: cap.citations }, artifact: saved.artifact });
       }
 
-      // 4. Dept 2: Google Stitch MCP / DesignProvider Artboard & Graphics SVG Studio
+      // 4. Dept 2: Google Stitch MCP / Figma BYOK / Built-in Studio DesignProvider
       if (req.method === 'GET' && pathname === '/api/design/status') {
         return sendJson(res, 200, { ok: true, ...designProvider.getStatus() });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/design/config') {
+        const body = await readJsonBody(req, 65536);
+        const status = designProvider.saveConfig(body || {});
+        return sendJson(res, 200, { ok: true, ...status });
+      }
+
+      if (req.method === 'GET' && pathname === '/api/design/stitch/projects') {
+        const out = await designProvider.listStitchProjects();
+        return sendJson(res, out.ok ? 200 : 400, out);
       }
 
       if (req.method === 'POST' && pathname === '/api/design/artboard') {
@@ -461,7 +473,10 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
           sections: Array.isArray(body.sections) ? body.sections : [],
           providerOverride: body.provider || null,
           stitchProjectId: body.stitchProjectId || null,
+          deviceType: body.deviceType || 'DESKTOP',
         });
+        const stitchLinkMd = gen.stitchProjectUrl ? `- **Google Stitch:** [Open in Google Stitch ↗](${gen.stitchProjectUrl})\n` : '';
+        const figmaLinkMd = gen.figmaFileUrl ? `- **Figma:** [Open in Figma ↗](${gen.figmaFileUrl})\n` : '';
         const saved = mcpPlane.callTool('wl_artifact_upsert', {
           projectId: body.projectId,
           kind: 'design_pack',
@@ -469,13 +484,31 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
           lane: body.lane || 'full_prd_design',
           parentArtifactId: body.parentArtifactId || undefined,
           summary: body.summary || `Generated via ${gen.provider} bound to DESIGN.md.`,
-          body: `# Design Pack: ${body.title || 'Artboard'}\n\n- **Provider:** ${gen.provider}\n${gen.stitchFallbackReason ? `- **Stitch Note:** ${gen.stitchFallbackReason}\n` : ''}\n## Design Rationale & States\n${body.prompt || body.summary || 'Interactive HTML/CSS artboard preview bound to DESIGN.md.'}`,
+          body: `# Design Pack: ${body.title || 'Artboard'}\n\n- **Provider:** ${gen.provider}\n${stitchLinkMd}${figmaLinkMd}${gen.stitchFallbackReason ? `- **Note:** ${gen.stitchFallbackReason}\n` : ''}\n## Design Rationale & States\n${body.prompt || body.summary || 'Interactive HTML/CSS artboard preview bound to DESIGN.md.'}`,
           htmlPreview: gen.htmlPreview,
           author: body.author || 'design-lead',
           status: 'in_review',
-          metadata: { provider: gen.provider, liveStitch: Boolean(gen.liveStitch) },
+          metadata: {
+            provider: gen.provider,
+            liveStitch: Boolean(gen.liveStitch),
+            stitchProjectId: gen.stitchProjectId || null,
+            stitchProjectUrl: gen.stitchProjectUrl || null,
+            stitchScreenId: gen.stitchScreenId || null,
+            figmaFileUrl: gen.figmaFileUrl || null,
+          },
         });
-        return sendJson(res, 200, { ok: true, generation: { provider: gen.provider, liveStitch: Boolean(gen.liveStitch), stitchFallbackReason: gen.stitchFallbackReason || null }, artifact: saved.artifact });
+        return sendJson(res, 200, {
+          ok: true,
+          generation: {
+            provider: gen.provider,
+            liveStitch: Boolean(gen.liveStitch),
+            stitchProjectUrl: gen.stitchProjectUrl || null,
+            stitchScreenId: gen.stitchScreenId || null,
+            figmaFileUrl: gen.figmaFileUrl || null,
+            stitchFallbackReason: gen.stitchFallbackReason || null,
+          },
+          artifact: saved.artifact,
+        });
       }
 
       if (req.method === 'POST' && pathname === '/api/design/svg') {
@@ -688,6 +721,12 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
         const body = await readJsonBody(req, 45 * 1024 * 1024);
         const out = captureStore.createCapture(body || {});
         return sendJson(res, 201, out, CAPTURE_CORS);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/captures/media-stage') {
+        const body = await readJsonBody(req, 45 * 1024 * 1024);
+        const out = captureStore.stageMedia(body || {});
+        return sendJson(res, out.ok ? 201 : 400, out, CAPTURE_CORS);
       }
 
       if (req.method === 'POST' && pathname === '/api/captures/send-batch') {

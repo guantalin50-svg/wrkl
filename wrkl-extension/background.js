@@ -283,10 +283,48 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
       }
       if (j.steps.length >= 25) return sendResponse({ ok: false, error: 'Max 25 steps per journey reached.' });
-      const step = { ...(msg.step || {}), index: j.steps.length + 1, at: new Date(now).toISOString() };
+      const rawStep = { ...(msg.step || {}) };
+      // Stage video clip directly to Studio so chrome.storage.local never hits its 10MB cap!
+      if (rawStep.videoDataUrl) {
+        try {
+          const stgRes = await fetch(`${base}/api/captures/media-stage`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ videoDataUrl: rawStep.videoDataUrl, videoDurationMs: rawStep.videoDurationMs || 0 }),
+          });
+          const stgData = await stgRes.json().catch(() => ({}));
+          if (!stgRes.ok || !stgData?.ok) {
+            return sendResponse({ ok: false, error: stgData?.error || `Video upload failed (HTTP ${stgRes.status})` });
+          }
+          delete rawStep.videoDataUrl;
+          rawStep.videoFile = stgData.videoFile;
+          rawStep.videoUrl = stgData.videoUrl;
+          rawStep.videoDurationMs = stgData.videoDurationMs;
+        } catch (err) {
+          return sendResponse({ ok: false, error: `Could not upload step video to Studio: ${err?.message || err}` });
+        }
+      }
+      if (Array.isArray(rawStep.replayEvents) && rawStep.replayEvents.length) {
+        j.replayEvents = rawStep.replayEvents;
+        delete rawStep.replayEvents;
+      }
+      const step = { ...rawStep, index: j.steps.length + 1, at: new Date(now).toISOString() };
       j.steps.push(step);
       await chrome.storage.local.set({ wrklActiveJourney: j });
       return sendResponse({ ok: true, journey: j, step });
+    }
+
+    if (msg.type === 'JOURNEY_DELETE_STEP') {
+      const d = await chrome.storage.local.get(['wrklActiveJourney']);
+      const j = d.wrklActiveJourney;
+      if (!j) return sendResponse({ ok: false, error: 'No active journey' });
+      const idx = Number(msg.index);
+      if (Number.isInteger(idx) && idx >= 0 && idx < j.steps.length) {
+        j.steps.splice(idx, 1);
+        j.steps.forEach((s, i) => { s.index = i + 1; });
+      }
+      await chrome.storage.local.set({ wrklActiveJourney: j });
+      return sendResponse({ ok: true, journey: j });
     }
 
     if (msg.type === 'JOURNEY_UNDO_STEP') {
@@ -319,6 +357,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         env: msg.env || null,
         storageSnapshot: msg.storageSnapshot || null,
         journeySteps: j.steps,
+        replayEvents: Array.isArray(j.replayEvents) ? j.replayEvents : null,
       };
       try {
         const res = await fetch(`${base}/api/captures`, {

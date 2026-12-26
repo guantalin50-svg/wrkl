@@ -184,7 +184,13 @@
           const sEl = document.getElementById('dept-pill-stitch');
           if (bEl && st.contracts?.productBible) bEl.className = 'v2-status-pill is-good';
           if (dEl && st.contracts?.designSystem) dEl.className = 'v2-status-pill is-good';
-          if (sEl && st.designProvider?.stitch?.configured) sEl.innerHTML = '<i class="v2-dot"></i>Stitch Connected';
+          if (sEl) {
+            const p = st.designProvider?.activeProvider || 'local-html';
+            const lbl = p === 'stitch' && st.designProvider?.stitch?.configured
+              ? 'Google Stitch ⚙'
+              : (p === 'figma' && st.designProvider?.figma?.configured ? 'Figma Connected ⚙' : 'Built-in Studio ⚙');
+            sEl.innerHTML = `<i class="v2-dot"></i>${lbl}`;
+          }
         }).catch(() => {});
       }
 
@@ -198,7 +204,7 @@
           <div class="v2-head-actions">
             <span id="dept-pill-bible" class="v2-status-pill ${bibleOk ? 'is-good' : 'is-neutral'}"><i class="v2-dot"></i>PRODUCT_BIBLE.md</span>
             <span id="dept-pill-design" class="v2-status-pill ${designOk ? 'is-good' : 'is-neutral'}"><i class="v2-dot"></i>DESIGN.md</span>
-            <span id="dept-pill-stitch" class="v2-status-pill is-info"><i class="v2-dot"></i>${dp.stitch?.configured ? 'Stitch Connected' : 'HTML Prototypes'}</span>
+            <button id="dept-pill-stitch" type="button" class="v2-status-pill is-info" style="cursor:pointer;border:1px solid var(--v2-line)" title="Configure Design Provider (Built-in Studio / Google Stitch / Figma)"><i class="v2-dot"></i>${dp.activeProvider === 'stitch' && dp.stitch?.configured ? 'Google Stitch ⚙' : (dp.activeProvider === 'figma' && dp.figma?.configured ? 'Figma Connected ⚙' : 'Built-in Studio ⚙')}</button>
           </div>
         </div>
 
@@ -271,6 +277,52 @@
       root.querySelectorAll('.dept-art-row').forEach((row) => {
         row.addEventListener('click', () => openArtifactDetailDrawer(row.dataset.id));
         row.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openArtifactDetailDrawer(row.dataset.id); } });
+      });
+
+      document.getElementById('dept-pill-stitch')?.addEventListener('click', async () => {
+        const st = await api('/api/design/status').catch(() => ({}));
+        const projectsRes = st.stitch?.configured ? await api('/api/design/stitch/projects').catch(() => ({ projects: [] })) : { projects: [] };
+        const projOpts = (projectsRes.projects || []).map((p) => `<option value="${esc(p.id)}" ${p.id === st.stitch?.projectId ? 'selected' : ''}>${esc(p.title)} (${esc(p.id)})</option>`).join('');
+        window.wrklUI?.openDrawer({
+          title: 'Design Provider (Open-Source BYOK)',
+          subtitle: 'Choose Built-in Studio (zero keys), or connect your own Google Stitch or Figma account.',
+          submitLabel: 'Save Provider',
+          bodyHtml: `
+            <label class="v2-field">Active Design Engine
+              <select name="provider" id="dp-prov-sel" class="v2-select">
+                <option value="stitch" ${st.activeProvider === 'stitch' ? 'selected' : ''}>Google Stitch MCP (Live Sync)</option>
+                <option value="figma" ${st.activeProvider === 'figma' ? 'selected' : ''}>Figma (BYOK Access Token + File)</option>
+                <option value="local-html" ${st.activeProvider === 'local-html' ? 'selected' : ''}>Built-in Studio HTML Artboards (Free / Offline)</option>
+              </select>
+            </label>
+            <div style="padding:10px 12px;border:1px solid var(--v2-line);border-radius:9px;background:var(--v2-sunken);display:flex;flex-direction:column;gap:8px">
+              <div class="eyebrow">Google Stitch ${st.stitch?.configured ? '· Connected ✓' : '· Not configured'}</div>
+              ${st.stitch?.projectUrl ? `<a href="${esc(st.stitch.projectUrl)}" target="_blank" rel="noopener" style="font-size:12px;color:var(--v2-accent)">Open Active Stitch Project ↗</a>` : ''}
+              <label class="v2-field" style="margin:0">Stitch API Key (optional override)<input name="stitchApiKey" type="password" class="v2-input" placeholder="${st.stitch?.configured ? '•••••••• (already configured)' : 'Paste Google Stitch X-Goog-Api-Key'}" /></label>
+              ${projOpts ? `<label class="v2-field" style="margin:0">Stitch Project<select name="stitchProjectId" class="v2-select"><option value="">Auto-detect / Create</option>${projOpts}</select></label>` : `<label class="v2-field" style="margin:0">Stitch Project ID (optional)<input name="stitchProjectId" class="v2-input" value="${esc(st.stitch?.projectId || '')}" placeholder="Auto-created if blank" /></label>`}
+            </div>
+            <div style="padding:10px 12px;border:1px solid var(--v2-line);border-radius:9px;background:var(--v2-sunken);display:flex;flex-direction:column;gap:8px">
+              <div class="eyebrow">Figma ${st.figma?.configured ? '· Connected ✓' : '· Optional BYOK'}</div>
+              <label class="v2-field" style="margin:0">Figma Personal Access Token<input name="figmaToken" type="password" class="v2-input" placeholder="${st.figma?.configured ? '•••••••• (already configured)' : 'figd_...'}" /></label>
+              <label class="v2-field" style="margin:0">Figma File Key<input name="figmaFileKey" class="v2-input" value="${esc(st.figma?.fileKey || '')}" placeholder="e.g. aBcDeFg12345" /></label>
+            </div>
+          `,
+          onSubmit: async (fd) => {
+            const payload = { provider: String(fd.get('provider') || 'stitch') };
+            const sk = String(fd.get('stitchApiKey') || '').trim();
+            const sp = String(fd.get('stitchProjectId') || '').trim();
+            const ft = String(fd.get('figmaToken') || '').trim();
+            const fk = String(fd.get('figmaFileKey') || '').trim();
+            if (sk) payload.stitchApiKey = sk;
+            if (sp) payload.stitchProjectId = sp;
+            if (ft) payload.figmaToken = ft;
+            if (fk) payload.figmaFileKey = fk;
+            const out = await api('/api/design/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+            window.__wrklDeptStatus = null;
+            renderDepartmentsView();
+            return `Design Provider saved (${out.activeProvider})`;
+          },
+        });
       });
 
       document.getElementById('dept-btn-cpo-flow')?.addEventListener('click', () => window.wrklOpenDrawer?.('cpo-flow'));

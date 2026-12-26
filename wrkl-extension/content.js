@@ -46,8 +46,16 @@
       .jbtn:hover { background: rgba(255,255,255,0.23); }
       .jbtn.bug { background: #DC2626; }
       .jbtn.blast { background: #7C3AED; }
+      .jbtn.vid { background: #E11D48; }
       .jbtn.wait { background: #D97706; }
       .jbtn.finish { background: #10B981; }
+      .jbar-peek { cursor: pointer; padding: 2px 6px; border-radius: 99px; }
+      .jbar-peek:hover { background: rgba(255,255,255,0.14); }
+      .j-drawer { position: fixed; top: 58px; left: 50%; transform: translateX(-50%); width: min(360px, calc(100vw - 24px)); pointer-events: auto; background: #fff; color: #111827; border: 1px solid rgba(17,24,39,0.16); border-radius: 11px; box-shadow: 0 20px 48px rgba(0,0,0,0.28); padding: 10px; display: none; flex-direction: column; gap: 6px; z-index: 22; }
+      .j-drawer.open { display: flex; }
+      .j-del-btn { border: 0; background: transparent; color: #9CA3AF; cursor: pointer; font-weight: 700; padding: 2px 5px; border-radius: 4px; }
+      .j-del-btn:hover { background: #FEF2F2; color: #B91C1C; }
+      .j-role.video { background: #FFF1F2; color: #BE123C; }
       .j-steps-list { display: flex; flex-direction: column; gap: 6px; max-height: 200px; overflow-y: auto; border: 1px solid rgba(17,24,39,0.10); border-radius: 8px; padding: 7px; background: #F9FAFB; }
       .j-step-row { display: flex; align-items: center; gap: 7px; font-size: 11.5px; padding: 4px 6px; border-radius: 6px; background: #fff; border: 1px solid rgba(17,24,39,0.08); }
       .j-role { font-family: ui-monospace, monospace; font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 4px; text-transform: uppercase; background: #EEF0FC; color: #3742A8; }
@@ -135,14 +143,18 @@
     <div class="jbar" id="jbar">
       <span class="drag-grip" id="jbar-grip" title="Drag to move anywhere (double-click to reset)">⋮⋮</span>
       <span class="jdot" id="jbar-dot"></span>
-      <span id="jbar-label">Journey · 0 steps</span>
-      <button class="jbtn" id="j-add-step" type="button" title="Capture current screen or click an element as next step">+ Step</button>
-      <button class="jbtn bug" id="j-add-bug" type="button" title="Mark the exact bug moment">+ Bug</button>
-      <button class="jbtn blast" id="j-add-blast" type="button" title="Mark downstream blast radius on this page">+ Blast Radius</button>
+      <span class="jbar-peek" id="jbar-label" title="Click to preview or delete captured steps">Journey · 0 steps ▾</span>
+      <button class="jbtn" id="j-add-pin" type="button" title="Pin a specific DOM/React element for this step">+ Pin</button>
+      <button class="jbtn" id="j-add-area" type="button" title="Drag a marquee region for this step">+ Area</button>
+      <button class="jbtn" id="j-add-step" type="button" title="Snap full screen as next step">+ Step</button>
+      <button class="jbtn vid" id="j-add-video" type="button" title="Record a short Video + Mic clip inside this Journey">● Video</button>
+      <button class="jbtn bug" id="j-add-bug" type="button" title="Mark the exact bug moment (attaches last 90s Replay)">+ Bug</button>
+      <button class="jbtn blast" id="j-add-blast" type="button" title="Mark downstream blast radius on this page">+ Blast</button>
       <button class="jbtn" id="j-pause" type="button" title="Pause while waiting 60-90s for an async job (keeps logging errors)">⏸ Wait</button>
       <button class="jbtn finish" id="j-finish" type="button">■ Finish</button>
       <button class="jbtn" id="j-cancel" type="button" title="Cancel journey">×</button>
     </div>
+    <div class="j-drawer" id="j-drawer"></div>
 
     <div class="hb" id="hb"></div>
     <div class="ht" id="ht"></div>
@@ -217,6 +229,7 @@
   const jbar = shadow.getElementById('jbar');
   const jbarDot = shadow.getElementById('jbar-dot');
   const jbarLabel = shadow.getElementById('jbar-label');
+  const jDrawer = shadow.getElementById('j-drawer');
   const jPauseBtn = shadow.getElementById('j-pause');
   const jSummaryList = shadow.getElementById('j-summary-list');
   const dock = shadow.getElementById('dock');
@@ -264,7 +277,8 @@
   let activeCapturesOnPage = [];
   let activeJourney = null;
   let journeyWaitInterval = null;
-  let pendingJourneyRole = null; // null | 'trigger' | 'step' | 'bug' | 'blast_radius' | 'finish'
+  let pendingJourneyRole = null; // null | 'trigger' | 'step' | 'bug' | 'blast_radius' | 'video' | 'finish'
+  let journeyPickRole = null;    // set when picking an element/area/video specifically for a Journey step
 
   // Video recording state
   let mediaRecorder = null;
@@ -462,18 +476,45 @@
         const mm = String(Math.floor(s / 60)).padStart(2, '0');
         const ss = String(s % 60).padStart(2, '0');
         jbarDot.classList.add('wait');
-        jbarLabel.textContent = `⏸ Waiting ${mm}:${ss} · ${cnt} step${cnt === 1 ? '' : 's'}`;
+        jbarLabel.textContent = `⏸ Waiting ${mm}:${ss} · ${cnt} step${cnt === 1 ? '' : 's'} ▾`;
         jPauseBtn.textContent = '▶ Resume';
         jPauseBtn.classList.add('wait');
       } else {
         jbarDot.classList.remove('wait');
-        jbarLabel.textContent = `Journey · ${cnt} step${cnt === 1 ? '' : 's'}`;
+        jbarLabel.textContent = `Journey · ${cnt} step${cnt === 1 ? '' : 's'} ▾`;
         jPauseBtn.textContent = '⏸ Wait';
         jPauseBtn.classList.remove('wait');
       }
     };
     updateLbl();
     if (activeJourney.paused) journeyWaitInterval = setInterval(updateLbl, 1000);
+    if (jDrawer.classList.contains('open')) renderJourneyPeekDrawer();
+  }
+
+  function renderJourneyPeekDrawer() {
+    if (!activeJourney) { jDrawer.classList.remove('open'); return; }
+    const steps = activeJourney.steps || [];
+    jDrawer.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px">
+        <strong>Captured Journey Steps (${steps.length})</strong>
+        <button class="lbtn" id="jd-close" type="button" style="padding:2px 7px">×</button>
+      </div>
+      ${steps.length ? `<div class="j-steps-list">${steps.map((s, i) => `
+        <div class="j-step-row">
+          <span class="j-role ${esc(s.role)}">${esc(s.role === 'blast_radius' ? 'Blast' : s.role)}</span>
+          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.note || s.pathname || s.url)}</span>
+          ${s.videoUrl ? '<span style="font-size:10px;color:#BE123C;font-weight:600">VID</span>' : ''}
+          <button class="j-del-btn" data-idx="${i}" type="button" title="Remove this step">×</button>
+        </div>
+      `).join('')}</div>` : '<div style="font-size:12px;color:#6B7280;padding:6px 2px">No steps yet — use + Pin, + Area, + Step, ● Video, or + Bug.</div>'}
+    `;
+    shadow.getElementById('jd-close').onclick = () => jDrawer.classList.remove('open');
+    jDrawer.querySelectorAll('.j-del-btn').forEach((b) => {
+      b.onclick = async () => {
+        const r = await safeSendMessage({ type: 'JOURNEY_DELETE_STEP', index: Number(b.dataset.idx) });
+        if (r?.ok) { activeJourney = r.journey; renderJourneyBar(); renderJourneyPeekDrawer(); }
+      };
+    });
   }
 
   async function syncActiveJourney() {
@@ -494,12 +535,13 @@
     }
   }
 
-  async function captureJourneyStep(role) {
+  async function captureJourneyStep(role, { includeReplay = false } = {}) {
     resetModes();
+    jDrawer.classList.remove('open');
     if (!activeJourney) await startJourneyMode();
     const effectiveRole = role === 'step' && !(activeJourney?.steps?.length) ? 'trigger' : role;
     pendingJourneyRole = effectiveRole;
-    await beginCapture({ kind: 'journey', journeyRole: effectiveRole });
+    await beginCapture({ kind: 'journey', journeyRole: effectiveRole, includeReplay });
   }
 
   async function openFinishJourneyPopover() {
@@ -883,8 +925,11 @@
           } catch {}
         }
 
+        const jRole = journeyPickRole;
+        journeyPickRole = null;
         await beginCapture({
-          kind: 'video_clip',
+          kind: jRole ? 'journey' : 'video_clip',
+          journeyRole: jRole || null,
           videoDataUrl,
           videoDurationMs: durationMs,
           sinceTs: recStartMs,
@@ -1010,10 +1055,12 @@
       video_clip: `● Video + Mic Clip (${Math.max(1, Math.round(videoDurationMs / 1000))}s)`,
       flow_bug: 'Flow Bug Capture',
       journey: journeyRole === 'bug'
-        ? `Journey Step #${(activeJourney?.steps?.length || 0) + 1} · Bug Moment`
+        ? `Journey Step #${(activeJourney?.steps?.length || 0) + 1} · Bug Moment (+ 90s Replay)`
         : (journeyRole === 'blast_radius'
           ? `Journey Step #${(activeJourney?.steps?.length || 0) + 1} · Blast Radius`
-          : (journeyRole === 'trigger' ? 'Journey Step #1 · Trigger' : `Journey Step #${(activeJourney?.steps?.length || 0) + 1}`)),
+          : (journeyRole === 'video'
+            ? `Journey Step #${(activeJourney?.steps?.length || 0) + 1} · Video Clip (${Math.max(1, Math.round(videoDurationMs / 1000))}s)`
+            : (journeyRole === 'trigger' ? 'Journey Step #1 · Trigger' : `Journey Step #${(activeJourney?.steps?.length || 0) + 1}`))),
     };
     shadow.getElementById('pop-title').textContent = titleMap[kind] || 'Capture';
     shadow.getElementById('pop-save').textContent = journeyRole ? `Add Step #${(activeJourney?.steps?.length || 0) + 1}` : 'Drop Capture';
@@ -1253,8 +1300,30 @@
   hudAction.onclick = () => (mode === 'recording' ? stopVideoRecording() : resetModes());
 
   // Journey top bar handlers
+  jbarLabel.onclick = (ev) => {
+    ev.stopPropagation();
+    jDrawer.classList.toggle('open');
+    if (jDrawer.classList.contains('open')) renderJourneyPeekDrawer();
+  };
+  shadow.getElementById('j-add-pin').onclick = () => {
+    jDrawer.classList.remove('open');
+    journeyPickRole = (activeJourney?.steps?.length || 0) === 0 ? 'trigger' : 'step';
+    startPicking();
+    hudText.textContent = `Journey Step #${(activeJourney?.steps?.length || 0) + 1} — Click any element to pin`;
+  };
+  shadow.getElementById('j-add-area').onclick = () => {
+    jDrawer.classList.remove('open');
+    journeyPickRole = (activeJourney?.steps?.length || 0) === 0 ? 'trigger' : 'step';
+    startAreaSelect();
+    hudText.textContent = `Journey Step #${(activeJourney?.steps?.length || 0) + 1} — Drag a box over the area`;
+  };
   shadow.getElementById('j-add-step').onclick = () => captureJourneyStep('step');
-  shadow.getElementById('j-add-bug').onclick = () => captureJourneyStep('bug');
+  shadow.getElementById('j-add-video').onclick = () => {
+    jDrawer.classList.remove('open');
+    journeyPickRole = 'video';
+    startVideoRecording();
+  };
+  shadow.getElementById('j-add-bug').onclick = () => captureJourneyStep('bug', { includeReplay: true });
   shadow.getElementById('j-add-blast').onclick = () => captureJourneyStep('blast_radius');
   jPauseBtn.onclick = async () => {
     const tel = activeJourney?.paused ? await requestPageTelemetry() : null;
@@ -1455,8 +1524,8 @@
     }
 
     if (pendingJourneyRole) {
-      saveBtn.textContent = 'Adding Step…';
-      const compactShot = await compressScreenshotForStep(pendingShotDataUrl);
+      saveBtn.textContent = pendingVideoDataUrl ? 'Uploading Step Video…' : 'Adding Step…';
+      const compactShot = pendingVideoDataUrl ? null : await compressScreenshotForStep(pendingShotDataUrl);
       const res = await safeSendMessage({
         type: 'JOURNEY_ADD_STEP',
         step: {
@@ -1465,7 +1534,12 @@
           pathname: location.pathname,
           note,
           element: pendingEl,
+          regionRect: pendingRegionRect,
           screenshotDataUrl: compactShot,
+          videoDataUrl: pendingVideoDataUrl,
+          videoDurationMs: pendingVideoDurationMs,
+          transcriptSegments: pendingTranscriptSegments,
+          replayEvents: pendingReplayEvents,
           consoleLogs: pendingTelemetry?.consoleLogs || [],
           networkLogs: pendingTelemetry?.networkLogs || [],
           wsLogs: pendingTelemetry?.wsLogs || [],
@@ -1479,7 +1553,7 @@
         pendingJourneyRole = null;
         renderJourneyBar();
         closePop();
-        showToast(`Added Step #${res.step.index} (${res.step.role}) — navigate or ⏸ Wait next!`);
+        showToast(`Added Step #${res.step.index} (${res.step.role}) — navigate, ● Video, or ⏸ Wait next!`);
       } else {
         showToast(res?.error || 'Could not add journey step');
       }
@@ -1585,8 +1659,11 @@
       return;
     }
     const centerEl = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    const jRole = journeyPickRole;
+    journeyPickRole = null;
     beginCapture({
-      kind: 'area_pin',
+      kind: jRole ? 'journey' : 'area_pin',
+      journeyRole: jRole || null,
       el: centerEl && centerEl !== host ? centerEl : null,
       clickX: Math.round(r.x + r.width / 2),
       clickY: Math.round(r.y + r.height / 2),
@@ -1601,8 +1678,10 @@
     const target = e.target;
     const x = e.clientX;
     const y = e.clientY;
+    const jRole = journeyPickRole;
+    journeyPickRole = null;
     resetModes();
-    beginCapture({ kind: 'element_pin', el: target, clickX: x, clickY: y });
+    beginCapture({ kind: jRole ? 'journey' : 'element_pin', journeyRole: jRole || null, el: target, clickX: x, clickY: y });
   };
 
   const onKeyDown = (e) => {

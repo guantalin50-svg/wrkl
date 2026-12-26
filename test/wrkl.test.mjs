@@ -1110,6 +1110,52 @@ test('wrkl Capture v2: video Range 206, 90s Instant Replay, HAR 1.2 + GraphQL + 
     const delJrn = await fetch(`${srv.url}/api/captures/${jrn.capture.id}`, { method: 'DELETE' }).then((r) => r.json());
     assert.equal(delJrn.ok, true);
     for (const p of stepPaths) assert.equal(fs.existsSync(p), false, 'All journey step screenshots must be deleted cleanly');
+
+    // 8. Journey Step Video Staging (POST /api/captures/media-stage) + DesignProvider BYOK & Icon Hydration
+    const stg = await fetch(`${srv.url}/api/captures/media-stage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ videoDataUrl: fakeWebm, videoDurationMs: 9000 }),
+    }).then((r) => r.json());
+    assert.equal(stg.ok, true);
+    assert.ok(stg.videoFile && stg.videoUrl);
+    const jrnVid = await fetch(`${srv.url}/api/captures`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        kind: 'journey',
+        note: 'Journey with embedded video step',
+        journeySteps: [
+          { role: 'video', url: 'https://app.example.com/inbox', note: 'Recorded 9s repro clip', videoFile: stg.videoFile, videoDurationMs: 9000 },
+        ],
+      }),
+    }).then((r) => r.json());
+    assert.equal(jrnVid.ok, true);
+    assert.ok(jrnVid.capture.journeySteps[0].videoUrl);
+    const vidStepRange = await fetch(`${srv.url}${jrnVid.capture.journeySteps[0].videoUrl}`, { headers: { Range: 'bytes=0-3' } });
+    assert.equal(vidStepRange.status, 206);
+    await fetch(`${srv.url}/api/captures/${jrnVid.capture.id}`, { method: 'DELETE' });
+
+    // 9. DesignProvider BYOK switcher + inline SVG icon hydration on previews
+    const dpCfgRes = await fetch(`${srv.url}/api/design/config`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider: 'local-html' }),
+    }).then((r) => r.json());
+    assert.equal(dpCfgRes.ok, true);
+    assert.equal(dpCfgRes.activeProvider, 'local-html');
+    const artRes = await fetch(`${srv.url}/api/artifacts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        kind: 'design_pack',
+        title: 'Icon Hydration Check',
+        htmlPreview: '<!doctype html><html><body><span class="material-symbols-outlined">settings</span><i data-lucide="sparkles"></i></body></html>',
+      }),
+    }).then((r) => r.json());
+    const prevHtml = await fetch(`${srv.url}/api/artifacts/${artRes.artifact.id}/preview`).then((r) => r.text());
+    assert.match(prevHtml, /<svg[^>]+class="wrkl-ico/);
+    assert.ok(!prevHtml.includes('material-symbols-outlined'), 'Material icon span must be hydrated to crisp inline SVG');
   } finally {
     await srv.close();
     fs.rmSync(tmp, { recursive: true, force: true });
