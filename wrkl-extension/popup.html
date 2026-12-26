@@ -11,8 +11,10 @@
     .mark { width: 22px; height: 22px; border-radius: 6px; background: #111827; color: #fff; display: grid; place-items: center; font-size: 12px; font-weight: 700; }
     .badge { font-family: ui-monospace, monospace; font-size: 11px; padding: 2px 7px; border-radius: 99px; background: #EEF0FC; color: #3742A8; font-weight: 600; }
     label { display: block; font-size: 11.5px; font-weight: 600; color: #374151; margin-bottom: 5px; }
-    input { width: 100%; border: 1px solid rgba(17,24,39,0.16); border-radius: 7px; padding: 7px 9px; font-size: 12.5px; margin-bottom: 10px; }
+    .url-row { display: flex; gap: 6px; margin-bottom: 10px; }
+    input { flex: 1; min-width: 0; border: 1px solid rgba(17,24,39,0.16); border-radius: 7px; padding: 7px 9px; font-size: 12.5px; }
     input:focus { outline: none; border-color: #4450BE; box-shadow: 0 0 0 3px #EEF0FC; }
+    .url-row button { width: auto; flex-shrink: 0; padding: 7px 11px; }
     .stack { display: flex; flex-direction: column; gap: 7px; }
     button, a.btn { width: 100%; border: 1px solid rgba(17,24,39,0.14); background: #fff; color: #111827; border-radius: 7px; padding: 8px 11px; font-size: 12.5px; font-weight: 600; cursor: pointer; text-align: center; text-decoration: none; display: block; }
     button.primary { background: #4450BE; color: #fff; border-color: transparent; }
@@ -27,7 +29,10 @@
     <span class="badge" id="cnt">-- open</span>
   </div>
   <label for="url">Studio Server URL</label>
-  <input id="url" type="url" placeholder="http://127.0.0.1:4310" />
+  <div class="url-row">
+    <input id="url" type="url" placeholder="https://your-studio-url" />
+    <button id="btn-save-url" type="button">Connect</button>
+  </div>
   <div class="stack">
     <button class="primary" id="btn-pin" type="button">Pin Element on This Page (Alt+B)</button>
     <button id="btn-toggle" type="button">Show / Hide Floating Capture Bar</button>

@@ -19,11 +19,17 @@ async function loadState() {
   }
 }
 
-urlInput.addEventListener('change', async () => {
+async function saveUrlAndConnect() {
   const clean = urlInput.value.trim().replace(/\/+$/, '') || DEFAULT_STUDIO;
+  urlInput.value = clean;
+  statusEl.textContent = `Connecting to ${clean}…`;
   await chrome.storage.sync.set({ studioUrl: clean });
-  loadState();
-});
+  await loadState();
+}
+
+urlInput.addEventListener('change', saveUrlAndConnect);
+urlInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveUrlAndConnect(); } });
+document.getElementById('btn-save-url')?.addEventListener('click', saveUrlAndConnect);
 
 async function sendToActiveTab(payload) {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
