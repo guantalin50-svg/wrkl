@@ -34,14 +34,14 @@
 
   const VIEW_LABELS = {
     home: 'Overview',
-    live: 'Reports & Audits',
-    departments: 'Product Planning',
-    captures: 'Captures & QA',
-    briefing: 'Engineering',
-    stories: 'Engineering · Queue & Runners',
-    inbox: 'Engineering · Messages',
+    live: 'Builder Advisories',
+    departments: 'Specs & Artboards',
+    captures: 'Visual Captures',
+    briefing: 'Runners & Queue',
+    stories: 'Runners & Queue · Tasks',
+    inbox: 'Runners & Queue · Messages',
     brain: 'Knowledge · Active Decisions',
-    org: 'Knowledge · Documents',
+    org: 'Knowledge · Workspace Files',
     health: 'System',
   };
 
@@ -76,7 +76,41 @@
     document.getElementById('v2-cmd-backdrop')?.classList.remove('open');
     document.getElementById('v2-modal-backdrop')?.classList.remove('open');
     document.getElementById('v2-drawer-backdrop')?.classList.remove('open');
+    document.getElementById('v4-doc-backdrop')?.classList.remove('open');
     document.querySelector('.v2-create-menu')?.classList.remove('open');
+  }
+
+  // ─── Reusable Claude-Style Docs & PDF Artboard Modal (wrklUI.openDocArtboard) ───
+  async function openDocArtboard({ url = '', doc = null, title = 'Document Reader' } = {}) {
+    const bd = document.getElementById('v4-doc-backdrop');
+    const iframe = document.getElementById('v4-doc-iframe');
+    const titleEl = document.getElementById('v4-doc-modal-title');
+    const tabLink = document.getElementById('v4-doc-open-tab');
+    if (!bd || !iframe) return;
+    if (titleEl) titleEl.textContent = title || doc?.title || 'Docs Artboard';
+    bd.classList.add('open');
+    bd.setAttribute('aria-hidden', 'false');
+
+    if (url) {
+      if (tabLink) { tabLink.href = url; tabLink.style.display = ''; }
+      iframe.removeAttribute('srcdoc');
+      iframe.src = url + (url.includes('?') ? '&' : '?') + 'embed=1';
+    } else if (doc) {
+      if (tabLink) tabLink.style.display = 'none';
+      iframe.removeAttribute('src');
+      iframe.srcdoc = '<!doctype html><html><body style="font-family:Archivo,sans-serif;padding:28px;color:#5D6172">Rendering Docs Artboard…</body></html>';
+      try {
+        const res = await fetch('/api/doc-artboards/render', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ doc, embed: true }),
+        });
+        const html = await res.text();
+        iframe.srcdoc = html;
+      } catch (err) {
+        iframe.srcdoc = `<!doctype html><html><body style="font-family:sans-serif;padding:24px;color:#B91C1C">Failed to render document: ${esc(err.message)}</body></html>`;
+      }
+    }
   }
 
   function openModal({ title, subtitle = '', bodyHtml = '', footerHtml = '', wide = false, onMount = null }) {
@@ -313,154 +347,336 @@
     return 'is-neutral';
   }
 
+  // ─── Central Reactive Project Store (0ms Switch Across All 9 Views) ───
+  const projectListeners = new Set();
+  let cachedProjects = [];
+  let cachedWorkers = [];
+  let wbActiveWorker = 'summary';
+  let wbReplEntries = [];
+
+  function getActiveProjectId() {
+    const sel = document.getElementById('project-select');
+    const v = window.__activeProjectId || sel?.value || 'all';
+    return v === 'default' ? 'all' : v;
+  }
+
+  function renderProjectPills() {
+    const host = document.getElementById('v4-project-pills');
+    const cur = getActiveProjectId();
+    if (host) {
+      const items = [{ id: 'all', name: 'All Projects' }, ...cachedProjects.filter((p) => p.id !== 'all')];
+      host.innerHTML = items.map((p) => `
+        <button type="button" class="v4-proj-pill ${cur === p.id ? 'active' : ''}" data-proj="${esc(p.id)}">
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.name || p.id)}</span>
+        </button>
+      `).join('');
+      host.querySelectorAll('.v4-proj-pill').forEach((btn) => {
+        btn.onclick = () => setProject(btn.dataset.proj);
+      });
+    }
+    const crumbProj = document.getElementById('v2-crumb-proj');
+    if (crumbProj) crumbProj.textContent = cur === 'all' ? 'all' : cur;
+  }
+
+  function refreshActiveViewNow() {
+    const activeSec = document.querySelector('main.stage > section.view.active');
+    const id = activeSec?.id || 'view-home';
+    if (id === 'view-home') renderHomeView();
+    else if (id === 'view-live') window.renderConsultancyHub?.();
+    else if (id === 'view-departments') window.renderDepartmentsView?.();
+    else if (id === 'view-captures') window.renderCapturesView?.();
+    else if (id === 'view-briefing') window.__refreshBrief?.();
+    else if (id === 'view-stories' || id === 'view-health') window.__refreshStudioWorkers?.();
+    else if (id === 'view-inbox') window.__refreshInbox?.(true);
+    else if (id === 'view-brain') renderBrainView();
+    else if (id === 'view-org') window.renderOrgMapView?.();
+  }
+
+  function setProject(nextId) {
+    const clean = (!nextId || nextId === 'default') ? 'all' : String(nextId);
+    const t0 = performance.now();
+    window.__activeProjectId = clean;
+    try { localStorage.setItem('wl-user-project-filter', clean); } catch {}
+    const sel = document.getElementById('project-select');
+    if (sel && sel.value !== clean) sel.value = clean;
+    renderProjectPills();
+    refreshActiveViewNow();
+    projectListeners.forEach((fn) => { try { fn(clean); } catch {} });
+    const dt = Math.max(0.1, performance.now() - t0).toFixed(1);
+    const msEl = document.getElementById('v4-scope-ms');
+    if (msEl) msEl.textContent = `${dt}ms`;
+    const geekEl = document.getElementById('v4-geek-stats');
+    if (geekEl) geekEl.textContent = `EASTER EGG · SHELL_FOUC=0ms · STORE_SYNC=${dt}ms · SCOPE=${clean} · ARTBOARDS=DESIGN+DOCS · MCP=LIVE`;
+  }
+
+  function greetingWord() {
+    const hr = new Date().getHours();
+    if (hr < 12) return 'Good morning';
+    if (hr < 17) return 'Good afternoon';
+    return 'Good evening';
+  }
+
+  // ─── Direction 2 Dockable Dark Live Stream & Interactive REPL Workbench ───
+  function appendReplEntry(tag, text, tone = '') {
+    wbReplEntries.unshift({ tag, text, tone, at: new Date().toTimeString().slice(0, 8) });
+    if (wbReplEntries.length > 25) wbReplEntries.pop();
+    renderWorkbenchBody();
+  }
+
+  async function renderWorkbenchBody() {
+    const body = document.getElementById('v4-wb-log');
+    const label = document.getElementById('v4-wb-stream-label');
+    if (!body) return;
+    if (wbActiveWorker !== 'summary') {
+      if (label) label.textContent = `LIVE STREAM · ${wbActiveWorker.toUpperCase()}`;
+      body.innerHTML = '<div class="v4-wb-entry">Streaming worker log…</div>';
+      try {
+        const res = await apiJson(`/api/workers/${encodeURIComponent(wbActiveWorker)}/log?lines=120`);
+        const raw = res.log || res.output || '(no log lines yet)';
+        body.innerHTML = `<div class="v4-wb-entry is-ok"><div class="v4-wb-entry-tag"><span>${esc(wbActiveWorker)} · LIVE TAIL</span><span>${esc(res.status || 'live')}</span></div>${esc(raw)}</div>`;
+        body.scrollTop = body.scrollHeight;
+      } catch (err) {
+        body.innerHTML = `<div class="v4-wb-entry is-warn">${esc(err.message)}</div>`;
+      }
+      return;
+    }
+    if (label) label.textContent = `LIVE STREAM · ${getActiveProjectId().toUpperCase()}`;
+    const workerCards = cachedWorkers.filter((w) => w.running || w.enabled || w.state === 'working').slice(0, 6).map((w) => `
+      <div class="v4-wb-entry ${w.running ? 'is-ok' : ''}" style="cursor:pointer" data-wb-open="${esc(w.key || w.id)}">
+        <div class="v4-wb-entry-tag"><span>${esc(w.label || w.key || w.id)}</span><span>${esc(w.state || (w.running ? 'working' : 'watching'))}</span></div>
+        <div>${esc(w.currentTaskTitle || w.detail || w.statusText || 'Standing by on wl-mcp queue')}</div>
+      </div>
+    `).join('');
+    const replHtml = wbReplEntries.map((e) => `
+      <div class="v4-wb-entry ${e.tone ? `is-${e.tone}` : ''}">
+        <div class="v4-wb-entry-tag"><span>${esc(e.tag)}</span><span>${esc(e.at)}</span></div>
+        <div>${esc(e.text)}</div>
+      </div>
+    `).join('');
+    body.innerHTML = (replHtml || '') + (workerCards || '<div class="v4-wb-entry">Type <strong>:help</strong>, <strong>:sol</strong>, <strong>:geek</strong>, or <strong>:audit</strong> below — or click any runner tab above.</div>');
+    body.querySelectorAll('[data-wb-open]').forEach((el) => {
+      el.onclick = () => { wbActiveWorker = el.dataset.wbOpen; renderWorkbenchTabs(); renderWorkbenchBody(); };
+    });
+  }
+
+  function renderWorkbenchTabs() {
+    const tabs = document.getElementById('v4-wb-worker-tabs');
+    if (!tabs) return;
+    const activeFirst = [
+      ...cachedWorkers.filter((w) => w.pid || w.running || w.state === 'running' || w.state === 'working'),
+      ...cachedWorkers.filter((w) => !(w.pid || w.running || w.state === 'running' || w.state === 'working') && !/^vp-/.test(w.id || '')),
+    ];
+    const list = [{ key: 'summary', label: 'Fleet & REPL' }, ...activeFirst.slice(0, 8).map((w) => ({ key: w.key || w.id, label: (w.key || w.id) }))];
+    tabs.innerHTML = list.map((t) => `<button type="button" class="v4-wb-tab ${wbActiveWorker === t.key ? 'on' : ''}" data-wbt="${esc(t.key)}">${esc(t.label)}</button>`).join('');
+    tabs.querySelectorAll('.v4-wb-tab').forEach((b) => {
+      b.onclick = () => { wbActiveWorker = b.dataset.wbt; renderWorkbenchTabs(); renderWorkbenchBody(); };
+    });
+  }
+
+  function toggleWorkbench(forceOrWorker) {
+    const drawer = document.getElementById('v4-workbench-drawer');
+    const btn = document.getElementById('v4-workbench-btn');
+    if (!drawer) return;
+    if (typeof forceOrWorker === 'string') {
+      wbActiveWorker = forceOrWorker;
+      drawer.classList.add('open');
+    } else if (typeof forceOrWorker === 'boolean') {
+      drawer.classList.toggle('open', forceOrWorker);
+    } else {
+      drawer.classList.toggle('open');
+    }
+    const isOpen = drawer.classList.contains('open');
+    if (btn) btn.classList.toggle('on', isOpen);
+    if (isOpen) {
+      apiJson('/api/workers').then((r) => {
+        cachedWorkers = r.workers || [];
+        renderWorkbenchTabs();
+        renderWorkbenchBody();
+      }).catch(() => { renderWorkbenchTabs(); renderWorkbenchBody(); });
+      setTimeout(() => document.getElementById('v4-wb-repl-input')?.focus(), 180);
+    }
+  }
+
+  function toggleGeekHud(force) {
+    const hud = document.getElementById('v4-geek-hud');
+    const btn = document.getElementById('v4-geek-toggle');
+    if (!hud) return;
+    const next = typeof force === 'boolean' ? force : hud.style.display === 'none';
+    hud.style.display = next ? 'flex' : 'none';
+    if (btn) btn.classList.toggle('on', next);
+    try { localStorage.setItem('wrkl_geek_hud', next ? '1' : '0'); } catch {}
+  }
+
+  function openShortcutsModal() {
+    openModal({
+      title: 'Developer Keyboard Chords & REPL Commands',
+      subtitle: 'Zero-mouse navigation across Workloom Studio v4',
+      bodyHtml: `
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;font-size:12.5px">
+          <div>
+            <div class="eyebrow" style="margin-bottom:8px">Navigation Chords</div>
+            <div class="mono" style="display:grid;gap:6px">
+              <div style="display:flex;justify-content:space-between"><span>Overview</span><kbd class="v2-kbd">g o</kbd></div>
+              <div style="display:flex;justify-content:space-between"><span>Builder Advisories</span><kbd class="v2-kbd">g a</kbd></div>
+              <div style="display:flex;justify-content:space-between"><span>Specs &amp; Artboards</span><kbd class="v2-kbd">g p</kbd></div>
+              <div style="display:flex;justify-content:space-between"><span>Visual Captures</span><kbd class="v2-kbd">g c</kbd></div>
+              <div style="display:flex;justify-content:space-between"><span>Runners &amp; Queue</span><kbd class="v2-kbd">g e</kbd></div>
+              <div style="display:flex;justify-content:space-between"><span>Knowledge &amp; Docs</span><kbd class="v2-kbd">g k</kbd></div>
+              <div style="display:flex;justify-content:space-between"><span>System Capacity</span><kbd class="v2-kbd">g s</kbd></div>
+            </div>
+          </div>
+          <div>
+            <div class="eyebrow" style="margin-bottom:8px">Power Controls &amp; Easter Eggs</div>
+            <div class="mono" style="display:grid;gap:6px">
+              <div style="display:flex;justify-content:space-between"><span>Command Palette</span><kbd class="v2-kbd">⌘K</kbd></div>
+              <div style="display:flex;justify-content:space-between"><span>Live Stream &amp; REPL</span><kbd class="v2-kbd">\`</kbd></div>
+              <div style="display:flex;justify-content:space-between"><span>Geek Telemetry HUD</span><kbd class="v2-kbd">Alt+G</kbd></div>
+              <div style="display:flex;justify-content:space-between"><span>REPL: A/B Sol vs Astra</span><kbd class="v2-kbd">:sol</kbd></div>
+              <div style="display:flex;justify-content:space-between"><span>REPL: Switch Project</span><kbd class="v2-kbd">:proj id</kbd></div>
+              <div style="display:flex;justify-content:space-between"><span>REPL: Easter Egg</span><kbd class="v2-kbd">:geek</kbd></div>
+            </div>
+          </div>
+        </div>
+      `,
+    });
+  }
+
   async function renderHomeView() {
     const root = document.getElementById('home-root') || document.getElementById('view-home');
     if (!root) return;
     const isRo = Boolean(window.WRKL_READ_ONLY);
+    const selPid = getActiveProjectId();
+    const pq = selPid && selPid !== 'all' ? `?projectId=${encodeURIComponent(selPid)}` : '';
 
     root.innerHTML = `
-      <div class="v2-page-head">
+      <div class="v4-hero-head">
         <div>
-          <div class="eyebrow">Workspace Overview</div>
-          <h1>Workloom Studio</h1>
-          <p class="v2-lead" id="home-status-line">Reports, product planning specs, active engineering waves, and locked decisions in one place.</p>
+          <h1 class="v4-hero-h1">${greetingWord()}, <span class="v4-hi-chip">Workloom</span></h1>
+          <p class="v2-lead" id="home-status-line" style="margin:4px 0 0">Scoped to <span class="mono" style="color:var(--v2-ink);font-weight:600">${esc(selPid)}</span> · switching projects updates every view instantaneously.</p>
         </div>
         <div class="v2-head-actions">
-          <button class="btn-secondary" id="home-cmd-btn" type="button">Quick Search <span class="v2-kbd" style="margin-left:4px">⌘K</span></button>
-          <button class="btn-primary v2-write-only" id="home-primary-case" type="button">+ New Report</button>
+          <button class="btn-secondary" id="home-open-wb" type="button">Live Stream &amp; REPL <span class="v2-kbd" style="margin-left:5px">\`</span></button>
+          <button class="btn-secondary" id="home-cmd-btn" type="button">Quick Search <span class="v2-kbd" style="margin-left:5px">⌘K</span></button>
+          <button class="btn-primary v2-write-only" id="home-primary-case" type="button">+ New Advisory</button>
         </div>
       </div>
 
       <div id="home-summons-slot"></div>
 
-      <div class="v2-overview">
-        <div class="v2-stat">
-          <p class="v2-stat-lbl">Reports &amp; Audits</p>
-          <div class="v2-stat-val" id="home-stat-reports">--<span>total</span></div>
-          <p class="v2-stat-sub" id="home-stat-reports-sub">Board PDFs &amp; slide decks</p>
-        </div>
-        <div class="v2-stat">
-          <p class="v2-stat-lbl">Product Planning</p>
-          <div class="v2-stat-val" id="home-stat-specs">--<span>specs</span></div>
-          <p class="v2-stat-sub" id="home-stat-specs-sub">PRDs, research &amp; prototypes</p>
-        </div>
-        <div class="v2-stat">
-          <p class="v2-stat-lbl">Engineering Queue</p>
-          <div class="v2-stat-val" id="home-stat-eng">--<span>tasks</span></div>
-          <p class="v2-stat-sub" id="home-stat-eng-sub">Active wave &amp; integration</p>
-        </div>
-        <div class="v2-stat">
-          <p class="v2-stat-lbl">Knowledge Index</p>
-          <div class="v2-stat-val" id="home-stat-brain">--<span>records</span></div>
-          <p class="v2-stat-sub" id="home-stat-brain-sub">Active decisions &amp; contracts</p>
-        </div>
-      </div>
+      <div class="v4-hybrid-grid">
+        <!-- Left Column: Woad Blue Wave Focus Card + Sol/Astra A/B Gauge + Wave Execution Train + Specs -->
+        <div style="min-width:0">
+          <div class="v4-focus-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+              <strong style="font-size:15px" id="home-wave-title">Active Engineering Wave · ${esc(selPid)}</strong>
+              <span class="mono muted" style="font-size:11.5px" id="home-wave-progress-lbl">Syncing queue…</span>
+            </div>
+            <div class="v4-progress-track"><div class="v4-progress-fill" id="home-wave-progress-bar" style="width:24%"></div></div>
 
-      <div class="v2-section-card">
-        <div class="v2-section-card-head">
-          <div>
-            <h2>Recent Reports &amp; Audits</h2>
-            <p>Click any report to read the summary, inspect the slide deck, or open the printable PDF.</p>
+            <div class="v4-ab-grid">
+              <div class="v4-ab-card is-sol">
+                <div class="v4-ab-kicker" style="color:var(--v2-good)">GPT-6.2 SOL · ACTIVE FLEET</div>
+                <div class="v4-ab-val" id="home-ab-sol-val">--</div>
+                <div class="v4-ab-sub" id="home-ab-sol-sub">3 A/B slots · ~78% cheaper / turn</div>
+              </div>
+              <div class="v4-ab-card is-astra">
+                <div class="v4-ab-kicker" style="color:var(--v2-accent)">GPT-6.3 ASTRA · FLAGSHIP</div>
+                <div class="v4-ab-val" id="home-ab-astra-val">--</div>
+                <div class="v4-ab-sub" id="home-ab-astra-sub">5 slots · 10M TPM headroom</div>
+              </div>
+            </div>
+
+            <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+              <button class="btn-primary" id="home-open-eng-btn" type="button">Inspect Runners &amp; Queue</button>
+              <button class="btn-secondary" id="home-open-reports" type="button">All Builder Advisories →</button>
+              <span class="mono muted" style="font-size:11.5px;margin-left:auto" id="home-stat-eng-sub">Loading wave…</span>
+            </div>
           </div>
-          <button class="btn-secondary" id="home-open-reports" type="button" style="font-size:12px;padding:5px 11px">All Reports →</button>
-        </div>
-        <div id="home-reports-list" class="v2-list">
-          <div style="padding:18px" class="muted">Loading recent reports…</div>
-        </div>
-      </div>
 
-      <div class="v2-section-card">
-        <div class="v2-section-card-head">
-          <div>
-            <h2>Recent Product Specs &amp; Prototypes</h2>
-            <p>Research dossiers, PRDs, interactive artboards, and technical feasibility reviews.</p>
+          <div class="v4-train-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap">
+              <strong style="font-size:14px">Live Fleet &amp; Wave Execution Train</strong>
+              <span class="mono muted" style="font-size:11px">Click any runner to stream live logs in Workbench</span>
+            </div>
+            <div id="home-train-list"><div class="muted" style="font-size:12.5px">Loading active runners…</div></div>
           </div>
-          <button class="btn-secondary" id="home-open-planning" type="button" style="font-size:12px;padding:5px 11px">All Specs →</button>
-        </div>
-        <div id="home-specs-list" class="v2-list">
-          <div style="padding:18px" class="muted">Loading product artifacts…</div>
-        </div>
-      </div>
 
-      <div class="v2-doors-grid">
-        <div class="v2-door-card is-primary">
-          <span class="v2-door-badge">Research &amp; Diligence</span>
-          <h2 class="v2-door-title">Reports &amp; Audits</h2>
-          <p class="v2-door-desc">Deep market research, codebase audits, critical reviews, printable PDFs, and interactive slide decks.</p>
-          <div class="v2-door-actions">
-            <button class="btn-primary" id="door-reports" type="button" style="width:100%">Open Reports &amp; Audits →</button>
-            <button class="btn-secondary" id="door-models" type="button" style="width:100%;font-size:12px">Model Routing Matrix</button>
+          <div class="v4-train-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap">
+              <div>
+                <strong style="font-size:14px">Product Specs &amp; Interactive Artboards</strong>
+                <div class="muted" style="font-size:12px">Click any design pack for Design Artboards or any spec for Docs &amp; PDF Artboard.</div>
+              </div>
+              <button class="btn-secondary" id="home-open-planning" type="button" style="font-size:12px;padding:5px 10px">All Specs →</button>
+            </div>
+            <div id="home-specs-list" class="v2-list"><div style="padding:12px" class="muted">Loading specs &amp; artboards…</div></div>
           </div>
         </div>
 
-        <div class="v2-door-card">
-          <span class="v2-door-badge">Specs &amp; Prototypes</span>
-          <h2 class="v2-door-title">Product Planning</h2>
-          <p class="v2-door-desc">Review competitor dossiers, EARS PRDs, visual prototypes, and technical feasibility checks.</p>
-          <div class="v2-door-actions">
-            <button class="btn-secondary" id="door-open-plan" type="button" style="width:100%">Open Product Planning →</button>
-            ${isRo ? '' : '<button class="btn-primary v2-write-only" id="door-full-flow" type="button" style="width:100%;font-size:12px">+ Start Full Planning Flow</button>'}
+        <!-- Right Companion Rail: Pinned Builder Advisories (Global + Project Always Visible) + Knowledge & Captures -->
+        <div style="min-width:0">
+          <div class="v4-rail-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px">
+              <strong style="font-size:13.5px">Builder Advisories</strong>
+              <span class="mono muted" style="font-size:11px" id="home-adv-count">Global + Project</span>
+            </div>
+            <div id="home-reports-list"><div class="muted" style="font-size:12.5px">Loading advisories…</div></div>
           </div>
-        </div>
 
-        <div class="v2-door-card">
-          <span class="v2-door-badge">Delivery &amp; Memory</span>
-          <h2 class="v2-door-title">Engineering &amp; Knowledge</h2>
-          <p class="v2-door-desc">Inspect active waves, runner logs, merge queue status, and evergreen project decisions.</p>
-          <div class="v2-door-actions">
-            <button class="btn-secondary" id="door-open-build" type="button" style="width:100%">Open Engineering →</button>
-            <button class="btn-secondary" id="door-open-knowledge" type="button" style="width:100%;font-size:12px">Search Knowledge &amp; Decisions</button>
+          <div class="v4-rail-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+              <strong style="font-size:13.5px">Knowledge &amp; Captures</strong>
+              <span class="mono muted" style="font-size:11px" id="home-stat-brain-sub">Clean</span>
+            </div>
+            <p style="margin:0 0 12px;font-size:12.5px;color:var(--v2-muted);line-height:1.6">
+              Active decisions: <span class="v4-hi-chip mono" id="home-stat-brain">--</span> ·
+              Open captures: <span class="v4-hi-chip mono" id="home-stat-caps">--</span>
+            </p>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="btn-secondary" id="door-open-knowledge" type="button" style="flex:1;justify-content:center;font-size:12px">Knowledge →</button>
+              <button class="btn-secondary" id="home-open-caps-btn" type="button" style="flex:1;justify-content:center;font-size:12px">Captures →</button>
+            </div>
           </div>
         </div>
       </div>
     `;
 
     document.getElementById('home-cmd-btn').onclick = openCommandPalette;
+    document.getElementById('home-open-wb').onclick = () => toggleWorkbench(true);
     document.getElementById('home-primary-case')?.addEventListener('click', () => window.openConsultancyCases?.());
     document.getElementById('home-open-reports').onclick = () => window.openConsultancyCases?.();
     document.getElementById('home-open-planning').onclick = () => switchView('departments');
-    document.getElementById('door-reports').onclick = () => window.openConsultancyCases?.();
-    document.getElementById('door-models').onclick = () => window.openConsultancyModels?.();
-    document.getElementById('door-open-plan').onclick = () => switchView('departments');
-    document.getElementById('door-full-flow')?.addEventListener('click', () => openActionDrawer('cpo-flow'));
-    document.getElementById('door-open-build').onclick = () => switchView('briefing');
+    document.getElementById('home-open-eng-btn').onclick = () => switchView('briefing');
     document.getElementById('door-open-knowledge').onclick = () => switchView('brain');
+    document.getElementById('home-open-caps-btn').onclick = () => switchView('captures');
 
-    const selPid = document.getElementById('project-select')?.value || 'all';
-    const pq = selPid && selPid !== 'all' ? `?projectId=${encodeURIComponent(selPid)}` : '';
-
-    // Hydrate each section independently so fast endpoints paint immediately without waiting on slower ones
-    apiJson(`/api/consultancy/engagements${pq}`).catch(() => ({ engagements: [] })).then((engData) => {
+    // 1. Advisories (always includes GLOBAL + project scoped!)
+    apiJson(`/api/consultancy/engagements${pq}${pq ? '&' : '?'}includeGlobal=1`).catch(() => ({ engagements: [] })).then((engData) => {
       const cases = engData.engagements || [];
-      const rStat = document.getElementById('home-stat-reports');
-      if (rStat) rStat.innerHTML = `${String(cases.length).padStart(2, '0')}<span>reports</span>`;
-      const rSub = document.getElementById('home-stat-reports-sub');
-      if (rSub) {
-        const approved = cases.filter((c) => c.status === 'approved' || c.promotedTo).length;
-        rSub.textContent = approved ? `${approved} approved · ready for engineering` : 'Isolated until approved';
-      }
       const rBadge = document.getElementById('nav-badge-reports');
       if (rBadge) rBadge.textContent = String(cases.length);
+      const cntEl = document.getElementById('home-adv-count');
+      if (cntEl) cntEl.textContent = `${cases.length} visible`;
 
       const repBox = document.getElementById('home-reports-list');
       if (!repBox) return;
       const topCases = cases.slice(0, 6);
       if (!topCases.length) {
-        repBox.innerHTML = '<div style="padding:18px" class="muted">No reports generated yet. Run a report via MCP (<code>wl_consult_start</code>) or the Reports view.</div>';
+        repBox.innerHTML = '<div class="muted" style="font-size:12.5px">No advisories yet. Start one via <code>wl_consult_start</code>.</div>';
         return;
       }
       repBox.innerHTML = topCases.map((c) => {
-        const stLabel = c.promotedTo ? 'Promoted' : c.status === 'approved' ? 'Approved' : c.status;
+        const isGlobal = c.scope === 'GLOBAL' || !c.projectId || c.projectId === 'default' || c.projectId === 'all';
         return `
-          <button class="v2-list-row home-case-row" data-cid="${esc(c.id)}" type="button">
-            <span class="v2-list-id">${esc(c.id)}</span>
-            <div class="v2-list-main">
-              <div class="v2-list-title">${esc(c.title)}</div>
-              <div class="v2-list-meta">v${c.version || 1} · ${(c.citations || []).length} citations · ${(c.codeFilesInspected || []).length} code files audited</div>
+          <button class="v4-adv-card home-case-row" data-cid="${esc(c.id)}" type="button">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:5px">
+              <span class="v4-scope-tag ${isGlobal ? 'is-global' : 'is-proj'}">${isGlobal ? 'GLOBAL' : esc(c.projectId)}</span>
+              <span class="mono muted" style="font-size:10.5px">${(c.codeFilesInspected || []).length} files · v${c.version || 1}</span>
             </div>
-            <div class="v2-list-right">
-              <span class="v2-status-pill ${statusTone(stLabel)}"><i class="v2-dot"></i>${esc(stLabel)}</span>
-              <span class="muted">→</span>
+            <div style="font-size:13px;font-weight:700;color:var(--v2-ink);line-height:1.35;margin-bottom:4px">${esc(c.title)}</div>
+            <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--v2-muted)">
+              <span>${esc(c.status)} · ${(c.citations || []).length} citations</span>
+              <span class="mono" style="color:var(--v2-accent);font-weight:600">Docs Artboard ↗</span>
             </div>
           </button>
         `;
@@ -469,46 +685,24 @@
         btn.onclick = () => {
           const c = cases.find((x) => x.id === btn.dataset.cid);
           if (!c) return;
-          openDetailDrawer({
-            eyebrow: `${c.id} · v${c.version || 1} · Report`,
-            title: c.title,
-            subtitle: `${(c.citations || []).length} citations · ${(c.codeFilesInspected || []).length} files audited · Status: ${c.status}`,
-            bodyHtml: c.boardMemoMarkdown && typeof window.renderExecutiveDoc === 'function'
-              ? window.renderExecutiveDoc(c.boardMemoMarkdown)
-              : '<p class="muted">Report synthesis is still running or empty. Open the full report view to inspect stage progress.</p>',
-            footerHtml: `
-              ${c.boardMemoMarkdown ? `<a class="btn-secondary" href="/api/consultancy/engagements/${encodeURIComponent(c.id)}/pdf" target="_blank" rel="noopener" style="text-decoration:none">Board PDF ↗</a>` : ''}
-              ${c.deckUrl ? `<a class="btn-secondary" href="${esc(c.deckUrl)}" target="_blank" rel="noopener" style="text-decoration:none">Slide Deck ↗</a>` : ''}
-              <button class="btn-primary" id="home-drawer-open-full" type="button">Open Full Report →</button>
-            `,
-            onMount: (_el, close) => {
-              document.getElementById('home-drawer-open-full').onclick = () => {
-                close();
-                window.openConsultancyCases?.(c.id);
-              };
-            },
+          openDocArtboard({
+            url: `/api/consultancy/engagements/${encodeURIComponent(c.id)}/doc`,
+            title: `${c.id} · ${c.title}`,
           });
         };
       });
     });
 
+    // 2. Specs & Design Artboards
     apiJson(`/api/artifacts${pq}`).catch(() => ({ artifacts: [] })).then((artsData) => {
       const arts = artsData.artifacts || [];
-      const sStat = document.getElementById('home-stat-specs');
-      if (sStat) sStat.innerHTML = `${String(arts.length).padStart(2, '0')}<span>artifacts</span>`;
-      const sSub = document.getElementById('home-stat-specs-sub');
-      if (sSub) {
-        const decks = arts.filter((a) => a.hasHtmlPreview).length;
-        sSub.textContent = `${decks} interactive prototype${decks === 1 ? '' : 's'}`;
-      }
       const sBadge = document.getElementById('nav-badge-specs');
       if (sBadge) sBadge.textContent = String(arts.length);
-
       const spBox = document.getElementById('home-specs-list');
       if (!spBox) return;
       const topArts = arts.slice(0, 6);
       if (!topArts.length) {
-        spBox.innerHTML = '<div style="padding:18px" class="muted">No product specs or UI prototypes yet.</div>';
+        spBox.innerHTML = '<div style="padding:12px" class="muted">No product specs or visual artboards in this scope yet.</div>';
         return;
       }
       spBox.innerHTML = topArts.map((a) => `
@@ -516,7 +710,7 @@
           <span class="v2-list-id">${esc(a.id)}</span>
           <div class="v2-list-main">
             <div class="v2-list-title">${esc(a.title)}</div>
-            <div class="v2-list-meta">${esc(KIND_LABELS[a.kind] || a.kind)} · v${a.version || 1}${a.hasHtmlPreview ? ' · Interactive Preview' : ''}</div>
+            <div class="v2-list-meta">${esc(KIND_LABELS[a.kind] || a.kind)} · v${a.version || 1}${a.hasHtmlPreview ? ' · Interactive Artboard' : ' · Docs Artboard'}</div>
           </div>
           <div class="v2-list-right">
             <span class="v2-status-pill ${statusTone(a.status)}"><i class="v2-dot"></i>${esc(String(a.status || 'draft').replace(/_/g, ' '))}</span>
@@ -526,36 +720,104 @@
       `).join('');
       spBox.querySelectorAll('.home-art-row').forEach((btn) => {
         btn.onclick = () => {
-          if (typeof window.openArtifactDetailDrawer === 'function') window.openArtifactDetailDrawer(btn.dataset.aid);
-          else switchView('departments');
+          const a = topArts.find((x) => x.id === btn.dataset.aid);
+          if (a && !a.hasHtmlPreview) {
+            openDocArtboard({ url: `/api/artifacts/${encodeURIComponent(a.id)}/doc`, title: `${a.id} · ${a.title}` });
+          } else if (typeof window.openArtifactDetailDrawer === 'function') {
+            window.openArtifactDetailDrawer(btn.dataset.aid);
+          } else {
+            switchView('departments');
+          }
         };
       });
     });
 
+    // 3. Wave Progress & Brief
     apiJson(`/api/brief${pq}`).catch(() => ({})).then((brief) => {
       const totalTasks = brief.counts?.total ?? brief.tasks?.length ?? 0;
       const activeTasks = (brief.counts?.inProgress || 0) + (brief.counts?.inReview || brief.counts?.review || 0);
       const mergedTasks = brief.counts?.merged || 0;
-      const statusLine = document.getElementById('home-status-line');
-      const headline = brief.executive?.headline || brief.headline;
-      if (statusLine && headline) statusLine.textContent = headline;
-      const eStat = document.getElementById('home-stat-eng');
-      if (eStat) eStat.innerHTML = `${String(totalTasks).padStart(2, '0')}<span>tracked</span>`;
-      const eSub = document.getElementById('home-stat-eng-sub');
-      if (eSub) eSub.textContent = activeTasks ? `${activeTasks} in progress · ${mergedTasks} merged` : `${mergedTasks} merged · standing by`;
+      const pct = totalTasks ? Math.min(100, Math.round((mergedTasks / totalTasks) * 100)) : 0;
+      const bar = document.getElementById('home-wave-progress-bar');
+      if (bar) bar.style.width = `${Math.max(8, pct)}%`;
+      const lbl = document.getElementById('home-wave-progress-lbl');
+      if (lbl) lbl.textContent = `${mergedTasks} of ${totalTasks} merged (${pct}%)`;
+      const sub = document.getElementById('home-stat-eng-sub');
+      if (sub) sub.textContent = activeTasks ? `${activeTasks} active · ${mergedTasks} merged` : `${mergedTasks} merged · standing by`;
     });
 
+    // 4. Live Workers & Sol vs Astra Telemetry (active/running workers sorted first + 0ms paint from cache!)
+    const isWorkerActive = (w) => Boolean(w.pid || w.running || w.state === 'running' || w.state === 'working');
+    const paintWorkersUI = (workersList) => {
+      const running = workersList.filter(isWorkerActive);
+      const enabled = workersList.filter((w) => w.enabled);
+      const solSlots = workersList.filter((w) => /foxtrot|golf|hotel|\bsol\b/i.test(`${w.id || ''} ${w.key || ''} ${w.model || ''} ${w.label || ''}`));
+      const astraSlots = workersList.filter((w) => /^(?:primary|bravo|charlie|delta|echo)$/i.test(w.id || w.key || '') || /astra/i.test(`${w.model || ''}`));
+      const solVal = document.getElementById('home-ab-sol-val');
+      if (solVal) solVal.textContent = `${solSlots.filter(isWorkerActive).length} / ${solSlots.length || 3} active`;
+      const astraVal = document.getElementById('home-ab-astra-val');
+      if (astraVal) astraVal.textContent = `${astraSlots.filter(isWorkerActive).length} / ${astraSlots.length || 5} active`;
+      const capTxt = document.getElementById('v4-cap-text');
+      if (capTxt) capTxt.innerHTML = `<strong>${running.length}</strong> running · ${enabled.length}/${workersList.length} on · 0ms sync`;
+      const podSplit = document.getElementById('v4-pod-split');
+      if (podSplit) podSplit.textContent = `${running.length} active · ${enabled.length} on`;
+
+      const train = document.getElementById('home-train-list');
+      if (!train) return;
+      const ordered = [
+        ...running,
+        ...workersList.filter((w) => !isWorkerActive(w) && w.enabled && !/^vp-/.test(w.id || '')),
+        ...workersList.filter((w) => !isWorkerActive(w) && w.enabled && /^vp-/.test(w.id || '')),
+      ].slice(0, 6);
+      if (!ordered.length) {
+        train.innerHTML = '<div class="muted" style="font-size:12.5px">All runners are currently paused. Click Inspect Runners to view queue.</div>';
+        return;
+      }
+      train.innerHTML = ordered.map((w) => {
+        const key = w.key || w.id;
+        const active = isWorkerActive(w);
+        const isSol = /foxtrot|golf|hotel|\bsol\b/i.test(`${key} ${w.model || ''}`);
+        const badgeModel = isSol ? '6.2-sol' : (/^vp/i.test(key) ? 'vp-lead' : (w.model || '6.3-astra'));
+        return `
+          <button type="button" class="v4-train-row" data-train-worker="${esc(key)}">
+            <div style="display:flex;align-items:center;gap:10px;min-width:0">
+              <span class="v2-dot" style="width:8px;height:8px;border-radius:99px;background:${active ? 'var(--v2-good)' : 'var(--v2-accent)'};flex-shrink:0"></span>
+              <div style="min-width:0">
+                <div style="font-size:13px;font-weight:600;color:var(--v2-ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(w.label || key)}</div>
+                <div class="mono muted" style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(w.currentTaskTitle || w.detail || w.statusText || 'Watching wl-mcp queue')}</div>
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-shrink:0">
+              <span class="v4-scope-tag ${isSol ? 'is-proj' : 'is-global'}">${esc(badgeModel)}</span>
+              <span class="v2-status-pill ${active ? 'is-good' : 'is-neutral'}">${active ? 'Working' : (w.state || 'Watching')}</span>
+            </div>
+          </button>
+        `;
+      }).join('');
+      train.querySelectorAll('.v4-train-row').forEach((btn) => {
+        btn.onclick = () => toggleWorkbench(btn.dataset.trainWorker);
+      });
+    };
+    if (cachedWorkers.length) paintWorkersUI(cachedWorkers);
+    apiJson('/api/workers').catch(() => ({ workers: [] })).then((wRes) => {
+      cachedWorkers = wRes.workers || [];
+      paintWorkersUI(cachedWorkers);
+    });
+
+    // 5. Knowledge & Captures counts
     apiJson('/api/brain/status').catch(() => ({ stats: {} })).then((brainSt) => {
-      const brainNodes = brainSt.stats?.activeNodes || 0;
       const bStat = document.getElementById('home-stat-brain');
-      if (bStat) bStat.innerHTML = `${String(brainNodes).padStart(2, '0')}<span>active</span>`;
+      if (bStat) bStat.textContent = String(brainSt.stats?.activeNodes || 0);
       const bSub = document.getElementById('home-stat-brain-sub');
       if (bSub) bSub.textContent = `Hygiene: ${brainSt.hygieneStatus || 'clean'}`;
     });
 
     apiJson('/api/captures?status=open&limit=1').catch(() => ({})).then((capRes) => {
+      const openCnt = capRes?.counts?.open || 0;
       const cb = document.getElementById('nav-badge-captures');
-      if (cb && capRes?.counts) cb.textContent = String(capRes.counts.open || 0);
+      if (cb) cb.textContent = String(openCnt);
+      const hc = document.getElementById('home-stat-caps');
+      if (hc) hc.textContent = String(openCnt);
     });
   }
 
@@ -877,14 +1139,24 @@
         btn.onclick = () => {
           const d = decisions[Number(btn.dataset.idx)];
           if (!d) return;
-          openDetailDrawer({
-            eyebrow: `${d.id || 'Decision'} · Scope: ${d.scope || 'global'}`,
-            title: d.title || 'Active Decision',
-            subtitle: d.neverReverse ? 'Locked Evergreen Rule' : 'Active Project Decision',
-            bodyHtml: `
-              <div><div class="eyebrow" style="margin-bottom:5px">Rule</div><p style="margin:0;color:var(--v2-ink);font-size:14px;line-height:1.6">${esc(d.decision || '')}</p></div>
-              ${d.rationale ? `<div><div class="eyebrow" style="margin-bottom:5px">Rationale</div><p style="margin:0;color:var(--v2-body);font-size:13.5px;line-height:1.6">${esc(d.rationale)}</p></div>` : ''}
-            `,
+          const md = [
+            `## Locked Rule\n\n${d.decision || ''}`,
+            d.rationale ? `## Rationale\n\n${d.rationale}` : '',
+            d.owner ? `## Metadata\n\n- **Owner:** ${d.owner}\n- **Scope:** ${d.scope || 'global'}\n- **Evergreen:** ${d.neverReverse ? 'Yes (never reverse)' : 'Active'}` : '',
+          ].filter(Boolean).join('\n\n');
+          openDocArtboard({
+            title: `${d.id || 'DEC'} · ${d.title || 'Active Decision'}`,
+            doc: {
+              id: d.id || 'DEC',
+              title: d.title || 'Active Decision',
+              subtitle: d.neverReverse ? 'Locked Evergreen Rule' : 'Active Workspace Decision',
+              kind: 'knowledge',
+              badge: d.neverReverse ? 'EVERGREEN DECISION' : 'ACTIVE DECISION',
+              scope: d.scope && d.scope !== 'global' ? d.scope : 'GLOBAL',
+              author: d.owner || 'Knowledge Index',
+              verdict: d.decision || '',
+              markdown: md,
+            },
           });
         };
       });
@@ -932,11 +1204,19 @@
           btn.onclick = () => {
             const h = hits[Number(btn.dataset.idx)];
             if (!h) return;
-            openDetailDrawer({
-              eyebrow: `${h.id} · ${h.kind}`,
-              title: h.title,
-              subtitle: `${h.evergreen ? 'Evergreen Decision' : 'Indexed Context'} · Relevance score ${h.score}`,
-              bodyHtml: typeof window.renderExecutiveDoc === 'function' ? window.renderExecutiveDoc(h.excerpt || '') : `<p>${esc(h.excerpt || '')}</p>`,
+            openDocArtboard({
+              title: `${h.id} · ${h.title}`,
+              doc: {
+                id: h.id,
+                title: h.title,
+                subtitle: `${h.evergreen ? 'Evergreen Decision' : 'Indexed Knowledge Record'} · Relevance ${h.score}`,
+                kind: 'knowledge',
+                badge: String(h.kind || 'KNOWLEDGE').toUpperCase(),
+                scope: 'GLOBAL',
+                author: 'Knowledge Graph',
+                markdown: h.content || h.excerpt || '',
+                citations: h.sourcePath ? [{ label: h.sourcePath, kind: 'file' }] : [],
+              },
             });
           };
         });
@@ -948,49 +1228,98 @@
 
   function mountConsoleV2Shell() {
     applySavedTheme();
-    document.body.classList.add('v2-console');
+    document.body.classList.add('v2-console', 'v4-hybrid');
 
-    const topbar = document.querySelector('header.topbar');
-    const main = document.querySelector('main.stage');
-    if (!topbar || !main || document.getElementById('v2-left-rail')) return;
+    const rail = document.getElementById('v2-left-rail');
+    if (!rail) return;
 
-    // 1. Hairline Sticky Topbar: Left Breadcrumb + Right Quick Search, Create Menu, Theme Toggle
-    const crumbWrap = document.createElement('div');
-    crumbWrap.className = 'v2-crumb-wrap';
-    const toggleBtn = document.createElement('button');
-    toggleBtn.className = 'v2-rail-toggle';
-    toggleBtn.type = 'button';
-    toggleBtn.title = 'Toggle Sidebar';
-    toggleBtn.innerHTML = '<svg class="v2-ico" viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></svg>';
-    toggleBtn.onclick = () => {
-      if (window.innerWidth <= 960) document.body.classList.toggle('v2-mobile-rail-open');
-      else document.body.classList.toggle('v2-rail-collapsed');
+    // 1. Bind Topbar controls (already statically rendered on Frame 0 — zero FOUC!)
+    const cmdTrigger = document.getElementById('v4-cmd-trigger');
+    if (cmdTrigger) cmdTrigger.onclick = openCommandPalette;
+
+    const mobBtn = document.getElementById('v4-mobile-menu-btn');
+    if (mobBtn) mobBtn.onclick = () => document.body.classList.toggle('v2-mobile-rail-open');
+
+    const chordsBtn = document.getElementById('v4-chords-btn');
+    if (chordsBtn) chordsBtn.onclick = openShortcutsModal;
+
+    const geekBtn = document.getElementById('v4-geek-toggle');
+    if (geekBtn) geekBtn.onclick = () => toggleGeekHud();
+    if (localStorage.getItem('wrkl_geek_hud') === '1') toggleGeekHud(true);
+
+    const wbBtn = document.getElementById('v4-workbench-btn');
+    if (wbBtn) wbBtn.onclick = () => toggleWorkbench();
+    const pod = document.getElementById('v4-rail-pod');
+    if (pod) pod.onclick = () => toggleWorkbench(true);
+    const wbClose = document.getElementById('v4-wb-close');
+    if (wbClose) wbClose.onclick = () => toggleWorkbench(false);
+    const wbRefresh = document.getElementById('v4-wb-refresh');
+    if (wbRefresh) wbRefresh.onclick = () => renderWorkbenchBody();
+
+    // Direction 2 Interactive Developer REPL
+    const replForm = document.getElementById('v4-wb-repl-form');
+    const replInput = document.getElementById('v4-wb-repl-input');
+    if (replForm && replInput) {
+      replForm.onsubmit = (e) => {
+        e.preventDefault();
+        const raw = replInput.value.trim();
+        if (!raw) return;
+        replInput.value = '';
+        wbActiveWorker = 'summary';
+        renderWorkbenchTabs();
+        const [cmd, ...rest] = raw.split(/\s+/);
+        const arg = rest.join(' ');
+        const c = cmd.toLowerCase();
+        if (c === ':clear') { wbReplEntries = []; renderWorkbenchBody(); return; }
+        if (c === ':sol') {
+          appendReplEntry('A/B BENCH · SOL VS ASTRA', 'gpt-6.2-sol (foxtrot/golf/hotel): Microsoft-published, Azure Startup Credits covered, ~78% lower cost/turn vs gpt-6.3-astra. Both scaled to 10M TPM (0 429s).', 'ok');
+        } else if (c === ':geek') {
+          toggleGeekHud(true);
+          appendReplEntry('EASTER EGG UNLOCKED', 'Geek Telemetry HUD enabled! Frame-0 FOUC=0ms · Reactive wrklStore · Standalone Design + Docs Artboards · 63 MCP tools.', 'ok');
+        } else if (c === ':audit') {
+          appendReplEntry('ADVISORY MODE', 'Builder-Grade Staff Product & Principal Architect advisories active (0% corporate boardroom fluff, global + project scoped, Claude-style Docs & A4 PDF Artboard).', 'ok');
+        } else if (c === ':proj') {
+          setProject(arg || 'all');
+          appendReplEntry('SCOPE SWITCH (0ms)', `Switched active workspace to "${getActiveProjectId()}" across all 9 views without reload.`, 'ok');
+        } else if (c === ':go') {
+          const map = { home: 'home', o: 'home', advisories: 'live', a: 'live', specs: 'departments', p: 'departments', captures: 'captures', c: 'captures', eng: 'briefing', e: 'briefing', brain: 'brain', k: 'brain', sys: 'health', s: 'health' };
+          const target = map[arg.toLowerCase()] || arg || 'home';
+          switchView(target);
+          appendReplEntry('NAVIGATE', `Switched view -> ${target}`, 'ok');
+        } else if (c === ':help') {
+          appendReplEntry('WRKL REPL COMMANDS', ':sol — Sol vs Astra A/B economics\n:geek — Toggle Geek Telemetry HUD\n:audit — Builder Advisory contract\n:proj <slug|all> — 0ms project switch\n:go <home|advisories|specs|captures|eng|brain|sys>\n:clear — Clear REPL buffer', 'ok');
+        } else {
+          appendReplEntry('REPL', `Unknown command "${raw}". Type :help for available commands.`, 'warn');
+        }
+      };
+    }
+
+    // Bind Docs Artboard Modal Controls
+    const docBd = document.getElementById('v4-doc-backdrop');
+    const docClose = document.getElementById('v4-doc-close-btn');
+    const docPrint = document.getElementById('v4-doc-print-btn');
+    const closeDocModal = () => {
+      if (!docBd) return;
+      docBd.classList.remove('open');
+      docBd.setAttribute('aria-hidden', 'true');
     };
-    crumbWrap.appendChild(toggleBtn);
-    crumbWrap.insertAdjacentHTML('beforeend', '<span class="muted">Workloom</span><span class="muted">/</span><strong id="v2-crumb-current" style="font-weight:600">Overview</strong>');
-    topbar.prepend(crumbWrap);
+    if (docClose) docClose.onclick = closeDocModal;
+    if (docBd) docBd.onclick = (e) => { if (e.target === docBd) closeDocModal(); };
+    if (docPrint) {
+      docPrint.onclick = () => {
+        const fr = document.getElementById('v4-doc-iframe');
+        try { fr?.contentWindow?.postMessage({ type: 'wrkl-doc:print' }, '*'); } catch {}
+      };
+    }
 
-    const topActions = topbar.querySelector('.top-actions');
-    const cmdBtn = document.createElement('button');
-    cmdBtn.className = 'v2-cmd-trigger';
-    cmdBtn.type = 'button';
-    cmdBtn.innerHTML = '<svg class="v2-ico" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><span>Search workspace…</span><span class="v2-kbd">⌘K</span>';
-    cmdBtn.onclick = openCommandPalette;
-    if (topActions) {
-      topActions.prepend(cmdBtn);
-
-      const createBtn = document.createElement('button');
-      createBtn.id = 'v2-create-btn';
-      createBtn.className = 'btn-primary v2-write-only';
-      createBtn.type = 'button';
-      createBtn.innerHTML = '+ New<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>';
-      topActions.insertBefore(createBtn, topActions.querySelector('#theme-btn'));
-
+    // Create Menu (+ New)
+    const createBtn = document.getElementById('v2-create-btn');
+    if (createBtn) {
       const menu = document.createElement('div');
       menu.className = 'v2-create-menu';
       menu.innerHTML = `
-        <button class="v2-create-item" data-act="report" type="button"><strong>New Report &amp; Audit</strong><span>Deep research, codebase review &amp; slide deck</span></button>
-        <button class="v2-create-item" data-act="cpo-flow" type="button"><strong>Start Full Planning Flow</strong><span>Research → PRD → Prototype → Feasibility</span></button>
+        <button class="v2-create-item" data-act="report" type="button"><strong>New Builder Advisory</strong><span>File-anchored codebase + web diligence &amp; PDF</span></button>
+        <button class="v2-create-item" data-act="cpo-flow" type="button"><strong>Start Full Planning Flow</strong><span>Research → PRD → Artboards → Feasibility</span></button>
         <button class="v2-create-item" data-act="fast-track-story" type="button"><strong>Fast-Track Engineering Task</strong><span>Queue a scoped story directly</span></button>
         <button class="v2-create-item" data-act="decision" type="button"><strong>Lock Decision</strong><span>Add an Evergreen rule to Knowledge</span></button>
         <button class="v2-create-item" data-act="fleet-policy" type="button"><strong>Runner Policy</strong><span>Concurrency &amp; wave lookahead window</span></button>
@@ -1007,6 +1336,14 @@
       });
     }
 
+    function syncThemeIcon() {
+      const tb = document.getElementById('theme-btn');
+      if (!tb) return;
+      const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+      tb.innerHTML = isDark
+        ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>'
+        : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
+    }
     const themeBtn = document.getElementById('theme-btn');
     if (themeBtn) {
       const clone = themeBtn.cloneNode(true);
@@ -1018,150 +1355,72 @@
         syncThemeIcon();
       };
     }
-
-    function syncThemeIcon() {
-      const tb = document.getElementById('theme-btn');
-      if (!tb) return;
-      const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
-      tb.innerHTML = isDark
-        ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>'
-        : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
-    }
     syncThemeIcon();
 
-    // 2. Ensure core view containers exist
-    for (const [id, innerId] of [['home', 'home-root'], ['live', 'live-root'], ['departments', 'departments-root'], ['captures', 'captures-root'], ['brain', 'brain-root'], ['org', 'org-map-root']]) {
-      if (!document.getElementById(`view-${id}`)) {
-        const s = document.createElement('section');
-        s.id = `view-${id}`;
-        s.className = 'view';
-        s.innerHTML = `<div class="mc-stack"><div id="${innerId}"></div></div>`;
-        main.appendChild(s);
-      }
-    }
-
-    // 3. Build Clean Direction A 228px Left Rail (with subtle woven edge per Decision 17)
-    const shell = document.createElement('div');
-    shell.className = 'v2-shell';
-    const rail = document.createElement('aside');
-    rail.id = 'v2-left-rail';
-    rail.className = 'v2-left-rail';
-    rail.innerHTML = `
-      <div class="v2-rail-brand"><div class="v2-rail-mark">w</div>Workloom<small>Studio</small></div>
-      <div class="v2-rail-ws-wrap" id="v2-rail-ws-slot"></div>
-      <div class="v2-rail-group">Workspace</div>
-      <button class="v2-nav-btn active" data-view="home" type="button">
-        <svg class="v2-ico" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
-        <span>Overview</span>
-      </button>
-      <button class="v2-nav-btn" data-view="live" type="button">
-        <svg class="v2-ico" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
-        <span>Reports &amp; Audits</span><span class="v2-nav-pill" id="nav-badge-reports">·</span>
-      </button>
-      <button class="v2-nav-btn" data-view="departments" type="button">
-        <svg class="v2-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="9" y1="10" x2="9" y2="20"/></svg>
-        <span>Product Planning</span><span class="v2-nav-pill" id="nav-badge-specs">·</span>
-      </button>
-      <button class="v2-nav-btn" data-view="captures" type="button">
-        <svg class="v2-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><line x1="12" y1="3" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="21"/><line x1="3" y1="12" x2="6" y2="12"/><line x1="18" y1="12" x2="21" y2="12"/></svg>
-        <span>Captures &amp; QA</span><span class="v2-nav-pill" id="nav-badge-captures">0</span>
-      </button>
-      <button class="v2-nav-btn" data-view="briefing" type="button">
-        <svg class="v2-ico" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
-        <span>Engineering</span>
-      </button>
-      <button class="v2-nav-btn" data-view="brain" type="button">
-        <svg class="v2-ico" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-        <span>Knowledge</span>
-      </button>
-
-      <div class="v2-rail-bottom">
-        <div class="v2-rail-group">Operations</div>
-        <button class="v2-nav-btn" data-view="health" type="button">
-          <svg class="v2-ico" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-          <span>System</span>
-        </button>
-        <div class="v2-rail-profile">
-          <span class="v2-avatar">WL</span>
-          <div style="min-width:0">
-            <div style="font-size:12.5px;font-weight:600;color:var(--v2-ink)">Workloom</div>
-            <div class="small muted" id="v2-rail-mode-label">wrkl Studio</div>
-          </div>
-        </div>
-      </div>
-    `;
-    main.parentNode.insertBefore(shell, main);
-    shell.appendChild(rail);
-    shell.appendChild(main);
-
+    // 2. Wire 0ms Reactive Project Switcher (Rail Pills + Hidden <select> compatibility)
     const projSel = document.getElementById('project-select');
-    const wsSlot = document.getElementById('v2-rail-ws-slot');
-    if (projSel && wsSlot) {
-      wsSlot.appendChild(projSel);
-      const addProjBtn = document.createElement('button');
-      addProjBtn.type = 'button';
-      addProjBtn.id = 'v2-new-project-btn';
-      addProjBtn.className = 'btn-secondary v2-write-only';
-      addProjBtn.style.cssText = 'width:100%;margin-top:6px;padding:5px 10px;font-size:12px;justify-content:center';
-      addProjBtn.textContent = '+ New Project';
-      addProjBtn.onclick = () => openDrawer({
-        title: 'Create Project Workspace',
-        subtitle: 'Each project scopes its own reports, product specs, and engineering waves.',
-        submitLabel: 'Create Project',
-        bodyHtml: `
-          <label class="v2-field">Project Name<input name="name" required class="v2-input" placeholder="e.g. Go-Live Release Sprint" /></label>
-          <label class="v2-field">Short Slug (optional)<input name="id" class="v2-input" placeholder="Auto-generated if left blank" /></label>
-        `,
-        onSubmit: async (fd) => {
-          const name = String(fd.get('name') || '').trim();
-          const slug = String(fd.get('id') || name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 32) || 'proj');
-          const res = await apiJson('/api/projects', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id: slug, name, allowedPaths: ['*'] }),
-          });
-          if (res.project && projSel) {
-            const opt = document.createElement('option');
-            opt.value = res.project.id;
-            opt.textContent = res.project.name || res.project.id;
-            projSel.appendChild(opt);
-            projSel.value = res.project.id;
-            projSel.dispatchEvent(new Event('change'));
-          }
-          return `Created workspace "${name}"`;
-        },
-      });
-      wsSlot.appendChild(addProjBtn);
-      projSel.addEventListener('change', () => {
-        const activeSec = document.querySelector('main.stage > section.view.active');
-        if (activeSec?.id === 'view-home') renderHomeView();
-        else if (activeSec?.id === 'view-live') window.renderConsultancyHub?.();
-        else if (activeSec?.id === 'view-departments') window.renderDepartmentsView?.();
-        else if (activeSec?.id === 'view-captures') window.renderCapturesView?.();
-      });
-      // Fast-populate project selector immediately from /api/projects instead of waiting for /api/brief
+    if (projSel) {
+      projSel.addEventListener('change', () => setProject(projSel.value));
       apiJson('/api/projects').then((res) => {
         const projects = res.projects || [];
-        if (!projects.length) return;
-        const sig = projects.map((p) => p.id).join(',');
-        if (projSel.dataset.sig === sig) return;
-        const prev = window.__activeProjectId || projSel.value || 'all';
-        projSel.dataset.sig = sig;
+        cachedProjects = projects;
+        const prev = getActiveProjectId();
         projSel.innerHTML = '<option value="all">All Projects</option>'
           + projects.map((p) => `<option value="${esc(p.id)}">${esc(p.name || p.id)}</option>`).join('');
         projSel.value = projects.some((p) => p.id === prev) ? prev : 'all';
-      }).catch(() => {});
+        renderProjectPills();
+      }).catch(() => renderProjectPills());
     }
 
     rail.querySelectorAll('.v2-nav-btn').forEach((btn) => { btn.onclick = () => switchView(btn.dataset.view); });
     document.querySelectorAll('.mobile-nav .m-tab').forEach((btn) => { btn.onclick = () => switchView(btn.dataset.view); });
 
+    // 3. Global Keyboard Shortcuts & Vim/Linear Chords (g o / g a / g p / g c / g e / g k / g s / ` / ? / Alt+G / ⌘K)
+    let chordPrefix = '';
+    let chordTimer = null;
     document.addEventListener('keydown', (e) => {
+      const tag = (e.target?.tagName || '').toLowerCase();
+      const inInput = tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable;
+
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         openCommandPalette();
-      } else if (e.key === 'Escape') {
+        return;
+      }
+      if (e.key === 'Escape') {
         closeAllOverlays();
+        if (document.getElementById('v4-workbench-drawer')?.classList.contains('open')) toggleWorkbench(false);
+        return;
+      }
+      if (e.altKey && e.key.toLowerCase() === 'g') {
+        e.preventDefault();
+        toggleGeekHud();
+        return;
+      }
+      if (inInput || e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.key === '`') {
+        e.preventDefault();
+        toggleWorkbench();
+        return;
+      }
+      if (e.key === '?') {
+        e.preventDefault();
+        openShortcutsModal();
+        return;
+      }
+      const k = e.key.toLowerCase();
+      if (chordPrefix === 'g') {
+        clearTimeout(chordTimer);
+        chordPrefix = '';
+        const map = { o: 'home', a: 'live', p: 'departments', c: 'captures', e: 'briefing', k: 'brain', s: 'health' };
+        if (map[k]) { e.preventDefault(); switchView(map[k]); }
+        return;
+      }
+      if (k === 'g') {
+        chordPrefix = 'g';
+        clearTimeout(chordTimer);
+        chordTimer = setTimeout(() => { chordPrefix = ''; }, 900);
       }
     });
 
@@ -1169,26 +1428,14 @@
     if (hashView && document.getElementById(`view-${hashView}`)) switchView(hashView);
     else switchView('home');
 
-    // Read-Only Viewer Mode (when WRKL_STUDIO_READ_ONLY=1): restore instantly from sessionStorage then confirm via API
+    // Read-Only Viewer Mode (WRKL_STUDIO_READ_ONLY=1)
     function applyReadOnlyUI(isRo) {
       document.body.classList.toggle('wrkl-readonly', isRo);
+      document.documentElement.classList.toggle('wrkl-ro-boot', isRo);
       window.WRKL_READ_ONLY = isRo;
       try { sessionStorage.setItem('wrkl_ro', isRo ? '1' : '0'); } catch {}
       const modeLbl = document.getElementById('v2-rail-mode-label');
-      if (modeLbl) modeLbl.textContent = isRo ? 'Read-Only Viewer' : 'wrkl Studio';
-      const existing = document.getElementById('wrkl-ro-badge');
-      if (isRo && !existing) {
-        const topRight = document.querySelector('header.topbar .top-actions');
-        if (topRight) {
-          const pill = document.createElement('span');
-          pill.id = 'wrkl-ro-badge';
-          pill.className = 'v2-status-pill is-info';
-          pill.innerHTML = '<i class="v2-dot"></i>Viewer Mode · MCP Controlled';
-          topRight.prepend(pill);
-        }
-      } else if (!isRo && existing) {
-        existing.remove();
-      }
+      if (modeLbl) modeLbl.textContent = isRo ? 'Viewer · MCP' : 'wrkl Studio';
     }
     try { if (sessionStorage.getItem('wrkl_ro') === '1') applyReadOnlyUI(true); } catch {}
     fetch('/api/departments/status').then((r) => r.json()).then((st) => {
@@ -1200,7 +1447,15 @@
     }).catch(() => {});
   }
 
-  window.wrklUI = { openModal, openConfirm, openDrawer, openDetailDrawer, closeAll: closeAllOverlays, toast };
+  window.wrklStore = {
+    getProjectId: getActiveProjectId,
+    setProject,
+    subscribe: (fn) => { projectListeners.add(fn); return () => projectListeners.delete(fn); },
+    toggleWorkbench,
+    toggleGeekHud,
+    openDocArtboard,
+  };
+  window.wrklUI = { openModal, openConfirm, openDrawer, openDetailDrawer, openDocArtboard, closeAll: closeAllOverlays, toast };
   window.wrklSwitchView = switchView;
   window.wrklOpenDrawer = openActionDrawer;
   window.renderBrainView = renderBrainView;

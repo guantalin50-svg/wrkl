@@ -18,6 +18,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { extname, join, relative, resolve } from 'node:path';
 import { readRepoContracts } from './artifacts.mjs';
+import { renderDocArtboardHtml } from '../artboards/doc-artboard-runtime.mjs';
 import { getAzureEntraToken } from './live-provider.mjs';
 import { webSearch, webBrowse } from './web-search.mjs';
 
@@ -148,11 +149,11 @@ export const MODEL_PRESETS = {
 const VALID_MODELS = new Set(MODEL_CATALOG.map((m) => m.model));
 
 const MBB_RIGOR_RULES = [
-  'MBB CONSULTING RIGOR CONTRACT (NON-NEGOTIABLE):',
-  '1. PYRAMID PRINCIPLE (ANSWER FIRST): Lead with the governing conclusion, followed by 3-4 MECE supporting pillars backed by hard evidence.',
-  '2. ACTION TITLES ONLY: Every heading/slide title MUST state the concrete takeaway ("Consolidating 8 tabs into 3 entry doors cuts time-to-action by ~60%"), NEVER a generic label ("Dashboard Overview").',
-  '3. ZERO UNSUPPORTED CLAIMS: Cite exact URLs from web research, exact file paths from codebase inspection, or exact AI Brain IDs (dec-xxx / PRD-xxx). If data is missing, state "[Estimate — verify]" explicitly.',
-  '4. ANTI-SYCOPHANCY ("SO WHAT?"): Do NOT flatter the CEO. Explicitly challenge weak premises, hidden costs, or bloat, and propose sharper alternatives.',
+  'BUILDER-GRADE ENGINEERING & PRODUCT ADVISORY CONTRACT (NON-NEGOTIABLE):',
+  '1. WRITTEN FOR A SHIPPING TEAM, NEVER A BOARDROOM: Zero corporate filler, zero "synergy/holistic/unlock value/strategic imperative" fluff, zero McKinsey slide-deck clichés. Write like a Staff Product Engineer and Principal Architect handing a surgical decision brief to the builders who will ship it this week.',
+  '2. ANSWER FIRST + CONCRETE ARTIFACTS: Lead with a crisp 2-3 sentence engineering verdict, followed by structured Markdown tables, exact API/schema/file shapes, trade-off matrices, and measurable verification gates.',
+  '3. FILE-ANCHORED EVIDENCE ONLY: Cite exact repo file paths (e.g. `apps/api/src/foo.ts`) from Codebase Diligence, exact web URLs from live search, or exact Knowledge Brain IDs. Never invent file paths or numbers — mark unknowns `[Estimate — verify]`.',
+  '4. HONEST PUSHBACK: Never flatter. If the premise adds complexity, breaks an invariant, or has a 10x simpler path, say so plainly with evidence and propose the cleaner alternative.',
 ].join('\n');
 
 function safeReadJson(filePath, fallback) {
@@ -807,7 +808,7 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
       const framingRes = await callConsultantModel({
         provider: mpAssign.provider,
         model: mpAssign.model,
-        system: `You are the Managing Partner of an elite McKinsey/BCG/Bain-grade technology & product consultancy.\n${MBB_RIGOR_RULES}`,
+        system: `You are the Principal Advisory Lead (Staff Product + Principal Systems Architect) framing a concrete engineering & product investigation for a shipping team — never a corporate boardroom.\n${MBB_RIGOR_RULES}`,
         user: framingPrompt,
         maxTokens: 5000,
       });
@@ -917,7 +918,7 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
           const r = await callConsultantModel({
             provider: a.provider,
             model: a.model,
-            system: `You are a Strategy & Market Associate (McKinsey/Bain CDD caliber). Produce a deep, evidence-rich Competitor & Market Fact Base (<=850 words). Mine concrete numbers, pricing tiers, UX patterns, and positioning from the full primary-source browsed pages and cited URLs — NEVER settle for vague generalities.\n${MBB_RIGOR_RULES}`,
+            system: `You are a Market & Competitive Research Engineer. Produce a sharp, evidence-packed Competitive & Pattern Fact Base (<=850 words) for builders: exact pricing tiers, UX mechanics, architectural choices, and switching friction mined from the primary-source URLs read — zero marketing fluff.\n${MBB_RIGOR_RULES}`,
             user: JSON.stringify({ problem: eng.problem, scqa: framing.scqa, liveWebCitations: boundedCitations, primarySourcePagesRead: deepWebPages }),
             maxTokens: 8000,
           });
@@ -931,7 +932,7 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
           const r = await callConsultantModel({
             provider: a.provider,
             model: a.model,
-            system: `You are an External Consultant CPO (ex-Stripe / Linear / Apple). Deliver a sharp Product & Customer UX Critique (<=700 words) using Action Titles, progressive disclosure, entry/exit clarity, and concrete UX options.\n${MBB_RIGOR_RULES}`,
+            system: `You are a Staff Product Designer & UX Engineer (Linear / Stripe / Apple craft). Deliver a crisp Product & Interaction Critique (<=700 words): concrete entry/exit friction, exact screen/state changes, progressive disclosure, and edge cases — written for engineers and designers, not executives.\n${MBB_RIGOR_RULES}`,
             user: JSON.stringify({ problem: eng.problem, scqa: framing.scqa, mece: framing.meceBranches, productBible: (contracts.productBible?.excerpt || '').slice(0, 1200), designMd: (contracts.designSystem?.excerpt || '').slice(0, 1200), citations: boundedCitations.slice(0, 8), primarySourcePagesRead: deepWebPages.slice(0, 2) }),
             maxTokens: 7000,
           });
@@ -945,7 +946,7 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
           const r = await callConsultantModel({
             provider: a.provider,
             model: a.model,
-            system: `You are an External Consultant CTO performing strictly read-only Technical Due Diligence (<=700 words). Cite ONLY actual file paths from the Codebase Diligence input — never invent files. Give honest effort ranges, architectural bottlenecks, security/boundary risks, and a simpler technical path.\n${MBB_RIGOR_RULES}`,
+            system: `You are a Principal Systems Architect performing read-only Codebase Diligence (<=700 words). Cite ONLY actual file paths from the Codebase Diligence input — never invent files. Pinpoint root causes, bottlenecks, security/data invariants, exact files to touch, and honest engineering effort.\n${MBB_RIGOR_RULES}`,
             user: JSON.stringify({ problem: eng.problem, scqa: framing.scqa, codebaseDiligence: codeDiligence, brainMemory: brainSummary }),
             maxTokens: 7000,
           });
@@ -959,7 +960,7 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
           const r = await callConsultantModel({
             provider: a.provider,
             model: a.model,
-            system: `You are a Growth, Pricing & Unit Economics Analyst (Bain commercial diligence caliber). Deliver a sharp Quantitative Impact & Unit Economics Memo (<=650 words): COGS/margin impact, effort vs. ROI 80/20 prioritization, pricing/conversion levers, and clear assumptions grounded in the primary-source pricing pages read.\n${MBB_RIGOR_RULES}`,
+            system: `You are a Systems Economics & Pricing Analyst. Deliver a concrete Unit Economics & ROI Brief (<=650 words): token/API/infra COGS per user action, margin math, 80/20 effort-vs-impact table, and explicit assumptions grounded in the real pricing pages read.\n${MBB_RIGOR_RULES}`,
             user: JSON.stringify({ problem: eng.problem, scqa: framing.scqa, costDocs: codeDiligence.costDocs || [], citations: boundedCitations.slice(0, 8), primarySourcePagesRead: deepWebPages }),
             maxTokens: 6500,
           });
@@ -988,7 +989,7 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
         const rtRes = await callConsultantModel({
           provider: rtAssign.provider,
           model: rtAssign.model,
-          system: `You are the Independent Red-Team Partner running "The Bake" before a CEO SteerCo presentation. Be ruthless, constructive, and 100% anti-sycophantic (<=500 words). Flag: (1) any claim lacking citation/evidence, (2) where we must disagree with the CEO's initial premise, (3) 6-month AI Brain decision conflicts, (4) hidden execution risks or scope creep.\n${MBB_RIGOR_RULES}`,
+          system: `You are the Independent Red-Team Principal Engineer reviewing this brief before the team builds it. Be direct, technical, and 100% anti-sycophantic (<=500 words). Call out: (1) ungrounded claims or missing file citations, (2) where the initial premise creates needless complexity or wrong abstractions, (3) conflicts with prior Knowledge Brain decisions, (4) hidden failure modes, migration risks, or scope creep.\n${MBB_RIGOR_RULES}`,
           user: JSON.stringify({ problem: eng.problem, framing, workstreams, brainAudit, brainMemory: brainSummary }),
           maxTokens: 6000,
         });
@@ -1003,13 +1004,13 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
         provider: mpAssign.provider,
         model: mpAssign.model,
         system: [
-          'You are the Managing Partner delivering the final Board-Level Consulting Report to the CEO.',
-          'Write clean, executive Markdown structured STRICTLY with:',
-          '1. **Executive Summary (Answer First · SCQA)**',
-          '2. **Where We Push Back on the Initial Premise** (honest, respectful, evidence-backed)',
-          '3. **3 Concrete Strategic Options** (Option A: Pragmatic 80/20 · Option B: Bold Category Leader · Option C: Minimal / Defer) with a Markdown comparison table (Effort, Risk, Cost/ROI, Recommendation)',
-          '4. **Synthesized Fact Base** (Market Citations + Codebase Reality + Product/UX + Economics)',
-          '5. **30 / 60 / 90-Day Execution Roadmap** (ready for handoff ONLY if the CEO approves)',
+          'You are the Principal Advisory Lead writing the final Builder-Grade Technical & Product Advisory for the team that will actually implement it (NOT a corporate boardroom deck).',
+          'Write crisp, scannable publication Markdown structured STRICTLY with:',
+          '1. **Engineering Verdict (Answer First)** — 2-4 crisp sentences stating what to build, why, and what NOT to build.',
+          '2. **Where We Push Back on the Premise** — honest, file-anchored corrections to wrong assumptions or over-engineering.',
+          '3. **3 Concrete Build Options** (Option A: Pragmatic 80/20 Ship · Option B: Flagship Complete Build · Option C: Minimal / Defer) with a Markdown comparison table (`Option | Files Touched | Effort | Risk | Cost/ROI | Verdict`).',
+          '4. **File-Anchored Root-Cause & Evidence Map** — Markdown table linking observed issues to exact repo paths (`path/to/file`), real market citations, and UX/economics findings.',
+          '5. **Execution Plan & Verification Gates** — concrete wave breakdown, exact files to change, and objective E2E / test kill criteria.',
           MBB_RIGOR_RULES,
         ].join('\n'),
         user: JSON.stringify({ problem: eng.problem, framing, workstreams, redTeamCritique, citations }),
@@ -1141,10 +1142,62 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
     return { ok: true, engagement: eng };
   }
 
-  function listEngagements(projectId = null) {
-    const all = loadEngagements().slice().reverse();
+  function listEngagements(projectId = null, opts = {}) {
+    const includeGlobal = opts.includeGlobal !== false;
+    const all = loadEngagements().slice().reverse().map((e) => {
+      const rawPid = e.projectId || 'default';
+      const isGlobal = !rawPid || rawPid === 'default' || rawPid === 'all';
+      return { ...e, scope: isGlobal ? 'GLOBAL' : rawPid };
+    });
     if (!projectId || projectId === 'all') return all;
-    return all.filter((e) => (e.projectId || 'default') === projectId);
+    const scoped = all.filter((e) => (e.projectId || 'default') === projectId);
+    if (!includeGlobal) return scoped;
+    const globals = all.filter((e) => e.scope === 'GLOBAL');
+    return [...scoped, ...globals];
+  }
+
+  function getDocArtboardHtml(id, opts = {}) {
+    const eng = getEngagement(id);
+    if (!eng) return null;
+    const isGlobal = !eng.projectId || eng.projectId === 'default' || eng.projectId === 'all';
+    const citations = [
+      ...(eng.codeFilesInspected || []).map((p) => ({ label: p, kind: 'file' })),
+      ...(eng.citations || []).map((c) => ({ label: c.title || c.url, href: c.url, kind: 'url', note: c.snippet || '' })),
+    ];
+    const parts = [];
+    if (eng.boardMemoMarkdown) {
+      parts.push(eng.boardMemoMarkdown);
+    } else if (eng.framing?.scqa) {
+      parts.push(`## Problem Framing\n\n- **Situation:** ${eng.framing.scqa.situation || ''}\n- **Complication:** ${eng.framing.scqa.complication || ''}\n- **Hypothesis:** ${eng.framing.scqa.day1Hypothesis || ''}`);
+    }
+    if (eng.redTeamCritique?.content) {
+      parts.push(`\n---\n\n## Red-Team Critical Review\n\n> [!WARNING] Independent engineering critique before build\n\n${eng.redTeamCritique.content}`);
+    }
+    if (Array.isArray(eng.workstreams) && eng.workstreams.length) {
+      parts.push('\n---\n\n## Deep Diligence Workstreams\n');
+      for (const w of eng.workstreams) {
+        parts.push(`### ${w.name || w.id} (${w.modelUsed || ''})\n\n${w.content || ''}`);
+      }
+    }
+    return renderDocArtboardHtml({
+      id: `${eng.id} · v${eng.version || 1}`,
+      title: eng.title || eng.problem?.slice(0, 80) || eng.id,
+      subtitle: eng.problem || '',
+      kind: 'advisory',
+      badge: eng.status === 'ready' ? 'BUILDER ADVISORY · READY' : `BUILDER ADVISORY · ${String(eng.status || 'RUNNING').toUpperCase()}`,
+      scope: isGlobal ? 'GLOBAL' : eng.projectId,
+      author: eng.boardMemoModel || 'Principal Advisory Pod',
+      updatedAt: String(eng.updatedAt || eng.createdAt || '').slice(0, 10),
+      verdict: eng.framing?.scqa?.day1Hypothesis || '',
+      markdown: parts.join('\n\n') || '_Advisory is still running — refresh in a few seconds._',
+      citations,
+      meta: [
+        { label: 'Version', value: `v${eng.version || 1}` },
+        { label: 'Code Files', value: `${(eng.codeFilesInspected || []).length} audited` },
+        { label: 'Web Sources', value: `${(eng.citations || []).length} cited` },
+        { label: 'PDF Layout', value: 'A4 / Letter', tone: 'accent' },
+      ],
+    }, opts);
   }
 
   function getEngagement(id) {
@@ -1378,6 +1431,7 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
     listEngagements,
     getEngagement,
     getDeckHtml,
+    getDocArtboardHtml,
     deleteEngagement,
     promoteEngagement,
     askCaseFollowUp,

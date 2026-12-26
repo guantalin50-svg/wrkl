@@ -9,6 +9,7 @@ import { readRepoContracts, resolveArtifactsDir } from './artifacts.mjs';
 import { runCompetitorCapture } from './researcher.mjs';
 import { createDesignProvider, injectIconsIntoArtboardHtml } from './design-provider.mjs';
 import { renderArtboardCanvasHtml } from '../artboards/artboard-runtime.mjs';
+import { renderDocArtboardHtml } from '../artboards/doc-artboard-runtime.mjs';
 import { createLiveProvider } from './live-provider.mjs';
 import { runLoopBProductQa } from './product-qa.mjs';
 import { buildOrgGraph, readOrgFile } from './org-graph.mjs';
@@ -232,6 +233,55 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
         return true;
       }
 
+      // Stateless embeddable Docs Artboard renderer (for Workloom CRM / Wren & Studio!)
+      if (pathname === '/api/doc-artboards/render' && req.method === 'OPTIONS') {
+        res.writeHead(204, CAPTURE_CORS);
+        res.end();
+        return true;
+      }
+      if (req.method === 'POST' && pathname === '/api/doc-artboards/render') {
+        const body = await readJsonBody(req, 2 * 1024 * 1024);
+        const doc = body?.doc || body;
+        const html = renderDocArtboardHtml(doc, {
+          embed: Boolean(body?.embed),
+          pdfPreview: Boolean(body?.pdfPreview),
+          autoPrint: Boolean(body?.autoPrint),
+        });
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', ...CAPTURE_CORS });
+        res.end(html);
+        return true;
+      }
+
+      const artDocReaderMatch = pathname.match(/^\/api\/artifacts\/([A-Za-z0-9._-]+)\/doc$/);
+      if (req.method === 'GET' && artDocReaderMatch) {
+        try {
+          const out = mcpPlane.callTool('wl_artifact_get', { id: artDocReaderMatch[1] });
+          const art = out?.artifact || out;
+          if (!art) return sendJson(res, 404, { error: 'Artifact not found' });
+          const html = renderDocArtboardHtml({
+            id: art.id,
+            title: art.title || art.id,
+            subtitle: art.summary || '',
+            kind: art.kind || 'prd',
+            badge: String(art.kind || 'DOCUMENT').replace(/_/g, ' ').toUpperCase(),
+            scope: (!art.projectId || art.projectId === 'default' || art.projectId === 'all') ? 'GLOBAL' : art.projectId,
+            author: art.author || 'Workloom Studio',
+            updatedAt: String(art.updatedAt || art.createdAt || '').slice(0, 10),
+            markdown: art.markdown || art.content || art.summary || '_No markdown content recorded._',
+            citations: (art.sources || []).map((s) => (typeof s === 'string' ? { label: s } : { label: s.title || s.url || s.path, href: s.url || '' })),
+          }, {
+            embed: url.searchParams.get('embed') === '1',
+            pdfPreview: url.searchParams.get('pdf') === '1',
+            autoPrint: url.searchParams.get('print') === '1',
+          });
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', ...CAPTURE_CORS });
+          res.end(html);
+          return true;
+        } catch (err) {
+          return sendJson(res, 404, { error: err?.message || 'Artifact not found' });
+        }
+      }
+
       const artVendorMatch = pathname.match(/^\/vendor\/artboards\/([a-z0-9.-]+\.js)$/);
       if (req.method === 'GET' && artVendorMatch) {
         const f = resolveArtboardVendorFile(artVendorMatch[1]);
@@ -404,7 +454,8 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
       }
       if (req.method === 'GET' && pathname === '/api/consultancy/engagements') {
         const pid = url.searchParams.get('projectId') || null;
-        return sendJson(res, 200, { ok: true, engagements: consultancy.listEngagements(pid) });
+        const includeGlobal = url.searchParams.get('includeGlobal') !== '0';
+        return sendJson(res, 200, { ok: true, engagements: consultancy.listEngagements(pid, { includeGlobal }) });
       }
       if (req.method === 'POST' && pathname === '/api/consultancy/engagements') {
         const body = await readJsonBody(req, 524288);
@@ -424,6 +475,18 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
         const html = consultancy.getDeckHtml(engDeckMatch[1]);
         if (!html) return sendJson(res, 404, { error: 'Consulting deck not ready or not found' });
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(html);
+        return true;
+      }
+      const engDocMatch = pathname.match(/^\/api\/consultancy\/engagements\/([A-Za-z0-9._-]+)\/doc$/);
+      if (req.method === 'GET' && engDocMatch) {
+        const html = consultancy.getDocArtboardHtml(engDocMatch[1], {
+          embed: url.searchParams.get('embed') === '1',
+          pdfPreview: url.searchParams.get('pdf') === '1',
+          autoPrint: url.searchParams.get('print') === '1',
+        });
+        if (!html) return sendJson(res, 404, { error: 'Advisory document not found' });
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', ...CAPTURE_CORS });
         res.end(html);
         return true;
       }

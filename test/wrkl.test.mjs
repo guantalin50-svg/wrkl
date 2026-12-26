@@ -1183,6 +1183,37 @@ test('wrkl Capture v2: video Range 206, 90s Instant Replay, HAR 1.2 + GraphQL + 
       body: JSON.stringify({ artboardDoc: docGet.artboardDoc, embed: true }),
     }).then((r) => r.text());
     assert.match(embedHtml, /display:\s*none/);
+
+    // 11. wrkl Docs Artboard (Standalone embeddable for Wren/CRM + Studio) + Zero-FOUC v4 Shell
+    const wrenDocHtml = await fetch(`${srv.url}/api/doc-artboards/render`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        embed: true,
+        doc: {
+          id: 'DOC-WREN-1',
+          title: 'Wren Q1 Onboarding Plan',
+          kind: 'wren_doc',
+          verdict: 'Ship email warmup and calendar sync in Week 1.',
+          markdown: '## 1. Plan\n\nCheck `apps/api/src/server.ts:42` for routing.\n\n| Step | Owner |\n|---|---|\n| Warmup | Wren |',
+          citations: [{ label: 'apps/api/src/server.ts:42', kind: 'file' }],
+        },
+      }),
+    }).then((r) => r.text());
+    assert.match(wrenDocHtml, /Wren Q1 Onboarding Plan/);
+    assert.match(wrenDocHtml, /wrkl-doc:update/);
+    assert.match(wrenDocHtml, /@media print/);
+
+    const artDocHtml = await fetch(`${srv.url}/api/artifacts/${hcRes.artifact.id}/doc`).then((r) => r.text());
+    assert.match(artDocHtml, /Workloom Help Center Builder Preview/);
+    assert.match(artDocHtml, /da-btn-print/);
+
+    // Frame-0 Zero-FOUC v4 Studio Shell check (no legacy horizontal <nav class="tabs"> flash)
+    const indexHtml = await fetch(`${srv.url}/`).then((r) => r.text());
+    assert.ok(!indexHtml.includes('<nav class="tabs"'), 'Legacy horizontal tabs must not render on Frame 0');
+    assert.match(indexHtml, /id="v2-left-rail"/);
+    assert.match(indexHtml, /id="v4-workbench-drawer"/);
+    assert.match(indexHtml, /id="v4-doc-backdrop"/);
   } finally {
     await srv.close();
     fs.rmSync(tmp, { recursive: true, force: true });

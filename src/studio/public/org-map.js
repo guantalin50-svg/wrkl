@@ -104,13 +104,36 @@
             <h3 style="margin:3px 0 3px;font-size:16.5px;letter-spacing:-0.015em">${esc(res.title)}</h3>
             <div class="muted" style="font-size:12px">${esc(res.subtitle || '')}${res.path ? ` · <code class="v2-doc-code">${esc(res.path)}</code>` : ''}</div>
           </div>
-          ${actionBar}
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+            <button class="btn-secondary" id="org-open-doc-ab" type="button" style="padding:5px 11px;font-size:12px">Docs &amp; PDF Artboard</button>
+            ${actionBar}
+          </div>
         </div>
         ${thoughtBlock}
         ${previewBlock}
         ${mediaBlock}
         <div style="max-height:560px;overflow:auto;padding-right:6px">${contentHtml}</div>
       `;
+
+      document.getElementById('org-open-doc-ab')?.addEventListener('click', () => {
+        window.wrklUI?.openDocArtboard({
+          title: res.title || res.path || 'Workspace Document',
+          doc: {
+            id: res.artifactId || res.path || 'WORKSPACE-DOC',
+            title: res.title || res.path || 'Workspace Document',
+            subtitle: res.subtitle || res.path || '',
+            kind: 'knowledge',
+            badge: String(res.kind || 'DOCUMENT').toUpperCase(),
+            scope: 'GLOBAL',
+            author: cleanAreaName(res.dept) || 'Workloom Workspace',
+            markdown: res.content || '',
+            citations: [
+              ...(res.path ? [{ label: res.path, kind: 'file' }] : []),
+              ...(res.citations || []).map((c) => ({ label: c.source || c.url, href: c.url || '' })),
+            ],
+          },
+        });
+      });
 
       document.getElementById('org-ab-desk')?.addEventListener('click', () => { abViewport = 'desktop'; const f = document.getElementById('org-ab-iframe'); if (f) f.style.width = '100%'; });
       document.getElementById('org-ab-mob')?.addEventListener('click', () => { abViewport = 'mobile'; const f = document.getElementById('org-ab-iframe'); if (f) f.style.width = '390px'; });

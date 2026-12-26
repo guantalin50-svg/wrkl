@@ -228,7 +228,7 @@
     bindConsultTopBar(root);
 
     const pid = activeProjectId();
-    const pq = pid ? `?projectId=${encodeURIComponent(pid)}` : '';
+    const pq = pid ? `?projectId=${encodeURIComponent(pid)}&includeGlobal=1` : '?includeGlobal=1';
     const [roster, engData] = await Promise.all([
       fetch('/api/consultancy/roster').then((r) => r.json()).catch(() => ({ personas: [], catalog: [], presets: [] })),
       fetch(`/api/consultancy/engagements${pq}`).then((r) => r.json()).catch(() => ({ engagements: [] })),
@@ -386,11 +386,15 @@
             const active = selectedCase?.id === e.id;
             const st = e.promotedTo ? 'Promoted' : e.status === 'approved' ? 'Approved' : e.status;
             const tone = ['completed', 'approved', 'Promoted'].includes(st) ? 'is-good' : st === 'failed' ? 'is-bad' : 'is-warn';
+            const isGlobal = e.scope === 'GLOBAL' || !e.projectId || e.projectId === 'default' || e.projectId === 'all';
             return `
               <button class="v2-list-row v2-case-item ${active ? 'active' : ''}" data-cid="${esc(e.id)}" type="button" style="flex-direction:column;align-items:stretch;gap:4px;padding:12px 14px;background:${active ? 'var(--v2-soft)' : 'var(--v2-surface)'};border-left:2px solid ${active ? 'var(--v2-accent)' : 'transparent'}">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
                   <span class="mono" style="font-size:11px;color:var(--v2-accent-ink)">${esc(e.id)} · v${e.version || 1}</span>
-                  <span class="v2-status-pill ${tone}"><i class="v2-dot"></i>${esc(st)}</span>
+                  <div style="display:flex;align-items:center;gap:5px">
+                    <span class="v4-scope-tag ${isGlobal ? 'is-global' : 'is-proj'}">${isGlobal ? 'GLOBAL' : esc(e.projectId)}</span>
+                    <span class="v2-status-pill ${tone}"><i class="v2-dot"></i>${esc(st)}</span>
+                  </div>
                 </div>
                 <div style="font-size:13px;font-weight:600;color:var(--v2-ink);line-height:1.38">${esc(e.title)}</div>
                 <div class="muted" style="font-size:11.5px">${(e.workstreams || []).length} sections · ${(e.citations || []).length} citations · ${(e.codeFilesInspected || []).length} files</div>
@@ -408,7 +412,7 @@
       if (myGen !== pollGeneration) return;
       if (!document.getElementById('case-detail-pane')) { stopPolling(); return; }
       const pid = activeProjectId();
-      const pq = pid ? `?projectId=${encodeURIComponent(pid)}` : '';
+      const pq = pid ? `?projectId=${encodeURIComponent(pid)}&includeGlobal=1` : '?includeGlobal=1';
       const fresh = await fetch(`/api/consultancy/engagements${pq}`).then((r) => r.json()).catch(() => null);
       if (myGen !== pollGeneration) return;
       if (fresh?.engagements) {
@@ -578,9 +582,9 @@
           </div>
           <div style="display:flex;gap:7px;flex-wrap:wrap">
             ${c.boardMemoMarkdown ? '<button class="btn-secondary" id="case-copy-btn" type="button">Copy Markdown</button>' : ''}
-            ${c.status !== 'approved' && c.boardMemoMarkdown ? '<button class="btn-secondary" id="case-approve-btn" type="button" style="color:var(--v2-good) !important">Approve Report</button>' : ''}
-            ${c.boardMemoMarkdown ? `<a href="/api/consultancy/engagements/${encodeURIComponent(c.id)}/pdf" target="_blank" rel="noopener" class="btn-secondary" style="text-decoration:none">Board PDF ↗</a>` : ''}
-            ${c.deckUrl ? '<button class="btn-primary" id="case-deck-modal-btn" type="button">Open Slide Deck</button>' : ''}
+            ${c.status !== 'approved' && c.boardMemoMarkdown ? '<button class="btn-secondary" id="case-approve-btn" type="button" style="color:var(--v2-good) !important">Approve Advisory</button>' : ''}
+            ${c.boardMemoMarkdown ? '<button class="btn-primary" id="case-doc-artboard-btn" type="button">Docs &amp; PDF Artboard</button>' : ''}
+            ${c.deckUrl ? '<button class="btn-secondary" id="case-deck-modal-btn" type="button">Slide Deck</button>' : ''}
           </div>
         </div>
 
@@ -718,11 +722,18 @@
     }
 
     if (!c.boardMemoMarkdown) {
-      return '<div class="muted" style="padding:18px">Lead Synthesis is compiling the Executive Summary — updates automatically as each stage completes…</div>';
+      return '<div class="muted" style="padding:18px">Principal Advisory Lead is compiling the Builder Advisory — updates automatically as each stage completes…</div>';
     }
+    const docUrl = `/api/consultancy/engagements/${encodeURIComponent(c.id)}/doc?embed=1&v=${c.version || 1}`;
     return `
-      <div class="muted" style="font-size:12px;margin-bottom:14px">Compiled by <strong>Lead Synthesis</strong> · <span class="mono">${esc(c.boardMemoModel || '')}</span></div>
-      ${renderExecutiveDoc(c.boardMemoMarkdown)}
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap">
+        <div class="muted" style="font-size:12px">Compiled by <strong>Builder Advisory Pod</strong> · <span class="mono">${esc(c.boardMemoModel || '')}</span></div>
+        <div style="display:flex;gap:6px">
+          <a href="/api/consultancy/engagements/${encodeURIComponent(c.id)}/doc" target="_blank" rel="noopener" class="btn-secondary" style="text-decoration:none;font-size:11.5px;padding:4px 9px">Open Full Tab ↗</a>
+          <a href="/api/consultancy/engagements/${encodeURIComponent(c.id)}/doc?print=1" target="_blank" rel="noopener" class="btn-secondary" style="text-decoration:none;font-size:11.5px;padding:4px 9px">Print / PDF</a>
+        </div>
+      </div>
+      <iframe src="${esc(docUrl)}" style="width:100%;height:680px;border:1px solid var(--v2-line);border-radius:12px;background:var(--v2-bg)" title="Builder Advisory Docs Artboard"></iframe>
     `;
   }
 
@@ -736,6 +747,13 @@
           bindCaseDetailHandlers(container, c, personas);
         }
       };
+    });
+
+    document.getElementById('case-doc-artboard-btn')?.addEventListener('click', () => {
+      window.wrklUI?.openDocArtboard({
+        url: `/api/consultancy/engagements/${encodeURIComponent(c.id)}/doc`,
+        title: `${c.id} · ${c.title}`,
+      });
     });
 
     document.getElementById('case-deck-modal-btn')?.addEventListener('click', () => {

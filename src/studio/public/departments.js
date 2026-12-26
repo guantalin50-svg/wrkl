@@ -89,10 +89,12 @@
       : `<pre class="v2-doc-pre">${esc(bodyMarkdown)}</pre>`;
 
     const isRo = Boolean(window.WRKL_READ_ONLY);
+    const docBtnHtml = `<button class="btn-secondary" id="drw-art-doc-ab" type="button">Docs &amp; PDF Artboard</button>`;
     const footerHtml = !isRo ? `
+      ${docBtnHtml}
       ${a.status !== 'approved' ? '<button class="btn-primary" id="drw-art-approve" type="button">Approve</button>' : '<span class="v2-status-pill is-good"><i class="v2-dot"></i>Approved</span>'}
       <button class="btn-secondary" id="drw-art-revise" type="button">Request Changes</button>
-    ` : (previewUrl ? `<a class="btn-primary" href="${esc(previewUrl)}" target="_blank" rel="noopener" style="text-decoration:none">Open Full Preview ↗</a>` : '');
+    ` : `${docBtnHtml}${previewUrl ? `<a class="btn-primary" href="${esc(previewUrl)}" target="_blank" rel="noopener" style="text-decoration:none">Open Full Preview ↗</a>` : ''}`;
 
     window.wrklUI?.openDetailDrawer({
       eyebrow: `${KIND_LABELS[a.kind] || a.kind} · ${a.id} · v${a.version || 1}`,
@@ -102,6 +104,13 @@
       footerHtml,
       wide: true,
       onMount: (_el, close) => {
+        document.getElementById('drw-art-doc-ab')?.addEventListener('click', () => {
+          close();
+          window.wrklUI?.openDocArtboard({
+            url: `/api/artifacts/${encodeURIComponent(a.id)}/doc`,
+            title: `${a.id} · ${a.title}`,
+          });
+        });
         document.getElementById('drw-vp-desk')?.addEventListener('click', () => { const f = document.getElementById('drw-ab-iframe'); if (f) f.style.width = '100%'; });
         document.getElementById('drw-vp-mob')?.addEventListener('click', () => { const f = document.getElementById('drw-ab-iframe'); if (f) f.style.width = '390px'; });
         document.getElementById('drw-art-approve')?.addEventListener('click', async () => {

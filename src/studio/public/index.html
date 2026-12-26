@@ -3,190 +3,347 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#F5F5F7" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#111217" media="(prefers-color-scheme: dark)" />
   <title>Workloom Studio · wrkl</title>
   <link rel="icon" type="image/svg+xml" href="/brand/workloom-mark-color.svg" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="stylesheet" href="/styles.css?v=3.5" />
-  <link rel="stylesheet" href="/obsidian.css?v=3.5" />
-  <link rel="stylesheet" href="/console-v2.css?v=3.5" />
-  <script defer src="/formatters.js?v=3.5"></script>
-  <script defer src="/app.js?v=3.5"></script>
-  <script defer src="/mission-control.js?v=3.5"></script>
-  <script defer src="/inbox.js?v=3.5"></script>
-  <script defer src="/departments.js?v=3.5"></script>
-  <script defer src="/live-room.js?v=3.5"></script>
-  <script defer src="/consultancy.js?v=3.5"></script>
-  <script defer src="/org-map.js?v=3.5"></script>
-  <script defer src="/captures.js?v=3.5"></script>
-  <script defer src="/console-v2.js?v=3.5"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script>
+    /* Frame-0 Zero-FOUC Boot: apply theme, read-only state & active view BEFORE first paint */
+    (function () {
+      try {
+        var t = localStorage.getItem('wrkl_theme') || 'light';
+        document.documentElement.dataset.theme = t;
+        var p = localStorage.getItem('wl-user-project-filter') || 'all';
+        window.__activeProjectId = p === 'default' ? 'all' : p;
+        if (sessionStorage.getItem('wrkl_ro') === '1') {
+          document.documentElement.classList.add('wrkl-ro-boot');
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <style>
+    /* Critical Frame-0 Layout Lock — prevents ANY legacy topbar or unstyled flash on Shift-Refresh */
+    html, body { margin: 0; padding: 0; background: #F5F5F7; color: #16181F; font-family: 'Archivo', -apple-system, BlinkMacSystemFont, sans-serif; }
+    html[data-theme="dark"], html[data-theme="dark"] body { background: #111217; color: #F2F3F7; }
+    html.wrkl-ro-boot .v2-write-only { display: none !important; }
+    .v2-shell { display: flex; min-height: 100vh; }
+    .v2-left-rail { width: 242px; flex-shrink: 0; background: #ECECEF; min-height: 100vh; }
+    html[data-theme="dark"] .v2-left-rail { background: #15171E; }
+    .v4-main-col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+    .view { display: none; }
+    .view.active { display: block; }
+  </style>
+  <link rel="stylesheet" href="/styles.css?v=4.0" />
+  <link rel="stylesheet" href="/obsidian.css?v=4.0" />
+  <link rel="stylesheet" href="/console-v2.css?v=4.0" />
+  <script defer src="/formatters.js?v=4.0"></script>
+  <script defer src="/app.js?v=4.0"></script>
+  <script defer src="/mission-control.js?v=4.0"></script>
+  <script defer src="/inbox.js?v=4.0"></script>
+  <script defer src="/departments.js?v=4.0"></script>
+  <script defer src="/live-room.js?v=4.0"></script>
+  <script defer src="/consultancy.js?v=4.0"></script>
+  <script defer src="/org-map.js?v=4.0"></script>
+  <script defer src="/captures.js?v=4.0"></script>
+  <script defer src="/console-v2.js?v=4.0"></script>
 </head>
-<body>
-  <header class="topbar">
-    <div class="brand">
-      <span class="wl-mark-wrap" aria-hidden="true"><img src="/brand/workloom-mark-color.svg" alt="Workloom" width="24" height="24" class="wl-mark-svg" /></span>
-      <div>
-        <div class="brand-name">Workloom Studio</div>
-        <div class="brand-sub" id="pulse-sub">Connecting…</div>
-      </div>
-    </div>
-
-    <nav class="tabs" aria-label="Primary">
-      <button class="tab active" data-view="home">Overview</button>
-      <button class="tab" data-view="live">Reports &amp; Audits</button>
-      <button class="tab" data-view="departments">Product Planning</button>
-      <button class="tab" data-view="briefing">Engineering</button>
-      <button class="tab" data-view="inbox">Messages <span id="inbox-tab-badge" class="mc-unread-badge" style="display:none;margin-left:4px"></span></button>
-      <button class="tab" data-view="stories">Queue &amp; Runners</button>
-      <button class="tab" data-view="brain">Knowledge</button>
-      <button class="tab" data-view="org">Documents</button>
-      <button class="tab" data-view="health">System</button>
-    </nav>
-
-    <div class="top-actions">
-      <select id="project-select" class="select-pill" aria-label="Active Workspace">
-        <option value="all">All Projects</option>
-      </select>
-      <button id="new-project-btn" class="btn-secondary" type="button" style="padding:6px 10px;font-size:12px" title="Create isolated project workspace">+ Project</button>
-      <button id="theme-btn" class="icon-btn" type="button" aria-label="Toggle theme">◐</button>
-    </div>
-  </header>
-
-  <main class="stage">
-    <!-- OVERVIEW -->
-    <section id="view-home" class="view active">
-      <div class="mc-stack"><div id="home-root"></div></div>
-    </section>
-
-    <!-- REPORTS & AUDITS (also hosts Live Sessions when interactive) -->
-    <section id="view-live" class="view">
-      <div class="mc-stack"><div id="live-root"></div></div>
-    </section>
-
-    <!-- PRODUCT PLANNING -->
-    <section id="view-departments" class="view">
-      <div class="mc-stack"><div id="departments-root"></div></div>
-    </section>
-
-    <!-- VISUAL QA & CAPTURES -->
-    <section id="view-captures" class="view">
-      <div class="mc-stack"><div id="captures-root"></div></div>
-    </section>
-
-    <!-- ENGINEERING OVERVIEW -->
-    <section id="view-briefing" class="view">
-      <div class="mc-stack">
-        <div id="mc-pulse"></div>
-        <div id="mc-charter"></div>
-        <div id="mc-flow"></div>
-        <div id="mc-stuck"></div>
-        <div id="mc-team"></div>
-        <div id="mc-timeline-mail"></div>
-        <div id="mc-stories"></div>
-      </div>
-    </section>
-
-    <!-- ENGINEERING MESSAGES -->
-    <section id="view-inbox" class="view">
-      <div class="mc-stack">
-        <div id="inbox-root"></div>
-      </div>
-    </section>
-
-    <!-- ENGINEERING QUEUE & RUNNERS -->
-    <section id="view-stories" class="view">
-      <div id="needs-you" class="attention-bar"></div>
-      <div class="section-head" style="margin-bottom:12px">
-        <div>
-          <h2>Runner Auto-Pickup</h2>
-          <span id="workers-meta" class="muted">Turn runners on to automatically review and execute queued tasks.</span>
+<body class="v2-console v4-hybrid">
+  <div class="v2-shell" id="v4-shell">
+    <!-- Native Frame-0 Workloom UI Kit v2 Left Rail (Terracotta Woven Edge) -->
+    <aside id="v2-left-rail" class="v2-left-rail" aria-label="Workspace navigation">
+      <div class="v4-rail-top">
+        <div class="v2-rail-brand">
+          <span class="v4-brand-w">W</span>
+          <span class="v4-brand-word">wrkl</span>
+          <span class="v4-ver-pill">v4.0</span>
+          <button id="v4-geek-toggle" class="v4-rail-icon-btn" type="button" title="Toggle Geek Telemetry HUD (Alt+G)">
+            <svg class="v2-ico" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/></svg>
+          </button>
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap" class="v2-write-only">
-          <button id="workers-start-all" class="btn-primary" type="button">Turn All On</button>
-          <button id="workers-stop-all" class="btn-secondary" type="button">Turn All Off</button>
-        </div>
-      </div>
-      <div id="workers-list" class="card-grid" style="margin-bottom:16px"></div>
-      <div id="worker-log-drawer" class="v2-log-panel" style="display:none;margin-bottom:22px">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px">
-          <strong id="worker-log-title" style="font-size:13px">Runner Log</strong>
-          <div style="display:flex;gap:6px">
-            <button id="worker-log-refresh" class="btn-secondary" type="button" style="padding:4px 10px;font-size:12px">Refresh</button>
-            <button id="worker-log-close" class="btn-secondary" type="button" style="padding:4px 10px;font-size:12px">Close</button>
+
+        <!-- 0ms Instant Workspace Scope Card -->
+        <div class="v4-scope-card" id="v2-rail-ws-slot">
+          <div class="v4-scope-head">
+            <span>WORKSPACE SCOPE</span>
+            <span class="v4-scope-ms" id="v4-scope-ms">0ms</span>
           </div>
+          <div id="v4-project-pills" class="v4-project-pills">
+            <button type="button" class="v4-proj-pill active" data-proj="all"><span>All Projects</span></button>
+          </div>
+          <select id="project-select" class="v4-hidden-select" aria-label="Active Workspace">
+            <option value="all">All Projects</option>
+          </select>
+          <button id="new-project-btn" class="btn-secondary v2-write-only v4-add-proj" type="button">+ New Project</button>
         </div>
-        <pre id="worker-log-body" class="mono" style="margin:0;max-height:280px;overflow:auto;font-size:11.5px;line-height:1.5;white-space:pre-wrap;word-break:break-word"></pre>
+
+        <div class="v2-rail-group">Workspace</div>
+        <button class="v2-nav-btn active" data-view="home" type="button">
+          <svg class="v2-ico" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          <span>Overview</span><span class="v4-chord">g o</span>
+        </button>
+        <button class="v2-nav-btn" data-view="live" type="button">
+          <svg class="v2-ico" viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+          <span>Builder Advisories</span><span class="v2-nav-pill" id="nav-badge-reports">·</span>
+        </button>
+        <button class="v2-nav-btn" data-view="departments" type="button">
+          <svg class="v2-ico" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+          <span>Specs &amp; Artboards</span><span class="v2-nav-pill" id="nav-badge-specs">·</span>
+        </button>
+        <button class="v2-nav-btn" data-view="captures" type="button">
+          <svg class="v2-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><line x1="12" y1="3" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="21"/><line x1="3" y1="12" x2="6" y2="12"/><line x1="18" y1="12" x2="21" y2="12"/></svg>
+          <span>Visual Captures</span><span class="v2-nav-pill" id="nav-badge-captures">0</span>
+        </button>
+        <button class="v2-nav-btn" data-view="briefing" type="button">
+          <svg class="v2-ico" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+          <span>Runners &amp; Queue</span><span id="inbox-tab-badge" class="v2-nav-pill" style="display:none"></span>
+        </button>
+        <button class="v2-nav-btn" data-view="brain" type="button">
+          <svg class="v2-ico" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" y1="9" x2="6" y2="21"/></svg>
+          <span>Knowledge &amp; Docs</span><span class="v4-chord">g k</span>
+        </button>
+        <button class="v2-nav-btn" data-view="health" type="button">
+          <svg class="v2-ico" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          <span>System</span><span class="v4-chord">g s</span>
+        </button>
       </div>
 
-      <div id="refinery-bar" class="mini-card" style="margin-bottom:20px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
-        <div>
-          <strong style="font-size:13.5px">Integration Merge Queue</strong>
-          <span id="refinery-meta" class="muted" style="font-size:12px;margin-left:8px">Loading…</span>
-          <div id="refinery-msg" class="muted" style="font-size:12px;margin-top:3px"></div>
+      <!-- Compact Hardware Telemetry Pod -->
+      <div class="v4-rail-pod" id="v4-rail-pod" title="Click to open Live Stream & REPL (`)">
+        <div class="v4-pod-row">
+          <span class="v4-pod-live"><i class="v4-pulse-dot"></i>FOUNDRY LIVE</span>
+          <span id="v4-pod-split" class="v4-pod-dim">3 Sol · 5 Astra</span>
         </div>
-        <button id="refinery-run-btn" class="btn-secondary v2-write-only" type="button" style="padding:6px 12px;font-size:12px">Run Merge Pass</button>
-      </div>
-
-      <div class="section-head" style="margin-bottom:10px">
-        <h2>Task Queue</h2>
-        <span id="mcp-tasks-meta" class="muted"></span>
-      </div>
-      <div id="mcp-filter-bar" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px"></div>
-      <div id="mcp-tasks-list" class="beads-grid" style="margin-bottom:24px"></div>
-
-      <div class="section-head" style="margin-bottom:10px">
-        <h2>Activity &amp; Review Feed</h2>
-        <span id="mcp-mail-meta" class="muted">Review notes, blockers, and integration status updates.</span>
-      </div>
-      <div id="mcp-mail-list" style="display:flex;flex-direction:column;gap:8px;margin-bottom:28px"></div>
-
-      <div class="section-head">
-        <h2>Feature Stories</h2>
-        <span id="stories-meta" class="muted"></span>
-      </div>
-      <div id="stories-list" class="card-grid"></div>
-    </section>
-
-    <!-- KNOWLEDGE: ACTIVE DECISIONS & INDEX -->
-    <section class="view" id="view-brain" data-view-panel="brain">
-      <div class="mc-stack"><div id="brain-root"></div></div>
-    </section>
-
-    <!-- KNOWLEDGE: WORKSPACE MAP & DOCUMENTS -->
-    <section class="view" id="view-org" data-view-panel="org">
-      <div class="mc-stack"><div id="org-root"></div></div>
-    </section>
-
-    <!-- SYSTEM & CAPACITY -->
-    <section id="view-health" class="view">
-      <div class="v2-page-head" style="margin-bottom:18px">
-        <div>
-          <div class="eyebrow">System</div>
-          <h1>Capacity &amp; Portability</h1>
-          <p class="v2-lead">Runtime health, backup snapshots, and provider quota usage across your workspace.</p>
+        <div class="v4-spark" id="v4-pod-spark" aria-hidden="true">
+          <span style="height:36%"></span><span style="height:58%"></span><span style="height:44%"></span>
+          <span style="height:78%"></span><span style="height:92%"></span><span style="height:64%"></span>
+          <span style="height:84%"></span><span style="height:52%"></span><span style="height:94%"></span>
+          <span style="height:70%"></span><span style="height:62%"></span><span style="height:86%"></span>
         </div>
-      </div>
-      <div class="health-grid">
-        <div class="panel">
-          <span class="eyebrow">Portability</span>
-          <h2>Backup &amp; Snapshots</h2>
-          <div id="backup-card" class="backup-box"></div>
-        </div>
-        <div class="panel">
-          <span class="eyebrow">Capacity</span>
-          <h2>Providers &amp; Quotas</h2>
-          <div id="usage-list" class="usage-list"></div>
+        <div class="v4-pod-foot">
+          <span id="v2-rail-mode-label" class="v4-pod-dim">wrkl Studio</span>
+          <span id="v4-pod-spend" class="v4-pod-spend">Live</span>
         </div>
       </div>
-    </section>
-  </main>
+    </aside>
+
+    <!-- Main Column: Native v4 Top Bar + Geek HUD + Views -->
+    <div class="v4-main-col">
+      <header class="topbar v4-topbar" id="v4-topbar">
+        <div class="v2-topbar-crumb">
+          <button type="button" class="v2-mobile-menu-btn" id="v4-mobile-menu-btn" aria-label="Menu">
+            <svg class="v2-ico" viewBox="0 0 24 24"><line x1="3" y1="7" x2="21" y2="7"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="17" x2="21" y2="17"/></svg>
+          </button>
+          <span class="mono muted" style="font-size:12px">wrkl</span>
+          <span class="muted">/</span>
+          <span id="v2-crumb-proj" class="mono" style="font-size:12px;color:var(--v2-accent);font-weight:600">all</span>
+          <span class="muted">/</span>
+          <strong id="v2-crumb-current" style="font-weight:600;font-size:12.5px">Overview</strong>
+          <span id="pulse-sub" class="sr-only">Connected</span>
+        </div>
+
+        <!-- Signature Workloom Floating Dark Status Capsule (1-click opens Direction 2 Live Workbench!) -->
+        <div class="v4-capsule" id="v4-capsule">
+          <span class="v4-pulse-dot" id="v4-cap-dot"></span>
+          <span id="v4-cap-text">Fleet ready · 0ms reactive sync</span>
+          <button type="button" class="v4-cap-btn" id="v4-workbench-btn" title="Open Live Stream & REPL (`)">Live Stream</button>
+        </div>
+
+        <div class="top-actions">
+          <button class="v2-cmd-trigger" id="v4-cmd-trigger" type="button">
+            <svg class="v2-ico" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>
+            <span>Search</span>
+            <span class="v2-kbd">⌘K</span>
+          </button>
+          <button id="v2-create-btn" class="btn-primary v2-write-only" type="button">+ New</button>
+          <button id="v4-chords-btn" class="icon-btn" type="button" title="Keyboard shortcuts (?)">?</button>
+          <button id="theme-btn" class="icon-btn" type="button" aria-label="Toggle theme">◐</button>
+        </div>
+      </header>
+
+      <!-- Geek Telemetry Easter Egg Strip (toggled via Alt+G, :geek, or rail CPU icon) -->
+      <div class="v4-geek-hud" id="v4-geek-hud" style="display:none">
+        <span id="v4-geek-stats">EASTER EGG · SHELL_FOUC=0ms · STORE_SYNC=0.4ms · ARTBOARDS=DESIGN+DOCS · MCP=LIVE</span>
+        <span class="v4-geek-hints">chords: g+o / g+a / g+p / g+e / g+k · ` workbench · ⌘K search</span>
+      </div>
+
+      <main class="stage">
+        <!-- OVERVIEW (1 + 2 Hybrid) -->
+        <section id="view-home" class="view active">
+          <div class="mc-stack"><div id="home-root"></div></div>
+        </section>
+
+        <!-- BUILDER ADVISORIES (Reports & Audits) -->
+        <section id="view-live" class="view">
+          <div class="mc-stack"><div id="live-root"></div></div>
+        </section>
+
+        <!-- SPECS & ARTBOARDS (Product Planning) -->
+        <section id="view-departments" class="view">
+          <div class="mc-stack"><div id="departments-root"></div></div>
+        </section>
+
+        <!-- VISUAL CAPTURES & QA -->
+        <section id="view-captures" class="view">
+          <div class="mc-stack"><div id="captures-root"></div></div>
+        </section>
+
+        <!-- ENGINEERING OVERVIEW -->
+        <section id="view-briefing" class="view">
+          <div class="mc-stack">
+            <div id="mc-pulse"></div>
+            <div id="mc-charter"></div>
+            <div id="mc-flow"></div>
+            <div id="mc-stuck"></div>
+            <div id="mc-team"></div>
+            <div id="mc-timeline-mail"></div>
+            <div id="mc-stories"></div>
+          </div>
+        </section>
+
+        <!-- ENGINEERING MESSAGES -->
+        <section id="view-inbox" class="view">
+          <div class="mc-stack">
+            <div id="inbox-root"></div>
+          </div>
+        </section>
+
+        <!-- ENGINEERING QUEUE & RUNNERS -->
+        <section id="view-stories" class="view">
+          <div id="needs-you" class="attention-bar"></div>
+          <div class="section-head" style="margin-bottom:12px">
+            <div>
+              <h2>Runner Auto-Pickup</h2>
+              <span id="workers-meta" class="muted">Turn runners on to automatically review and execute queued tasks.</span>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap" class="v2-write-only">
+              <button id="workers-start-all" class="btn-primary" type="button">Turn All On</button>
+              <button id="workers-stop-all" class="btn-secondary" type="button">Turn All Off</button>
+            </div>
+          </div>
+          <div id="workers-list" class="card-grid" style="margin-bottom:16px"></div>
+          <div id="worker-log-drawer" class="v2-log-panel" style="display:none;margin-bottom:22px">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px">
+              <strong id="worker-log-title" style="font-size:13px">Runner Log</strong>
+              <div style="display:flex;gap:6px">
+                <button id="worker-log-refresh" class="btn-secondary" type="button" style="padding:4px 10px;font-size:12px">Refresh</button>
+                <button id="worker-log-close" class="btn-secondary" type="button" style="padding:4px 10px;font-size:12px">Close</button>
+              </div>
+            </div>
+            <pre id="worker-log-body" class="mono" style="margin:0;max-height:280px;overflow:auto;font-size:11.5px;line-height:1.5;white-space:pre-wrap;word-break:break-word"></pre>
+          </div>
+
+          <div id="refinery-bar" class="mini-card" style="margin-bottom:20px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+            <div>
+              <strong style="font-size:13.5px">Integration Merge Queue</strong>
+              <span id="refinery-meta" class="muted" style="font-size:12px;margin-left:8px">Loading…</span>
+              <div id="refinery-msg" class="muted" style="font-size:12px;margin-top:3px"></div>
+            </div>
+            <button id="refinery-run-btn" class="btn-secondary v2-write-only" type="button" style="padding:6px 12px;font-size:12px">Run Merge Pass</button>
+          </div>
+
+          <div class="section-head" style="margin-bottom:10px">
+            <h2>Task Queue</h2>
+            <span id="mcp-tasks-meta" class="muted"></span>
+          </div>
+          <div id="mcp-filter-bar" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px"></div>
+          <div id="mcp-tasks-list" class="beads-grid" style="margin-bottom:24px"></div>
+
+          <div class="section-head" style="margin-bottom:10px">
+            <h2>Activity &amp; Review Feed</h2>
+            <span id="mcp-mail-meta" class="muted">Review notes, blockers, and integration status updates.</span>
+          </div>
+          <div id="mcp-mail-list" style="display:flex;flex-direction:column;gap:8px;margin-bottom:28px"></div>
+
+          <div class="section-head">
+            <h2>Feature Stories</h2>
+            <span id="stories-meta" class="muted"></span>
+          </div>
+          <div id="stories-list" class="card-grid"></div>
+        </section>
+
+        <!-- KNOWLEDGE: ACTIVE DECISIONS & INDEX -->
+        <section class="view" id="view-brain" data-view-panel="brain">
+          <div class="mc-stack"><div id="brain-root"></div></div>
+        </section>
+
+        <!-- KNOWLEDGE: WORKSPACE MAP & DOCUMENTS -->
+        <section class="view" id="view-org" data-view-panel="org">
+          <div class="mc-stack"><div id="org-root"></div></div>
+        </section>
+
+        <!-- SYSTEM & CAPACITY -->
+        <section id="view-health" class="view">
+          <div class="v2-page-head" style="margin-bottom:18px">
+            <div>
+              <div class="eyebrow">System</div>
+              <h1>Capacity &amp; Portability</h1>
+              <p class="v2-lead">Runtime health, backup snapshots, and provider quota usage across your workspace.</p>
+            </div>
+          </div>
+          <div class="health-grid">
+            <div class="panel">
+              <span class="eyebrow">Portability</span>
+              <h2>Backup &amp; Snapshots</h2>
+              <div id="backup-card" class="backup-box"></div>
+            </div>
+            <div class="panel">
+              <span class="eyebrow">Capacity</span>
+              <h2>Providers &amp; Quotas</h2>
+              <div id="usage-list" class="usage-list"></div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- Direction 2 Dockable Dark Live Stream & Interactive REPL Workbench Drawer (Toggle via ` or top capsule) -->
+    <aside id="v4-workbench-drawer" class="v4-workbench" aria-label="Live Stream and REPL Workbench">
+      <div class="v4-wb-head">
+        <div class="v4-wb-title">
+          <span class="v4-pulse-dot"></span>
+          <span id="v4-wb-stream-label">LIVE STREAM · FOUNDRY</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px">
+          <button type="button" class="v4-wb-btn" id="v4-wb-refresh" title="Refresh live logs">↻</button>
+          <button type="button" class="v4-wb-btn" id="v4-wb-close" title="Close Workbench (`)">✕</button>
+        </div>
+      </div>
+      <div class="v4-wb-tabs" id="v4-wb-worker-tabs"></div>
+      <div class="v4-wb-body" id="v4-wb-log"></div>
+      <form class="v4-wb-repl" id="v4-wb-repl-form">
+        <span class="v4-repl-prompt">&gt;_</span>
+        <input id="v4-wb-repl-input" type="text" autocomplete="off" placeholder="Try :sol, :geek, :audit, :proj all, :help" />
+      </form>
+    </aside>
+  </div>
+
+  <!-- Full-Screen Claude-Style Docs & PDF Artboard Modal (used across Advisories, Planning & Knowledge) -->
+  <div id="v4-doc-backdrop" class="v4-doc-backdrop" aria-hidden="true">
+    <div class="v4-doc-shell" role="dialog" aria-modal="true">
+      <div class="v4-doc-top">
+        <div style="display:flex;align-items:center;gap:10px;min-width:0">
+          <span class="v4-doc-tag">DOCS ARTBOARD</span>
+          <strong id="v4-doc-modal-title" style="font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Document Reader</strong>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px">
+          <a id="v4-doc-open-tab" class="btn-secondary" href="#" target="_blank" rel="noopener" style="text-decoration:none;font-size:12px;padding:5px 10px">Open Full Tab ↗</a>
+          <button id="v4-doc-print-btn" class="btn-primary" type="button" style="font-size:12px;padding:5px 11px">Print / Save PDF</button>
+          <button id="v4-doc-close-btn" class="btn-secondary" type="button" style="font-size:12px;padding:5px 10px">Close</button>
+        </div>
+      </div>
+      <iframe id="v4-doc-iframe" class="v4-doc-iframe" title="Docs Artboard"></iframe>
+    </div>
+  </div>
 
   <nav class="mobile-nav" aria-label="Mobile navigation">
     <button class="m-tab active" data-view="home">Overview</button>
-    <button class="m-tab" data-view="live">Reports</button>
+    <button class="m-tab" data-view="live">Advisories</button>
     <button class="m-tab" data-view="departments">Planning</button>
-    <button class="m-tab" data-view="briefing">Engineering</button>
+    <button class="m-tab" data-view="briefing">Runners</button>
     <button class="m-tab" data-view="brain">Knowledge</button>
   </nav>
   <div id="mc-drawer-backdrop" class="mc-drawer-backdrop" style="display:none">
