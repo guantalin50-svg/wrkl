@@ -4,7 +4,7 @@
  */
 import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { extname, join, resolve } from 'node:path';
+import { extname, join, resolve, dirname } from 'node:path';
 import { readRepoContracts, resolveArtifactsDir } from './artifacts.mjs';
 import { runCompetitorCapture } from './researcher.mjs';
 import { createDesignProvider, injectIconsIntoArtboardHtml } from './design-provider.mjs';
@@ -56,6 +56,26 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
   const liveProvider = createLiveProvider({ config, repoDir: effectiveRepoDir, mcpPlane, aiBrain, webSearchFn: webSearch });
   const meetOrchestrator = mcpPlane._meetOrchestrator || (mcpPlane._meetOrchestrator = createMeetingOrchestrator({ liveProvider, meetBridge, mcpPlane, aiBrain, webSearchFn: webSearch, repoDir: effectiveRepoDir }));
   const captureStore = mcpPlane._captureStore || (mcpPlane._captureStore = createCaptureStore({ dataDir: mcpPlane.dataDir, mcpPlane }));
+
+  function resolveArtboardVendorFile(filename) {
+    const clean = String(filename || '').replace(/[^A-Za-z0-9._-]/g, '');
+    if (!/^(react|react-dom|babel|lucide)\.min\.js$/.test(clean)) return null;
+    const candidates = [
+      resolve(dirname(new URL(import.meta.url).pathname), '../studio/public/vendor/artboards', clean),
+      resolve(effectiveRepoDir, 'src/studio/public/vendor/artboards', clean),
+    ];
+    for (const c of candidates) {
+      if (existsSync(c)) return c;
+    }
+    return null;
+  }
+
+  function getArtboardVendorBaseUrl(req) {
+    if (!resolveArtboardVendorFile('react.min.js')) return null;
+    const proto = req.headers['x-forwarded-proto'] || 'http';
+    const host = req.headers['x-forwarded-host'] || req.headers.host || '127.0.0.1:4310';
+    return `${proto}://${host}/vendor/artboards`;
+  }
 
   function resolveLiveKitClientBundle() {
     const candidates = [
@@ -159,7 +179,8 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
           const { artifact } = mcpPlane.callTool('wl_artifact_get', { id: previewMatch[1] });
           const embed = url.searchParams.get('embed') === '1';
           if (artifact.artboardDoc) {
-            const html = renderArtboardCanvasHtml(artifact.artboardDoc, { embed });
+            const vendorBaseUrl = getArtboardVendorBaseUrl(req);
+            const html = renderArtboardCanvasHtml(artifact.artboardDoc, { embed, vendorBaseUrl });
             res.writeHead(200, {
               'Content-Type': 'text/html; charset=utf-8',
               'Content-Security-Policy': "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob: https://cdn.tailwindcss.com https://unpkg.com https://fonts.googleapis.com https://fonts.gstatic.com; img-src 'self' data: blob: https:; frame-src 'self' data: blob:;",
@@ -204,9 +225,23 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
       if (req.method === 'POST' && pathname === '/api/artboards/render') {
         const body = await readJsonBody(req, 2 * 1024 * 1024);
         const doc = body?.artboardDoc || body;
-        const html = renderArtboardCanvasHtml(doc, { embed: Boolean(body?.embed) });
+        const vendorBaseUrl = getArtboardVendorBaseUrl(req);
+        const html = renderArtboardCanvasHtml(doc, { embed: Boolean(body?.embed), vendorBaseUrl });
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', ...CAPTURE_CORS });
         res.end(html);
+        return true;
+      }
+
+      const artVendorMatch = pathname.match(/^\/vendor\/artboards\/([a-z0-9.-]+\.js)$/);
+      if (req.method === 'GET' && artVendorMatch) {
+        const f = resolveArtboardVendorFile(artVendorMatch[1]);
+        if (!f) return sendJson(res, 404, { error: 'Artboard vendor bundle not found' });
+        res.writeHead(200, {
+          'Content-Type': 'application/javascript; charset=utf-8',
+          'Cache-Control': 'public, max-age=604800',
+          ...CAPTURE_CORS,
+        });
+        createReadStream(f).pipe(res);
         return true;
       }
 

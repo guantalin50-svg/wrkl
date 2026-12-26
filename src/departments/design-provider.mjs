@@ -126,7 +126,7 @@ export function sanitizeSvg(rawSvg) {
 
 export function extractDesignTokensFromMd(designMdPath) {
   const defaults = {
-    font: "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+    font: "Archivo, Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
     mono: "'IBM Plex Mono', ui-monospace, monospace",
     ground: '#F5F5F7',
     panel: '#FFFFFF',
@@ -334,7 +334,7 @@ export default function Screen() {
       title: title || 'Interactive Artboard',
       summary,
       domain,
-      theme: { mode: 'light', accent: tokens.action || '#4450BE', ground: tokens.ground || '#F5F5F7', surface: tokens.panel || '#FFFFFF', ink: tokens.ink || '#16181F' },
+      theme: { mode: 'light', accent: tokens.action || '#4450BE', ground: tokens.ground || '#F5F5F7', surface: tokens.panel || '#FFFFFF', ink: tokens.ink || '#16181F', font: tokens.font, mono: tokens.mono },
       screens: [
         { id: 'desktop', title: 'Desktop · Main Flow', viewport: domain === 'newsletter' ? 'email' : (domain === 'frontdesk' ? 'widget' : 'desktop'), stateTag: 'default', format: 'react', code: desktopCode },
         { id: 'mobile', title: 'Mobile · Responsive', viewport: 'mobile', stateTag: 'responsive', format: 'react', code: desktopCode },

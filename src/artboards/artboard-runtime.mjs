@@ -40,7 +40,8 @@ export function normalizeArtboardDocument(input = {}) {
     ground: String(input.theme?.ground || '#F5F5F7'),
     surface: String(input.theme?.surface || '#FFFFFF'),
     ink: String(input.theme?.ink || '#16181F'),
-    font: String(input.theme?.font || "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"),
+    font: String(input.theme?.font || "Archivo, Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"),
+    mono: String(input.theme?.mono || "'IBM Plex Mono', ui-monospace, monospace"),
     radius: String(input.theme?.radius || '10px'),
   };
   const domain = ARTBOARD_DOMAINS.includes(input.domain) ? input.domain : 'ui_design';
@@ -73,16 +74,22 @@ export function normalizeArtboardDocument(input = {}) {
  *  - format === 'html': standalone HTML/CSS rendered cleanly with theme tokens
  *  - Live postMessage hooks: 'wrkl-artboard:set-theme', 'wrkl-artboard:update-tokens', 'wrkl-artboard:update-code'
  */
-export function renderScreenFrameHtml(screen, theme = {}) {
+export function renderScreenFrameHtml(screen, theme = {}, { vendorBaseUrl = null } = {}) {
   const t = {
     mode: theme.mode === 'dark' ? 'dark' : 'light',
     accent: theme.accent || '#4450BE',
     ground: theme.ground || '#F5F5F7',
     surface: theme.surface || '#FFFFFF',
     ink: theme.ink || '#16181F',
-    font: theme.font || "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+    font: theme.font || "Archivo, Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+    mono: theme.mono || "'IBM Plex Mono', ui-monospace, monospace",
     radius: theme.radius || '10px',
   };
+  const vBase = vendorBaseUrl ? String(vendorBaseUrl).replace(/\/+$/, '') : null;
+  const srcReact = vBase ? `${vBase}/react.min.js` : 'https://unpkg.com/react@18/umd/react.production.min.js';
+  const srcReactDom = vBase ? `${vBase}/react-dom.min.js` : 'https://unpkg.com/react-dom@18/umd/react-dom.production.min.js';
+  const srcBabel = vBase ? `${vBase}/babel.min.js` : 'https://unpkg.com/@babel/standalone/babel.min.js';
+  const srcLucide = vBase ? `${vBase}/lucide.min.js` : 'https://unpkg.com/lucide@latest/dist/umd/lucide.min.js';
 
   if (screen.format === 'html') {
     const raw = String(screen.code || '');
@@ -100,6 +107,8 @@ export function renderScreenFrameHtml(screen, theme = {}) {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>${esc(screen.title || 'Screen')}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     if (window.tailwind) {
@@ -113,23 +122,28 @@ export function renderScreenFrameHtml(screen, theme = {}) {
               surface: 'var(--wl-surface)',
               ink: 'var(--wl-ink)',
             },
-            fontFamily: { sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'] },
+            fontFamily: {
+              sans: ['Archivo', 'Inter', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+              mono: ['IBM Plex Mono', 'ui-monospace', 'monospace'],
+            },
             borderRadius: { brand: 'var(--wl-radius)' },
           },
         },
       };
     }
   </script>
-  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-  <script crossorigin src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
-  <script crossorigin src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+  <script crossorigin src="${esc(srcReact)}"></script>
+  <script crossorigin src="${esc(srcReactDom)}"></script>
+  <script crossorigin src="${esc(srcBabel)}"></script>
+  <script crossorigin src="${esc(srcLucide)}"></script>
   <style>
     :root {
       --wl-accent: ${esc(t.accent)};
       --wl-ground: ${esc(t.ground)};
       --wl-surface: ${esc(t.surface)};
       --wl-ink: ${esc(t.ink)};
+      --wl-font: ${esc(t.font)};
+      --wl-mono: ${esc(t.mono)};
       --wl-radius: ${esc(t.radius)};
     }
     html.dark {
@@ -364,11 +378,11 @@ export function renderScreenFrameHtml(screen, theme = {}) {
  * - Light / Dark live switcher + Live JSX Code Hot-Editor + Copy JSX
  * - Embed mode (`embed: true`) hides top toolbar for seamless mounting inside Workloom CRM builders!
  */
-export function renderArtboardCanvasHtml(rawDoc, { embed = false } = {}) {
+export function renderArtboardCanvasHtml(rawDoc, { embed = false, vendorBaseUrl = null } = {}) {
   const doc = normalizeArtboardDocument(rawDoc);
   const preRenderedScreens = doc.screens.map((s) => ({
     ...s,
-    frameHtml: renderScreenFrameHtml(s, doc.theme),
+    frameHtml: renderScreenFrameHtml(s, doc.theme, { vendorBaseUrl }),
   }));
   const stateJson = safeScriptJson({ doc, screens: preRenderedScreens, presets: VIEWPORT_PRESETS, embed });
 
@@ -543,6 +557,7 @@ export function renderArtboardCanvasHtml(rawDoc, { embed = false } = {}) {
           iframe.srcdoc = s.frameHtml;
           iframe.onload = () => {
             if (themeMode === 'dark') iframe.contentWindow?.postMessage({ type: 'wrkl-artboard:set-theme', mode: 'dark' }, '*');
+            if (s._dirty) iframe.contentWindow?.postMessage({ type: 'wrkl-artboard:update-code', code: s.code }, '*');
           };
           shell.appendChild(iframe);
           wrap.appendChild(shell);
@@ -600,6 +615,7 @@ export function renderArtboardCanvasHtml(rawDoc, { embed = false } = {}) {
         const s = screens[activeIdx];
         if (!s) return;
         s.code = codeTa.value;
+        s._dirty = true;
         const iframe = boardEl.querySelector('iframe[data-screen-id="' + s.id + '"]');
         if (iframe) iframe.contentWindow?.postMessage({ type: 'wrkl-artboard:update-code', code: s.code }, '*');
         window.parent?.postMessage({ type: 'wrkl-artboard:code-changed', screenId: s.id, code: s.code }, '*');
