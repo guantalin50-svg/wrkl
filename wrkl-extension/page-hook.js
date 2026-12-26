@@ -79,22 +79,55 @@
     pruneReplay(now);
   }
 
+  const SKIP_TAGS = new Set(['SCRIPT', 'NOSCRIPT', 'IFRAME', 'OBJECT', 'EMBED']);
+
+  function safeCloneForReplay(node, depth = 0) {
+    if (!node || depth > 40) return null;
+    if (node.nodeType === 3) return document.createTextNode(node.nodeValue || '');
+    if (node.nodeType !== 1) return null;
+    const tag = node.tagName;
+    if (SKIP_TAGS.has(tag)) {
+      if (tag === 'IFRAME') {
+        const ph = document.createElement('div');
+        ph.setAttribute('data-wrkl-iframe', '1');
+        ph.style.cssText = 'background:#f3f4f6;border:1px dashed #cbd5e1;min-height:40px;';
+        return ph;
+      }
+      return null;
+    }
+    if (node.id === 'wrkl-ext-host' || node.id === 'wrkl-ext-cursor-style' || node.id === 'wrkl-ext-freeze-style') return null;
+    const clone = node.namespaceURI && node.namespaceURI !== 'http://www.w3.org/1999/xhtml'
+      ? document.createElementNS(node.namespaceURI, node.localName || tag)
+      : document.createElement(tag);
+    for (const attr of node.attributes || []) {
+      const an = attr.name.toLowerCase();
+      if (an.startsWith('on') || an === 'allow') continue;
+      clone.setAttribute(attr.name, attr.value);
+    }
+    if (tag === 'INPUT' || tag === 'TEXTAREA') {
+      const type = (node.getAttribute('type') || '').toLowerCase();
+      const name = (node.getAttribute('name') || node.id || '').toLowerCase();
+      if (type === 'password' || REDACT_KEY.test(name)) {
+        clone.setAttribute('value', '••••••');
+        if (tag === 'TEXTAREA') clone.textContent = '••••••';
+        return clone;
+      }
+    }
+    for (let child = node.firstChild; child; child = child.nextSibling) {
+      const c = safeCloneForReplay(child, depth + 1);
+      if (c) clone.appendChild(c);
+    }
+    return clone;
+  }
+
   function captureDomSnapshot(reason = 'tick') {
     const now = Date.now();
-    if (reason === 'tick' && now - lastSnapshotTs < 3500) return;
+    if (reason === 'tick' && now - lastSnapshotTs < 5000) return;
     if (!document.documentElement) return;
     lastSnapshotTs = now;
     try {
-      const clone = document.documentElement.cloneNode(true);
-      clone.querySelectorAll('script, noscript, #wrkl-ext-host, #wrkl-ext-cursor-style, #wrkl-ext-freeze-style').forEach((n) => n.remove());
-      clone.querySelectorAll('input, textarea').forEach((inp) => {
-        const type = (inp.getAttribute('type') || '').toLowerCase();
-        const name = (inp.getAttribute('name') || inp.id || '').toLowerCase();
-        if (type === 'password' || REDACT_KEY.test(name)) {
-          inp.setAttribute('value', '••••••');
-          if (inp.tagName === 'TEXTAREA') inp.textContent = '••••••';
-        }
-      });
+      const clone = safeCloneForReplay(document.documentElement);
+      if (!clone) return;
       // Resolve relative stylesheet hrefs so sandboxed iframe renders exact CSS cleanly
       const base = document.createElement('base');
       base.href = location.href;
