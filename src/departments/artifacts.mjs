@@ -16,6 +16,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { normalizeArtboardDocument, renderArtboardCanvasHtml } from '../artboards/artboard-runtime.mjs';
 import { BRAIN_TOOLS } from './brain.mjs';
 import { CALL_TOOLS } from './meet-bridge.mjs';
 import { CXO_TOOLS } from './cxo-tools.mjs';
@@ -80,6 +81,10 @@ export const DEPARTMENT_TOOLS = [
         thoughtTrail: {
           type: 'object',
           description: 'Visible agent thought process & decision trail (agent, model, searchQueries, optionsConsidered, rejectedReasons, skepticNotes, whyChosen).',
+        },
+        artboardDoc: {
+          type: 'object',
+          description: 'Structured wrkl Artboards v1 document ({ title, domain: ui_design|help_center|frontdesk|form|newsletter|landing_page, theme, screens: [{ id, title, viewport: desktop|tablet|mobile|email|widget, stateTag, format: react|html, code }] }) rendered live with React 18 + Tailwind + full Lucide Icons.',
         },
         metadata: { type: 'object' },
       },
@@ -250,7 +255,19 @@ function mirrorArtifactToDisk(plane, art) {
     writeFileSync(mdPath, `${frontmatter}${art.body || art.summary || ''}${citationsBlock}\n`, 'utf8');
     art.filePath = mdPath;
 
-    if (art.htmlPreview && typeof art.htmlPreview === 'string') {
+    if (art.artboardDoc && typeof art.artboardDoc === 'object') {
+      const htmlDir = join(base, 'artboards');
+      mkdirSync(htmlDir, { recursive: true });
+      const docPath = join(htmlDir, `${art.id}-artboard.json`);
+      writeFileSync(docPath, JSON.stringify(art.artboardDoc, null, 2) + '\n', 'utf8');
+      art.artboardDocPath = docPath;
+      art.artboardDocUrl = `/api/artifacts/${encodeURIComponent(art.id)}/artboard`;
+      const rendered = renderArtboardCanvasHtml(art.artboardDoc);
+      const htmlPath = join(htmlDir, `${art.id}.html`);
+      writeFileSync(htmlPath, rendered, 'utf8');
+      art.htmlPreviewPath = htmlPath;
+      art.htmlPreviewUrl = `/api/artifacts/${encodeURIComponent(art.id)}/preview`;
+    } else if (art.htmlPreview && typeof art.htmlPreview === 'string') {
       const htmlDir = join(base, 'artboards');
       mkdirSync(htmlDir, { recursive: true });
       const htmlPath = join(htmlDir, `${art.id}.html`);
@@ -343,6 +360,7 @@ export function handleDepartmentTool(plane, state, name, args = {}) {
           lane: args.lane === 'fast_track' ? 'fast_track' : 'full_prd_design',
           summary: String(args.summary || '').trim(),
           body: String(args.body || ''),
+          artboardDoc: args.artboardDoc && typeof args.artboardDoc === 'object' ? normalizeArtboardDocument({ title: args.title, ...args.artboardDoc }) : null,
           htmlPreview: typeof args.htmlPreview === 'string' ? args.htmlPreview : null,
           parentArtifactId: args.parentArtifactId || null,
           linkedStoryId: args.linkedStoryId || null,
@@ -364,6 +382,9 @@ export function handleDepartmentTool(plane, state, name, args = {}) {
         if (args.lane) art.lane = args.lane === 'fast_track' ? 'fast_track' : 'full_prd_design';
         if (args.summary !== undefined) art.summary = String(args.summary);
         if (args.body !== undefined) art.body = String(args.body);
+        if (args.artboardDoc && typeof args.artboardDoc === 'object') {
+          art.artboardDoc = normalizeArtboardDocument({ title: art.title, ...args.artboardDoc });
+        }
         if (args.htmlPreview !== undefined) art.htmlPreview = args.htmlPreview;
         if (args.parentArtifactId !== undefined) art.parentArtifactId = args.parentArtifactId;
         if (args.linkedStoryId !== undefined) art.linkedStoryId = args.linkedStoryId;
@@ -425,7 +446,9 @@ export function handleDepartmentTool(plane, state, name, args = {}) {
           linkedStoryId: a.linkedStoryId,
           citationsCount: (a.citations || []).length,
           mediaCount: (a.media || []).length,
-          hasHtmlPreview: Boolean(a.htmlPreview || a.htmlPreviewPath),
+          hasHtmlPreview: Boolean(a.htmlPreview || a.htmlPreviewPath || a.artboardDoc),
+          hasArtboardDoc: Boolean(a.artboardDoc || a.artboardDocPath),
+          screenCount: (a.artboardDoc?.screens || []).length,
           htmlPreviewUrl: a.htmlPreviewUrl || null,
           filePath: a.filePath || null,
           reviewCycles: a.reviewCycles || 0,

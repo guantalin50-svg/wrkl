@@ -16,7 +16,7 @@ import { basename, join, resolve } from 'node:path';
 export const ALLOWED_LOCAL_PROVIDERS = new Set(['claude', 'codex', 'agy', 'opencode']);
 export const ALLOWED_CLOUD_PROVIDERS = new Set(['azure-foundry', 'openai-api', 'anthropic-api', 'gemini-api', 'openai-compatible']);
 export const ALLOWED_LIVE_PROVIDERS = new Set(['azure-foundry', 'openai-realtime', 'gemini-live', 'custom']);
-export const ALLOWED_DESIGN_PROVIDERS = new Set(['stitch', 'figma', 'local-html']);
+export const ALLOWED_DESIGN_PROVIDERS = new Set(['artboards', 'stitch', 'figma', 'penpot', 'local-html']);
 export const ALLOWED_QA_PROVIDERS = new Set(['azure-foundry', 'openai', 'gemini', 'local-heuristic']);
 
 export function detectVerifyCommand(repoDir) {

@@ -301,10 +301,10 @@ export function createCpoRunner({ mcpPlane, repoDir, artifactsDir, designProvide
       const desLlm = await callLlmJson({
         system: [
           'You are a Principal Design Engineer (Stripe Dashboard craft × Apple HIG spatial restraint & fluid physics × Google AI Studio clarity).',
-          'NEVER produce generic wireframes or AI-slop neon gradients. Use crisp inline SVG icons (never broken external icon CDNs or raw text icon names).',
+          'NEVER produce generic wireframes or AI-slop neon gradients.',
           'First articulate your complete Design Rationale (surface luminance ladder, optical typography scale, hairline border physics, smooth cubic-bezier motion curves — never bouncy, micro-interactions, and every cliché you rejected).',
-          'Second, output a SINGLE complete, self-contained, interactive HTML5/CSS/JS artboard (`htmlPreview`) that looks like a 100-person Stripe + Apple + Google team designed it: working Light & Dark theme switcher, working Cmd+K command palette modal, working clickable table rows that slide open a real animated right-hand Inspector Drawer, tactile hover/press transitions, crisp inline SVG icons, and responsive mobile layout.',
-          'Return strict JSON: {"title":"...","summary":"...","rationaleMarkdown":"...","stitchPrompt":"...","htmlPreview":"<!doctype html>...","thoughtTrail":{"optionsConsidered":["..."],"rejectedReasons":["..."],"whyChosen":"..."}}',
+          'Second, output a structured `artboardDoc` (wrkl Artboards v1) with 3 real interactive React 18 + Tailwind CSS + `lucide-react` screens: (1) `desktop` main flow (working search/filters, clickable rows opening an Inspector drawer, real Lucide icons imported from `lucide-react`), (2) `mobile` responsive screen, and (3) `empty` or `error` recovery state screen.',
+          'Return strict JSON: {"title":"...","summary":"...","rationaleMarkdown":"...","stitchPrompt":"...","artboardDoc":{"domain":"ui_design","theme":{"mode":"light","accent":"#4450BE"},"screens":[{"id":"desktop","title":"Desktop · Main Flow","viewport":"desktop","stateTag":"default","format":"react","code":"import React, { useState } from \'react\';\\nimport { Search, Sparkles } from \'lucide-react\';\\nexport default function Screen() { ... }"}]},"thoughtTrail":{"optionsConsidered":["..."],"rejectedReasons":["..."],"whyChosen":"..."}}',
         ].join(' '),
         user: JSON.stringify({
           goal,
@@ -318,6 +318,9 @@ export function createCpoRunner({ mcpPlane, repoDir, artifactsDir, designProvide
 
       let stitchMeta = null;
       let finalHtml = injectIconsIntoArtboardHtml(desLlm.data.htmlPreview || '');
+      const artboardDoc = desLlm.data.artboardDoc && Array.isArray(desLlm.data.artboardDoc.screens) && desLlm.data.artboardDoc.screens.length
+        ? { title: desLlm.data.title || `Design Pack: ${goal}`, summary: desLlm.data.summary || goal, ...desLlm.data.artboardDoc }
+        : null;
       if (designProvider && (useLiveStitch || dpStatus.activeProvider === 'figma')) {
         try {
           const gen = await designProvider.generateArtboard({
@@ -334,7 +337,12 @@ export function createCpoRunner({ mcpPlane, repoDir, artifactsDir, designProvide
               stitchScreenId: gen.stitchScreenId,
               stitchScreenshotUrl: gen.stitchScreenshotUrl,
             };
-            if (gen.htmlPreview) finalHtml = injectIconsIntoArtboardHtml(gen.htmlPreview);
+            if (artboardDoc) {
+              artboardDoc.externalLink = gen.stitchProjectUrl;
+              artboardDoc.externalLabel = 'Open in Google Stitch ↗';
+            } else if (gen.htmlPreview) {
+              finalHtml = injectIconsIntoArtboardHtml(gen.htmlPreview);
+            }
           } else if (gen?.figmaFileUrl) {
             stitchMeta = { provider: 'figma', figmaFileKey: gen.figmaFileKey, figmaFileUrl: gen.figmaFileUrl };
           }
@@ -351,9 +359,10 @@ export function createCpoRunner({ mcpPlane, repoDir, artifactsDir, designProvide
         title: desLlm.data.title || `Design Pack: ${goal}`,
         lane: 'full_prd_design',
         parentArtifactId: prdArt.id,
-        summary: desLlm.data.summary || 'Principal Design Engineer rationale + interactive high-craft prototype.',
+        summary: desLlm.data.summary || 'Principal Design Engineer rationale + live React/Tailwind/Lucide multi-screen artboard.',
         body: `${stitchBannerMd}${desLlm.data.rationaleMarkdown || ''}`,
-        htmlPreview: finalHtml || null,
+        artboardDoc: artboardDoc || undefined,
+        htmlPreview: artboardDoc ? undefined : (finalHtml || null),
         author: 'dept2-principal-designer',
         status: 'in_review',
         thoughtTrail: {
@@ -361,7 +370,7 @@ export function createCpoRunner({ mcpPlane, repoDir, artifactsDir, designProvide
           model: desLlm.model,
           ...(desLlm.data.thoughtTrail || {}),
         },
-        metadata: { runId: run.id, ...(stitchMeta || { provider: dpStatus.activeProvider || 'local-html' }) },
+        metadata: { runId: run.id, ...(stitchMeta || { provider: artboardDoc ? 'artboards' : (dpStatus.activeProvider || 'artboards') }) },
       }).artifact;
       run.artifacts.designId = desArt.id;
       logStage(run, 'dept2_design', 'done', stitchMeta?.liveStitch

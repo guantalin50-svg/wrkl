@@ -13,6 +13,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { normalizeArtboardDocument, renderArtboardCanvasHtml } from '../artboards/artboard-runtime.mjs';
 
 // Built-in crisp 18px stroke SVG icon library (zero CDN dependencies, works offline & behind strict CSP!)
 const ICON_PATHS = {
@@ -261,10 +262,91 @@ export function createDesignProvider({ config, repoDir, artifactsDir, dataDir } 
     try { return JSON.parse(readFileSync(runtimeCfgPath, 'utf8')) || {}; } catch { return {}; }
   }
 
+  function buildStarterReactArtboard({ title, summary = '', domain = 'ui_design', sections = [], tokens = {} }) {
+    const safeTitle = JSON.stringify(title || 'Interactive Artboard');
+    const safeSummary = JSON.stringify(summary || 'Interactive React + Tailwind + Lucide prototype bound to DESIGN.md.');
+    const safeCards = JSON.stringify((sections.length ? sections : [
+      { title: 'Primary Flow', copy: summary || 'Clean, clear action hierarchy with instant feedback.', icon: 'Sparkles', status: 'Ready' },
+      { title: 'Live States', copy: 'Switch between Desktop, Mobile, Empty, and Error states on the board.', icon: 'Layers', status: 'Interactive' },
+      { title: '1-to-1 React Code', copy: 'Inspect or hot-edit JSX right in the canvas and copy straight into your app.', icon: 'Code2', status: 'Exportable' },
+    ]).slice(0, 6));
+    const desktopCode = `import React, { useState } from 'react';
+import { Search, Sparkles, Layers, Code2, CheckCircle2, ArrowRight, Plus, Bell, Settings } from 'lucide-react';
+
+export default function Screen() {
+  const [query, setQuery] = useState('');
+  const [selected, setSelected] = useState(0);
+  const cards = ${safeCards};
+  const filtered = cards.filter((c) => (c.title + ' ' + c.copy).toLowerCase().includes(query.toLowerCase()));
+  return (
+    <div className="min-h-screen bg-[var(--wl-ground)] text-[var(--wl-ink)] flex flex-col">
+      <header className="h-14 px-6 bg-[var(--wl-surface)] border-b border-black/10 dark:border-white/10 flex items-center justify-between gap-4">
+        <div className="flex items-center gap-2.5 font-semibold text-sm">
+          <span className="w-7 h-7 rounded-lg bg-[var(--wl-accent)] text-white grid place-items-center"><Sparkles size={15} /></span>
+          <span>${title ? title.replace(/[`$\\]/g, '') : 'Interactive Artboard'}</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <div className="relative">
+            <Search size={14} className="absolute left-2.5 top-2.5 text-slate-400" />
+            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search…" className="pl-8 pr-3 py-1.5 text-xs rounded-lg border border-black/15 dark:border-white/15 bg-transparent focus:outline-none focus:ring-2 focus:ring-[var(--wl-accent)]" />
+          </div>
+          <button className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--wl-accent)] text-white inline-flex items-center gap-1.5 hover:opacity-90"><Plus size={14} /> New Item</button>
+        </div>
+      </header>
+      <main className="p-8 max-w-5xl w-full mx-auto flex-1">
+        <div className="mb-6">
+          <p className="text-xs font-mono uppercase tracking-wider text-[var(--wl-accent)] mb-1">wrkl Artboards · Live React + Tailwind + Lucide</p>
+          <h1 className="text-2xl font-semibold tracking-tight">${title ? title.replace(/[`$\\]/g, '') : 'Interactive Artboard'}</h1>
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">${summary ? summary.replace(/[`$\\]/g, '') : 'Interactive multi-screen prototype.'}</p>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          {filtered.map((c, i) => (
+            <button key={i} onClick={() => setSelected(i)} className={'text-left p-5 rounded-xl bg-[var(--wl-surface)] border transition ' + (selected === i ? 'border-[var(--wl-accent)] ring-2 ring-[var(--wl-accent)]/20' : 'border-black/10 dark:border-white/10 hover:border-black/25')}>
+              <div className="flex items-center justify-between mb-2">
+                <span className="w-8 h-8 rounded-lg bg-[var(--wl-accent)]/10 text-[var(--wl-accent)] grid place-items-center"><Layers size={16} /></span>
+                <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 inline-flex items-center gap-1"><CheckCircle2 size={11} /> {c.status || 'Active'}</span>
+              </div>
+              <h3 className="font-semibold text-sm mb-1">{c.title || c.heading}</h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">{c.copy || c.body}</p>
+            </button>
+          ))}
+        </div>
+      </main>
+    </div>
+  );
+}`;
+    const emptyCode = `import React from 'react';
+import { Sparkles, Plus } from 'lucide-react';
+
+export default function Screen() {
+  return (
+    <div className="min-h-screen bg-[var(--wl-ground)] text-[var(--wl-ink)] grid place-items-center p-6">
+      <div className="max-w-sm w-full p-7 rounded-2xl bg-[var(--wl-surface)] border border-black/10 dark:border-white/10 text-center shadow-sm">
+        <div className="w-11 h-11 rounded-xl bg-[var(--wl-accent)]/10 text-[var(--wl-accent)] grid place-items-center mx-auto mb-3"><Sparkles size={20} /></div>
+        <h2 className="font-semibold text-base mb-1">Nothing here yet</h2>
+        <p className="text-xs text-slate-500 dark:text-slate-400 mb-4 leading-relaxed">Clear empty-state onboarding with one obvious primary action.</p>
+        <button className="w-full py-2 px-4 rounded-lg bg-[var(--wl-accent)] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"><Plus size={14} /> Create First Item</button>
+      </div>
+    </div>
+  );
+}`;
+    return normalizeArtboardDocument({
+      title: title || 'Interactive Artboard',
+      summary,
+      domain,
+      theme: { mode: 'light', accent: tokens.action || '#4450BE', ground: tokens.ground || '#F5F5F7', surface: tokens.panel || '#FFFFFF', ink: tokens.ink || '#16181F' },
+      screens: [
+        { id: 'desktop', title: 'Desktop · Main Flow', viewport: domain === 'newsletter' ? 'email' : (domain === 'frontdesk' ? 'widget' : 'desktop'), stateTag: 'default', format: 'react', code: desktopCode },
+        { id: 'mobile', title: 'Mobile · Responsive', viewport: 'mobile', stateTag: 'responsive', format: 'react', code: desktopCode },
+        { id: 'empty', title: 'Empty State', viewport: 'mobile', stateTag: 'empty', format: 'react', code: emptyCode },
+      ],
+    });
+  }
+
   function saveRuntimeConfig(patch = {}) {
     const cur = loadRuntimeConfig();
     const next = { ...cur };
-    if (['stitch', 'figma', 'local-html'].includes(String(patch.provider || '').toLowerCase())) {
+    if (['artboards', 'stitch', 'figma', 'penpot', 'local-html'].includes(String(patch.provider || '').toLowerCase())) {
       next.provider = String(patch.provider).toLowerCase();
     }
     if (typeof patch.stitchApiKey === 'string') next.stitchApiKey = patch.stitchApiKey.trim();
@@ -280,7 +362,7 @@ export function createDesignProvider({ config, repoDir, artifactsDir, dataDir } 
 
   function getActiveProvider() {
     const rt = loadRuntimeConfig();
-    return String(rt.provider || dpCfg.provider || 'stitch').toLowerCase();
+    return String(rt.provider || dpCfg.provider || 'artboards').toLowerCase();
   }
 
   function getStitchApiKey() {
@@ -407,7 +489,7 @@ export function createDesignProvider({ config, repoDir, artifactsDir, dataDir } 
       const figmaFileKey = getFigmaFileKey();
       return {
         activeProvider: getActiveProvider(),
-        supportedProviders: ['stitch', 'figma', 'local-html'],
+        supportedProviders: ['artboards', 'stitch', 'figma', 'penpot', 'local-html'],
         designMdPresent: Boolean(designMdPath && existsSync(designMdPath)),
         designMdPath: designMdPath || 'DESIGN.md',
         stitch: {
@@ -451,11 +533,23 @@ export function createDesignProvider({ config, repoDir, artifactsDir, dataDir } 
       return callStitchTool(toolName, args);
     },
 
-    async generateArtboard({ title, prompt, summary = '', sections = [], providerOverride = null, stitchProjectId = null, deviceType = 'DESKTOP' } = {}) {
+    async generateArtboard({ title, prompt, summary = '', domain = 'ui_design', sections = [], artboardDoc = null, providerOverride = null, stitchProjectId = null, deviceType = 'DESKTOP' } = {}) {
       const chosen = String(providerOverride || getActiveProvider()).toLowerCase();
       const tokens = extractDesignTokensFromMd(designMdPath);
       const designRaw = designMdPath && existsSync(designMdPath) ? readFileSync(designMdPath, 'utf8') : '';
       const designExcerpt = designRaw.slice(0, 2200);
+
+      if (chosen === 'artboards' || artboardDoc) {
+        const doc = artboardDoc
+          ? normalizeArtboardDocument({ title, summary, domain, ...artboardDoc })
+          : buildStarterReactArtboard({ title, summary: summary || prompt, domain, sections, tokens });
+        return {
+          ok: true,
+          provider: 'artboards',
+          artboardDoc: doc,
+          htmlPreview: renderArtboardCanvasHtml(doc),
+        };
+      }
 
       if (chosen === 'stitch') {
         const apiKey = getStitchApiKey();

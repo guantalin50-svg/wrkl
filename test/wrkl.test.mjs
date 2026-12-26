@@ -1156,6 +1156,33 @@ test('wrkl Capture v2: video Range 206, 90s Instant Replay, HAR 1.2 + GraphQL + 
     const prevHtml = await fetch(`${srv.url}/api/artifacts/${artRes.artifact.id}/preview`).then((r) => r.text());
     assert.match(prevHtml, /<svg[^>]+class="wrkl-ico/);
     assert.ok(!prevHtml.includes('material-symbols-outlined'), 'Material icon span must be hydrated to crisp inline SVG');
+
+    // 10. wrkl Artboards (Standalone React + Tailwind + Lucide Multi-Screen Canvas, embeddable for CRM Builders!)
+    const hcRes = await fetch(`${srv.url}/api/design/artboard`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Workloom Help Center Builder Preview',
+        domain: 'help_center',
+        provider: 'artboards',
+        summary: 'Customer-facing help center with live search and article cards',
+      }),
+    }).then((r) => r.json());
+    assert.equal(hcRes.ok, true);
+    assert.equal(hcRes.generation.provider, 'artboards');
+    const docGet = await fetch(`${srv.url}/api/artifacts/${hcRes.artifact.id}/artboard`).then((r) => r.json());
+    assert.equal(docGet.ok, true);
+    assert.equal(docGet.artboardDoc.domain, 'help_center');
+    assert.equal(docGet.artboardDoc.screens.length, 3);
+    const canvasHtml = await fetch(`${srv.url}/api/artifacts/${hcRes.artifact.id}/preview`).then((r) => r.text());
+    assert.match(canvasHtml, /All Screens \(3\)/);
+    assert.match(canvasHtml, /lucide/);
+    const embedHtml = await fetch(`${srv.url}/api/artboards/render`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ artboardDoc: docGet.artboardDoc, embed: true }),
+    }).then((r) => r.text());
+    assert.match(embedHtml, /display:\s*none/);
   } finally {
     await srv.close();
     fs.rmSync(tmp, { recursive: true, force: true });

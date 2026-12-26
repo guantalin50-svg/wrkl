@@ -8,6 +8,7 @@ import { extname, join, resolve } from 'node:path';
 import { readRepoContracts, resolveArtifactsDir } from './artifacts.mjs';
 import { runCompetitorCapture } from './researcher.mjs';
 import { createDesignProvider, injectIconsIntoArtboardHtml } from './design-provider.mjs';
+import { renderArtboardCanvasHtml } from '../artboards/artboard-runtime.mjs';
 import { createLiveProvider } from './live-provider.mjs';
 import { runLoopBProductQa } from './product-qa.mjs';
 import { buildOrgGraph, readOrgFile } from './org-graph.mjs';
@@ -156,6 +157,16 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
       if (req.method === 'GET' && previewMatch) {
         try {
           const { artifact } = mcpPlane.callTool('wl_artifact_get', { id: previewMatch[1] });
+          const embed = url.searchParams.get('embed') === '1';
+          if (artifact.artboardDoc) {
+            const html = renderArtboardCanvasHtml(artifact.artboardDoc, { embed });
+            res.writeHead(200, {
+              'Content-Type': 'text/html; charset=utf-8',
+              'Content-Security-Policy': "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob: https://cdn.tailwindcss.com https://unpkg.com https://fonts.googleapis.com https://fonts.gstatic.com; img-src 'self' data: blob: https:; frame-src 'self' data: blob:;",
+            });
+            res.end(html);
+            return true;
+          }
           let html = artifact.htmlPreview || '';
           if (!html && artifact.htmlPreviewPath && existsSync(artifact.htmlPreviewPath)) {
             html = readFileSync(artifact.htmlPreviewPath, 'utf8');
@@ -171,6 +182,32 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
         } catch (err) {
           return sendJson(res, 404, { error: err?.message || 'Artifact not found' });
         }
+      }
+
+      const artDocMatch = pathname.match(/^\/api\/artifacts\/([A-Za-z0-9._-]+)\/artboard$/);
+      if (req.method === 'GET' && artDocMatch) {
+        try {
+          const { artifact } = mcpPlane.callTool('wl_artifact_get', { id: artDocMatch[1] });
+          if (!artifact.artboardDoc) return sendJson(res, 404, { ok: false, error: 'No structured artboardDoc on this artifact' });
+          return sendJson(res, 200, { ok: true, id: artifact.id, artboardDoc: artifact.artboardDoc }, CAPTURE_CORS);
+        } catch (err) {
+          return sendJson(res, 404, { ok: false, error: err?.message || 'Artifact not found' });
+        }
+      }
+
+      // Stateless embeddable Artboard renderer (for Workloom CRM Help Center / Frontdesk / Form / Newsletter builders!)
+      if (pathname === '/api/artboards/render' && req.method === 'OPTIONS') {
+        res.writeHead(204, CAPTURE_CORS);
+        res.end();
+        return true;
+      }
+      if (req.method === 'POST' && pathname === '/api/artboards/render') {
+        const body = await readJsonBody(req, 2 * 1024 * 1024);
+        const doc = body?.artboardDoc || body;
+        const html = renderArtboardCanvasHtml(doc, { embed: Boolean(body?.embed) });
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', ...CAPTURE_CORS });
+        res.end(html);
+        return true;
       }
 
       const approveMatch = pathname.match(/^\/api\/artifacts\/([A-Za-z0-9._-]+)\/approve$/);
@@ -470,7 +507,9 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
           title: body.title || 'Untitled Screen Artboard',
           prompt: body.prompt || body.summary || '',
           summary: body.summary || body.prompt || '',
+          domain: body.domain || 'ui_design',
           sections: Array.isArray(body.sections) ? body.sections : [],
+          artboardDoc: body.artboardDoc || null,
           providerOverride: body.provider || null,
           stitchProjectId: body.stitchProjectId || null,
           deviceType: body.deviceType || 'DESKTOP',
@@ -484,8 +523,9 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
           lane: body.lane || 'full_prd_design',
           parentArtifactId: body.parentArtifactId || undefined,
           summary: body.summary || `Generated via ${gen.provider} bound to DESIGN.md.`,
-          body: `# Design Pack: ${body.title || 'Artboard'}\n\n- **Provider:** ${gen.provider}\n${stitchLinkMd}${figmaLinkMd}${gen.stitchFallbackReason ? `- **Note:** ${gen.stitchFallbackReason}\n` : ''}\n## Design Rationale & States\n${body.prompt || body.summary || 'Interactive HTML/CSS artboard preview bound to DESIGN.md.'}`,
-          htmlPreview: gen.htmlPreview,
+          body: `# Design Pack: ${body.title || 'Artboard'}\n\n- **Provider:** ${gen.provider}\n${stitchLinkMd}${figmaLinkMd}${gen.stitchFallbackReason ? `- **Note:** ${gen.stitchFallbackReason}\n` : ''}\n## Design Rationale & States\n${body.prompt || body.summary || 'Interactive multi-screen React + Tailwind + Lucide artboard bound to DESIGN.md.'}`,
+          artboardDoc: gen.artboardDoc || undefined,
+          htmlPreview: gen.artboardDoc ? undefined : gen.htmlPreview,
           author: body.author || 'design-lead',
           status: 'in_review',
           metadata: {

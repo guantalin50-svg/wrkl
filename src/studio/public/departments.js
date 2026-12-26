@@ -185,10 +185,12 @@
           if (bEl && st.contracts?.productBible) bEl.className = 'v2-status-pill is-good';
           if (dEl && st.contracts?.designSystem) dEl.className = 'v2-status-pill is-good';
           if (sEl) {
-            const p = st.designProvider?.activeProvider || 'local-html';
-            const lbl = p === 'stitch' && st.designProvider?.stitch?.configured
-              ? 'Google Stitch ⚙'
-              : (p === 'figma' && st.designProvider?.figma?.configured ? 'Figma Connected ⚙' : 'Built-in Studio ⚙');
+            const p = st.designProvider?.activeProvider || 'artboards';
+            const lbl = p === 'artboards'
+              ? 'wrkl Artboards (React) ⚙'
+              : (p === 'stitch' && st.designProvider?.stitch?.configured
+                ? 'Google Stitch ⚙'
+                : (p === 'figma' && st.designProvider?.figma?.configured ? 'Figma Connected ⚙' : 'Built-in Studio ⚙'));
             sEl.innerHTML = `<i class="v2-dot"></i>${lbl}`;
           }
         }).catch(() => {});
@@ -204,7 +206,7 @@
           <div class="v2-head-actions">
             <span id="dept-pill-bible" class="v2-status-pill ${bibleOk ? 'is-good' : 'is-neutral'}"><i class="v2-dot"></i>PRODUCT_BIBLE.md</span>
             <span id="dept-pill-design" class="v2-status-pill ${designOk ? 'is-good' : 'is-neutral'}"><i class="v2-dot"></i>DESIGN.md</span>
-            <button id="dept-pill-stitch" type="button" class="v2-status-pill is-info" style="cursor:pointer;border:1px solid var(--v2-line)" title="Configure Design Provider (Built-in Studio / Google Stitch / Figma)"><i class="v2-dot"></i>${dp.activeProvider === 'stitch' && dp.stitch?.configured ? 'Google Stitch ⚙' : (dp.activeProvider === 'figma' && dp.figma?.configured ? 'Figma Connected ⚙' : 'Built-in Studio ⚙')}</button>
+            <button id="dept-pill-stitch" type="button" class="v2-status-pill is-info" style="cursor:pointer;border:1px solid var(--v2-line)" title="Configure Design Provider (wrkl Artboards / Google Stitch / Figma)"><i class="v2-dot"></i>${(dp.activeProvider || 'artboards') === 'artboards' ? 'wrkl Artboards (React) ⚙' : (dp.activeProvider === 'stitch' && dp.stitch?.configured ? 'Google Stitch ⚙' : (dp.activeProvider === 'figma' && dp.figma?.configured ? 'Figma Connected ⚙' : 'Built-in Studio ⚙'))}</button>
           </div>
         </div>
 
@@ -290,9 +292,10 @@
           bodyHtml: `
             <label class="v2-field">Active Design Engine
               <select name="provider" id="dp-prov-sel" class="v2-select">
-                <option value="stitch" ${st.activeProvider === 'stitch' ? 'selected' : ''}>Google Stitch MCP (Live Sync)</option>
+                <option value="artboards" ${(st.activeProvider || 'artboards') === 'artboards' ? 'selected' : ''}>wrkl Artboards · Live React + Tailwind + Lucide (Recommended)</option>
+                <option value="stitch" ${st.activeProvider === 'stitch' ? 'selected' : ''}>Google Stitch MCP (BYOK Sync)</option>
                 <option value="figma" ${st.activeProvider === 'figma' ? 'selected' : ''}>Figma (BYOK Access Token + File)</option>
-                <option value="local-html" ${st.activeProvider === 'local-html' ? 'selected' : ''}>Built-in Studio HTML Artboards (Free / Offline)</option>
+                <option value="local-html" ${st.activeProvider === 'local-html' ? 'selected' : ''}>Built-in Static HTML (Offline Fallback)</option>
               </select>
             </label>
             <div style="padding:10px 12px;border:1px solid var(--v2-line);border-radius:9px;background:var(--v2-sunken);display:flex;flex-direction:column;gap:8px">
