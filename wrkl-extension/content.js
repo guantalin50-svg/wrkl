@@ -367,7 +367,7 @@
   }
 
   document.addEventListener('keydown', (e) => {
-    if (e.altKey && e.key.toLowerCase() === 'b') {
+    if (e.altKey && (e.code === 'KeyB' || e.key.toLowerCase() === 'b')) {
       e.preventDefault();
       toggleOverlay(true);
       btnPin.click();
@@ -375,9 +375,12 @@
       stopPicking();
       closePop();
     }
-  });
+  }, true);
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (msg.type === 'PING') {
+      sendResponse({ ok: true });
+    }
     if (msg.type === 'TOGGLE_OVERLAY') {
       toggleOverlay(msg.show ?? null);
       sendResponse({ ok: true, visible: dock.classList.contains('visible') });

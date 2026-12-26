@@ -34,11 +34,11 @@ document.getElementById('btn-save-url')?.addEventListener('click', saveUrlAndCon
 async function sendToActiveTab(payload) {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab?.id) return;
-  try {
-    await chrome.tabs.sendMessage(tab.id, payload);
+  const r = await chrome.runtime.sendMessage({ type: 'SEND_TO_TAB', tabId: tab.id, payload }).catch(() => null);
+  if (r?.ok) {
     window.close();
-  } catch {
-    statusEl.textContent = 'Reload this tab once so the capture bar attaches.';
+  } else {
+    statusEl.textContent = r?.error || 'Open a regular http/https tab to pin elements.';
   }
 }
 

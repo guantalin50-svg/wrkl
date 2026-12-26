@@ -9,9 +9,44 @@ async function getStudioUrl() {
   return String(res.studioUrl || DEFAULT_STUDIO).replace(/\/+$/, '');
 }
 
+async function ensureInjected(tabId) {
+  try {
+    await chrome.tabs.sendMessage(tabId, { type: 'PING' });
+    return true;
+  } catch {
+    try {
+      await chrome.scripting.executeScript({ target: { tabId }, files: ['page-hook.js'], world: 'MAIN' });
+      await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+chrome.commands?.onCommand?.addListener(async (command) => {
+  if (command !== 'start-pin') return;
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.id) return;
+  if (await ensureInjected(tab.id)) {
+    chrome.tabs.sendMessage(tab.id, { type: 'START_PIN' }).catch(() => {});
+  }
+});
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
     const base = await getStudioUrl();
+
+    if (msg.type === 'SEND_TO_TAB') {
+      const ok = await ensureInjected(msg.tabId);
+      if (!ok) return sendResponse({ ok: false, error: 'Cannot attach to this Chrome system page (open a regular http/https tab).' });
+      try {
+        const res = await chrome.tabs.sendMessage(msg.tabId, msg.payload);
+        return sendResponse({ ok: true, res });
+      } catch (err) {
+        return sendResponse({ ok: false, error: err?.message || 'Could not reach tab' });
+      }
+    }
 
     if (msg.type === 'GET_CONFIG') {
       const cfg = await chrome.storage.sync.get(['studioUrl', 'enabled']);
