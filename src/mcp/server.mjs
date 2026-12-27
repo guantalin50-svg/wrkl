@@ -19,6 +19,7 @@ import { webSearch, webBrowse } from '../departments/web-search.mjs';
 import { createAiBrain } from '../departments/brain.mjs';
 import { createMeetBridge } from '../departments/meet-bridge.mjs';
 import { CXO_TOOL_NAMES, handleCxoToolCall } from '../departments/cxo-tools.mjs';
+import { TODO_TOOLS, TODO_TOOL_NAMES, createTodoStore, handleTodoToolCall } from '../departments/todos.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { addDecision, addPitfall, compileContextPack, loadDecisions, loadPitfalls, updateProductRegistry } from '../registry/compile.mjs';
 
@@ -454,6 +455,7 @@ export const MCP_TOOLS = [
     },
   },
   ...DEPARTMENT_TOOLS,
+  ...TODO_TOOLS,
 ];
 
 export class ControlPlane {
@@ -974,6 +976,18 @@ export class ControlPlane {
         const proj = (state.projects || []).find((p) => p.id === pid) || null;
         const compiled = compileContextPack({ scope: args.scope || (task?.paths?.[0] || ''), task, regDir: this.regDir });
         if (proj?.charter) compiled.pack.projectCharter = { projectId: proj.id, name: proj.name, ...proj.charter };
+        const todoStore = this._todoStore || (this._todoStore = createTodoStore({ dataDir: this.dataDir, mcpPlane: this }));
+        compiled.pack.activeTodos = todoStore.getActiveContextTodos({ projectId: pid, maxItems: 10 });
+        const pulseRow = todoStore.listProjectPulses({ projectId: pid }).pulses?.[0]?.pulse || null;
+        if (pulseRow) {
+          compiled.pack.projectPulse = {
+            status: pulseRow.status,
+            summary: pulseRow.summary,
+            nextMilestone: pulseRow.nextMilestone || '',
+            blockers: pulseRow.blockers || [],
+            updatedAt: pulseRow.updatedAt,
+          };
+        }
         compiled.upstreamContext = getUpstreamContextForTask(state, task, this.repoDir);
         return compiled;
       }
@@ -1972,6 +1986,9 @@ export class ControlPlane {
       }
 
       default: {
+        if (TODO_TOOL_NAMES.has(name)) {
+          return handleTodoToolCall({ name, args, plane: this });
+        }
         const deptOut = handleDepartmentTool(this, state, name, args);
         if (deptOut !== null) return deptOut;
         throw new Error(`Unknown MCP tool: ${name}`);

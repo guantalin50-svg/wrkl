@@ -21,6 +21,7 @@
 
   const GROUP_FOR_VIEW = {
     home: 'home',
+    todos: 'todos',
     live: 'live',
     departments: 'departments',
     captures: 'captures',
@@ -34,6 +35,7 @@
 
   const VIEW_LABELS = {
     home: 'Overview',
+    todos: 'To-Dos & Notes',
     live: 'Builder Advisories',
     departments: 'Specs & Artboards',
     captures: 'Visual Captures',
@@ -328,6 +330,7 @@
     const keepQuery = curHash.startsWith(`#${target}?`) ? curHash.slice(target.length + 1) : '';
     try { history.replaceState(null, '', `#${target}${keepQuery}`); } catch {}
     if (target === 'home') renderHomeView();
+    if (target === 'todos' && typeof window.renderTodosView === 'function') window.renderTodosView();
     if (target === 'org' && typeof window.renderOrgMapView === 'function') window.renderOrgMapView();
     if (target === 'departments' && typeof window.renderDepartmentsView === 'function') window.renderDepartmentsView();
     if (target === 'captures' && typeof window.renderCapturesView === 'function') window.renderCapturesView();
@@ -384,6 +387,7 @@
     const activeSec = document.querySelector('main.stage > section.view.active');
     const id = activeSec?.id || 'view-home';
     if (id === 'view-home') renderHomeView();
+    else if (id === 'view-todos') window.renderTodosView?.();
     else if (id === 'view-live') window.renderConsultancyHub?.();
     else if (id === 'view-departments') window.renderDepartmentsView?.();
     else if (id === 'view-captures') window.renderCapturesView?.();
@@ -564,6 +568,7 @@
       </div>
 
       <div id="home-summons-slot"></div>
+      <div id="home-pulses-slot"></div>
 
       <div class="v4-hybrid-grid">
         <!-- Left Column: Woad Blue Wave Focus Card + Sol/Astra A/B Gauge + Wave Execution Train + Specs -->
@@ -651,6 +656,9 @@
     document.getElementById('home-open-eng-btn').onclick = () => switchView('briefing');
     document.getElementById('door-open-knowledge').onclick = () => switchView('brain');
     document.getElementById('home-open-caps-btn').onclick = () => switchView('captures');
+
+    // 0. Project Health Pulses Strip (On Track / At Risk / Off Track) + Live To-Do badge
+    window.renderProjectPulsesStrip?.('home-pulses-slot', selPid);
 
     // 1. Advisories (always includes GLOBAL + project scoped!)
     apiJson(`/api/consultancy/engagements${pq}${pq ? '&' : '?'}includeGlobal=1`).catch(() => ({ engagements: [] })).then((engData) => {
@@ -937,7 +945,9 @@
 
     const isRo = Boolean(window.WRKL_READ_ONLY);
     const quickItems = [
-      { label: 'Overview', sub: 'Workspace status, recent reports & product specs', run: () => switchView('home') },
+      { label: 'Overview', sub: 'Workspace status, project health pulses, reports & product specs', run: () => switchView('home') },
+      { label: 'To-Dos & Notes', sub: 'Inbox triage, Now (AI-injected), Later parking lot & private notes (g t)', run: () => switchView('todos') },
+      { label: '+ Quick Capture To-Do / Note', sub: 'Add a short-lived, long-lived, or private item (shortcut: C)', run: () => window.openQuickTodoModal?.() },
       { label: 'Reports & Audits', sub: 'Deep research, codebase audits, PDFs & slide decks', run: () => window.openConsultancyCases?.() },
       { label: 'Model Routing Matrix', sub: 'Inspect or configure model assignments per analysis stage', run: () => window.openConsultancyModels?.() },
       { label: 'Product Planning', sub: 'Research dossiers, PRDs, UI prototypes & feasibility reviews', run: () => switchView('departments') },
@@ -995,6 +1005,47 @@
       const q = inp.value.trim();
       if (!q) return renderList(quickItems);
       const ql = q.toLowerCase();
+      const todoMatch = q.match(/^(?:todo|t|note)\s*:\s*(.+)$/i);
+      if (todoMatch) {
+        const cleanTitle = todoMatch[1].trim();
+        const isNote = /^note\s*:/i.test(q);
+        return renderList([
+          {
+            label: `+ Add to ${isNote ? 'Personal & Notes' : 'Inbox / Triage'}: "${cleanTitle}"`,
+            sub: 'Press Enter to save immediately without leaving your current view',
+            run: async () => {
+              try {
+                await apiJson('/api/todos', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ title: cleanTitle, bucket: isNote ? 'personal' : 'inbox', projectId: getActiveProjectId() }),
+                });
+                toast(`Captured to ${isNote ? 'Personal & Notes' : 'Inbox'} ✓`);
+                if (document.getElementById('view-todos')?.classList.contains('active')) window.renderTodosView?.();
+              } catch (err) {
+                toast(err.message || 'Capture failed', 'error');
+              }
+            },
+          },
+          {
+            label: `+ Add to Now (AI-Injected): "${cleanTitle}"`,
+            sub: 'Active focus item — shared with AI across /compact',
+            run: async () => {
+              try {
+                await apiJson('/api/todos', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ title: cleanTitle, bucket: 'now', projectId: getActiveProjectId() }),
+                });
+                toast('Captured to Now (AI Active) ✓');
+                if (document.getElementById('view-todos')?.classList.contains('active')) window.renderTodosView?.();
+              } catch (err) {
+                toast(err.message || 'Capture failed', 'error');
+              }
+            },
+          },
+        ]);
+      }
       const localHits = quickItems.filter((x) => `${x.label} ${x.sub || ''}`.toLowerCase().includes(ql));
       renderList(localHits);
       clearTimeout(timer);
@@ -1415,7 +1466,7 @@
       if (chordPrefix === 'g') {
         clearTimeout(chordTimer);
         chordPrefix = '';
-        const map = { o: 'home', a: 'live', p: 'departments', c: 'captures', e: 'briefing', k: 'brain', s: 'health' };
+        const map = { o: 'home', t: 'todos', a: 'live', p: 'departments', c: 'captures', e: 'briefing', k: 'brain', s: 'health' };
         if (map[k]) { e.preventDefault(); switchView(map[k]); }
         return;
       }

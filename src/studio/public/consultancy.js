@@ -590,6 +590,7 @@
             </div>
           </div>
           <div style="display:flex;gap:7px;flex-wrap:wrap">
+            <button class="btn-secondary" id="case-park-todo-btn" type="button">Park in To-Dos</button>
             ${c.boardMemoMarkdown ? '<button class="btn-secondary" id="case-copy-btn" type="button">Copy Markdown</button>' : ''}
             ${c.status !== 'approved' && c.boardMemoMarkdown ? '<button class="btn-secondary" id="case-approve-btn" type="button" style="color:var(--v2-good) !important">Approve Advisory</button>' : ''}
             ${c.boardMemoMarkdown ? '<button class="btn-primary" id="case-doc-artboard-btn" type="button">Docs &amp; PDF Artboard</button>' : ''}
@@ -780,6 +781,16 @@
       }
     });
 
+    document.getElementById('case-park-todo-btn')?.addEventListener('click', () => {
+      window.wrklParkTodo?.({
+        title: c.title || `Advisory ${c.id}`,
+        body: `Advisory ${c.id} (v${c.version || 1})\n\nDocs Artboard: /api/consultancy/engagements/${c.id}/doc`,
+        bucket: 'later',
+        priority: 'p2',
+        projectId: c.projectId && c.projectId !== 'default' ? c.projectId : undefined,
+        sourceRef: { kind: 'advisory', id: c.id },
+      });
+    });
     const copyBtn = document.getElementById('case-copy-btn');
     if (copyBtn) {
       copyBtn.onclick = async () => {

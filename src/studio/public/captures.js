@@ -572,6 +572,7 @@
     const footerHtml = `
       <button class="btn-primary" id="wk-save-btn" type="button">Save Edits</button>
       <button class="btn-secondary" id="wk-doc-btn" type="button">Docs &amp; PDF ↗</button>
+      <button class="btn-secondary" id="wk-park-todo" type="button">Park in To-Dos</button>
       <button class="btn-secondary" id="wk-send-cxo" type="button">Send to CXO</button>
       <button class="btn-secondary" id="wk-send-plan" type="button">To Planning</button>
       <button class="btn-secondary" id="wk-del-btn" type="button" style="margin-left:auto;color:var(--v2-bad) !important">Delete</button>
@@ -818,6 +819,16 @@
         const planBtn = document.getElementById('wk-send-plan');
         cxoBtn?.addEventListener('click', () => dispatch('cxo', cxoBtn, 'Send to CXO'));
         planBtn?.addEventListener('click', () => dispatch('planning', planBtn, 'To Planning'));
+        document.getElementById('wk-park-todo')?.addEventListener('click', () => {
+          window.wrklParkTodo?.({
+            title: draft.title || c.title || `Walkthrough ${c.id}`,
+            body: `${draft.summary || ''}\n\nSource Walkthrough: ${c.id} (/api/captures/${c.id}/doc)`,
+            bucket: 'inbox',
+            priority: c.intent === 'reference' ? 'p2' : 'p1',
+            projectId: c.projectId || undefined,
+            sourceRef: { kind: 'capture', id: c.id },
+          });
+        });
 
         document.getElementById('wk-del-btn')?.addEventListener('click', () => {
           window.wrklUI?.openConfirm({
@@ -1098,6 +1109,7 @@
 
     const footerHtml = `
       <button class="btn-secondary" id="cap-open-doc-btn" type="button">Docs Artboard ↗</button>
+      <button class="btn-secondary" id="cap-park-todo-btn" type="button">Park in To-Dos</button>
       <button class="btn-secondary" id="cap-copy-md-btn" type="button">Copy Markdown for AI</button>
       ${c.status !== 'resolved' ? '<button class="btn-primary" id="cap-mark-resolved" type="button">Mark Resolved ✓</button>' : '<button class="btn-secondary" id="cap-mark-open" type="button">Reopen</button>'}
       ${c.status === 'open' ? '<button class="btn-secondary" id="cap-mark-prog" type="button">In Progress</button>' : ''}
@@ -1172,6 +1184,16 @@
           close();
           renderCapturesView();
         };
+        document.getElementById('cap-park-todo-btn')?.addEventListener('click', () => {
+          window.wrklParkTodo?.({
+            title: c.title || `Fix capture ${c.id}`,
+            body: `${c.note || ''}\n\nURL: ${c.url || ''}\nSource Capture: ${c.id} (/api/captures/${c.id}/doc)`,
+            bucket: 'inbox',
+            priority: c.severity === 'p0' ? 'p0' : c.severity === 'p1' ? 'p1' : 'p2',
+            projectId: c.projectId || undefined,
+            sourceRef: { kind: 'capture', id: c.id },
+          });
+        });
         document.getElementById('cap-mark-resolved')?.addEventListener('click', () => patchStatus('resolved'));
         document.getElementById('cap-mark-open')?.addEventListener('click', () => patchStatus('open'));
         document.getElementById('cap-mark-prog')?.addEventListener('click', () => patchStatus('in_progress'));

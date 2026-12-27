@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { totalmem } from 'node:os';
+import { createTodoStore } from '../departments/todos.mjs';
 
 function runCmd(cmd, args, cwd, timeout = 45_000, extraEnv = {}, onLine = null) {
   return new Promise((resolve) => {
@@ -278,6 +279,10 @@ export function createRefinery({ mcpPlane, home = process.env.HOME || '$HOME' })
             t.updatedAt = t.mergedAt;
           });
           integrationHead = mergedSha;
+          try {
+            const ts = mcpPlane._todoStore || (mcpPlane._todoStore = createTodoStore({ dataDir: mcpPlane.dataDir, mcpPlane }));
+            ts.autoCloseByTask(taskId, { commitSha: mergedSha });
+          } catch {}
           lastMessage = `${taskId} already in ${branchName} (${integrationHead}).`;
           recordHistory({ taskId, title: taskTitle, sha: mergedSha, outcome: 'merged', durationSec: Math.round((Date.now() - jobStart) / 1000), summary: 'Already on trunk' });
           return;
@@ -377,6 +382,10 @@ export function createRefinery({ mcpPlane, home = process.env.HOME || '$HOME' })
               t.updatedAt = t.mergedAt;
             });
             integrationHead = mergedSha;
+            try {
+              const ts = mcpPlane._todoStore || (mcpPlane._todoStore = createTodoStore({ dataDir: mcpPlane.dataDir, mcpPlane }));
+              ts.autoCloseByTask(taskId, { commitSha: mergedSha });
+            } catch {}
             lastMessage = `Integrated ${taskId} (affected typecheck passed) → ${branchName} @ ${integrationHead}.`;
             const mergeDurSec = Math.round((Date.now() - jobStart) / 1000);
             recordHistory({ taskId, title: taskTitle, sha: integrationHead, outcome: 'merged', durationSec: mergeDurSec, summary: isFastMerged ? 'Fast-merged (VP pre-verified)' : 'Merged & affected typecheck passed' });
@@ -492,6 +501,10 @@ export function createRefinery({ mcpPlane, home = process.env.HOME || '$HOME' })
                   });
                 } catch { /* ignore */ }
               }
+              try {
+                const ts = mcpPlane._todoStore || (mcpPlane._todoStore = createTodoStore({ dataDir: mcpPlane.dataDir, mcpPlane }));
+                ts.resurfaceNextWave(pid);
+              } catch {}
             });
           }
         } else {

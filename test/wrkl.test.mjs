@@ -1452,3 +1452,138 @@ test('wrkl Capture v2: video Range 206, 90s Instant Replay, HAR 1.2 + GraphQL + 
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('15. Linear-grade To-Dos, Triage, Notes, Anti-Rot Privacy & Project Health Pulses (HTTP + MCP + Auto-Close)', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wrkl-todos-'));
+  const regDir = path.join(tmp, '.wrkl', 'registry');
+  fs.mkdirSync(regDir, { recursive: true });
+  fs.writeFileSync(path.join(regDir, 'product.json'), JSON.stringify({ name: 'test-app', modules: {}, testingPolicy: {}, budgetPolicy: {} }));
+  fs.writeFileSync(path.join(regDir, 'decisions.json'), JSON.stringify({ decisions: [] }));
+  fs.writeFileSync(path.join(regDir, 'pitfalls.json'), JSON.stringify({ pitfalls: [] }));
+  const cfg = validateConfig({
+    ...buildDefaultConfig(tmp),
+    studio: { host: '127.0.0.1', port: 0, dataDir: '.wrkl/data', registryDir: '.wrkl/registry', artifactsDir: '.wrkl/artifacts' },
+  }, tmp);
+  const srv = await startStudioServer({ config: cfg, demoMode: true });
+  const base = srv.url;
+  const mcpCall = async (name, args = {}) => {
+    const res = await fetch(`${base}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+    }).then((r) => r.json());
+    assert.ok(!res.result?.isError, `MCP tool ${name} failed: ${res.result?.content?.[0]?.text}`);
+    return JSON.parse(res.result.content[0].text);
+  };
+
+  try {
+    // 1. Founder creates a PRIVATE personal note via HTTP
+    const privRes = await fetch(`${base}/api/todos`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Private founder payroll & equity note',
+        body: 'Strictly human-only personal thoughts.',
+        bucket: 'personal',
+      }),
+    }).then((r) => r.json());
+    assert.equal(privRes.ok, true);
+    assert.equal(privRes.todo.visibility, 'private');
+
+    // 2. Create 12 active 'now' todos (2 pinned) + 1 'later' todo + duplicate check
+    const pinned1 = await mcpCall('wl_todo_add', {
+      title: 'Fix Pilot Acme Stripe webhook retry',
+      bucket: 'now',
+      priority: 'p0',
+      customer: 'Pilot · Acme Agency',
+      pinnedToContext: true,
+      checklist: ['Add idempotency key', 'Verify retry backoff'],
+    });
+    assert.equal(pinned1.ok, true);
+    assert.equal(pinned1.todo.checklistTotal, 2);
+
+    // Duplicate detection + dedupe flag
+    const dupCheck = await mcpCall('wl_todo_add', {
+      title: 'Fix Pilot Acme Stripe webhook retry',
+      bucket: 'now',
+      dedupe: true,
+    });
+    assert.equal(dupCheck.deduplicated, true);
+    assert.equal(dupCheck.todo.id, pinned1.todo.id);
+
+    for (let i = 0; i < 11; i++) {
+      await mcpCall('wl_todo_add', {
+        title: `Active focus task number ${i + 1}`,
+        bucket: 'now',
+        priority: 'p2',
+      });
+    }
+    const laterItem = await mcpCall('wl_todo_add', {
+      title: 'Explore multi-region read replicas next quarter',
+      bucket: 'later',
+      priority: 'p3',
+    });
+    assert.equal(laterItem.ok, true);
+
+    // 3. Strict Privacy + Zero-Poisoning Cap (<=10) in wl_todo_list and wl_context_get
+    const agentList = await mcpCall('wl_todo_list', { bucket: 'all', status: 'open' });
+    assert.ok(!agentList.todos.some((t) => t.id === privRes.todo.id), 'Private personal note MUST NOT leak to AI agents');
+    assert.ok(agentList.todos.some((t) => t.id === laterItem.todo.id), 'Later item MUST be searchable via wl_todo_list');
+
+    const ctx = await mcpCall('wl_context_get', { scope: 'apps/api' });
+    assert.ok(Array.isArray(ctx.pack.activeTodos), 'wl_context_get must include activeTodos');
+    assert.equal(ctx.pack.activeTodos.length, 10, 'activeTodos must be hard-capped at 10 to prevent context bloat');
+    assert.equal(ctx.pack.activeTodos[0].id, pinned1.todo.id, 'Pinned P0 item must be first in activeTodos');
+    assert.ok(!ctx.pack.activeTodos.some((t) => t.id === privRes.todo.id), 'Private note must never inject into wl_context_get');
+    assert.ok(!ctx.pack.activeTodos.some((t) => t.id === laterItem.todo.id), 'Later item must never auto-inject into wl_context_get');
+
+    // 4. Snooze (next_wave + resurface) & Sub-checklist update
+    const snz = await mcpCall('wl_todo_snooze', { id: pinned1.todo.id, preset: 'next_wave' });
+    assert.equal(snz.todo.isSnoozed, true);
+    const ctxWhileSnoozed = await mcpCall('wl_context_get', {});
+    assert.ok(!ctxWhileSnoozed.pack.activeTodos.some((t) => t.id === pinned1.todo.id), 'Snoozed item must stay hidden from activeTodos');
+    srv.mcpPlane._todoStore.resurfaceNextWave(null);
+    const afterResurface = await mcpCall('wl_todo_list', { bucket: 'now', status: 'open' });
+    assert.ok(afterResurface.todos.some((t) => t.id === pinned1.todo.id && !t.isSnoozed), 'Next-wave snoozed item must resurface');
+
+    // 5. Promote to Story + Auto-Close on Refinery Merge
+    const promoted = await mcpCall('wl_todo_promote', { id: pinned1.todo.id, target: 'story', paths: ['apps/api/src/webhooks.ts'] });
+    assert.equal(promoted.ok, true);
+    assert.ok(promoted.story?.id, 'Promote to story must create a story');
+    assert.ok(promoted.todo.linkedTaskId, 'Promote to story must link taskId for auto-close');
+
+    const autoClosed = srv.mcpPlane._todoStore.autoCloseByTask(promoted.todo.linkedTaskId, { commitSha: 'deadbeef1234' });
+    assert.deepEqual(autoClosed.closedIds, [pinned1.todo.id]);
+    const closedGet = await fetch(`${base}/api/todos/${encodeURIComponent(pinned1.todo.id)}`).then((r) => r.json());
+    assert.equal(closedGet.todo.status, 'done');
+    assert.equal(closedGet.todo.autoClosedByMerge, true);
+    assert.equal(closedGet.todo.completedCommitSha, 'deadbeef1234');
+
+    // 6. Docs Artboard render for rich Markdown note
+    const docRes = await fetch(`${base}/api/todos/${encodeURIComponent(privRes.todo.id)}/doc`);
+    assert.equal(docRes.status, 200);
+    const docHtml = await docRes.text();
+    assert.match(docHtml, /Private founder payroll/);
+
+    // 7. Project Health Pulses (MCP + HTTP + wl_context_get)
+    const pulseSet = await mcpCall('wl_project_pulse_set', {
+      projectId: 'default',
+      status: 'on_track',
+      summary: 'Wave 1 & 2 merged cleanly; pilot rollout ready.',
+      nextMilestone: 'Staging smoke pass',
+      blockers: [],
+    });
+    assert.equal(pulseSet.ok, true);
+    assert.equal(pulseSet.pulse.status, 'on_track');
+
+    const pulseHttp = await fetch(`${base}/api/project-pulses`).then((r) => r.json());
+    assert.equal(pulseHttp.ok, true);
+    assert.ok(pulseHttp.pulses.some((p) => p.pulse?.status === 'on_track'));
+
+    const ctxWithPulse = await mcpCall('wl_context_get', { projectId: 'default' });
+    assert.equal(ctxWithPulse.pack.projectPulse?.status, 'on_track');
+  } finally {
+    await srv.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

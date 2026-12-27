@@ -20,6 +20,7 @@ import { createMeetBridge } from './meet-bridge.mjs';
 import { createConsultancyEngine } from './consultancy.mjs';
 import { createMeetingOrchestrator } from './meet-orchestrator.mjs';
 import { createCaptureStore, formatCaptureMarkdown } from './captures.mjs';
+import { createTodoStore, formatTodoMarkdown } from './todos.mjs';
 import { synthesizeWalkthroughReport, renderWalkthroughDocArtboard, formatWalkthroughForAgent } from './walkthrough-ai.mjs';
 
 const MEDIA_MIME = {
@@ -58,6 +59,7 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
   const liveProvider = createLiveProvider({ config, repoDir: effectiveRepoDir, mcpPlane, aiBrain, webSearchFn: webSearch });
   const meetOrchestrator = mcpPlane._meetOrchestrator || (mcpPlane._meetOrchestrator = createMeetingOrchestrator({ liveProvider, meetBridge, mcpPlane, aiBrain, webSearchFn: webSearch, repoDir: effectiveRepoDir }));
   const captureStore = mcpPlane._captureStore || (mcpPlane._captureStore = createCaptureStore({ dataDir: mcpPlane.dataDir, mcpPlane }));
+  const todoStore = mcpPlane._todoStore || (mcpPlane._todoStore = createTodoStore({ dataDir: mcpPlane.dataDir, mcpPlane }));
 
   function resolveArtboardVendorFile(filename) {
     const clean = String(filename || '').replace(/[^A-Za-z0-9._-]/g, '');
@@ -1122,6 +1124,106 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
           const out = captureStore.deleteCapture(cid);
           return sendJson(res, out.ok ? 200 : 404, out, CAPTURE_CORS);
         }
+      }
+
+      // ─── Linear-Grade To-Dos, Triage, Notes & Project Health Pulses ───
+      if (pathname.startsWith('/api/todos') || pathname.startsWith('/api/project-pulses')) {
+        if (req.method === 'OPTIONS') {
+          res.writeHead(204, CAPTURE_CORS);
+          res.end();
+          return true;
+        }
+      }
+
+      if (req.method === 'GET' && pathname === '/api/todos') {
+        const out = todoStore.listTodos({
+          bucket: url.searchParams.get('bucket') || 'all',
+          status: url.searchParams.get('status') || 'open',
+          projectId: url.searchParams.get('projectId') || 'all',
+          customer: url.searchParams.get('customer') || '',
+          query: url.searchParams.get('q') || '',
+          includeSnoozed: url.searchParams.get('includeSnoozed') === '1',
+          limit: Number(url.searchParams.get('limit') || 200),
+          forAgent: false,
+        });
+        return sendJson(res, 200, out, CAPTURE_CORS);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/todos') {
+        const body = await readJsonBody(req, 512 * 1024);
+        const out = todoStore.createTodo(body || {}, { forAgent: false });
+        return sendJson(res, out.ok ? 201 : 400, out, CAPTURE_CORS);
+      }
+
+      const todoActionMatch = pathname.match(/^\/api\/todos\/(TD-[A-Za-z0-9]+)\/(complete|snooze|promote|doc)$/);
+      if (todoActionMatch) {
+        const [, tid, action] = todoActionMatch;
+        if (action === 'doc' && req.method === 'GET') {
+          const item = todoStore.getTodo(tid, { forAgent: false });
+          if (!item) return sendJson(res, 404, { ok: false, error: 'Todo not found' }, CAPTURE_CORS);
+          const html = renderDocArtboardHtml({
+            id: item.id,
+            title: item.title,
+            subtitle: item.customer ? `Customer / Pilot: ${item.customer}` : (item.projectId && item.projectId !== 'all' ? `Project: ${item.projectId}` : 'Workloom Studio Note'),
+            kind: item.isNote ? 'note' : 'prd',
+            badge: item.bucket === 'personal' ? 'PERSONAL NOTE' : item.bucket === 'now' ? 'ACTIVE TO-DO' : item.bucket === 'later' ? 'LONG-LIVED NOTE' : 'TRIAGE NOTE',
+            scope: item.projectId && item.projectId !== 'all' ? item.projectId : 'GLOBAL',
+            author: item.sourceAgent || 'Founder',
+            updatedAt: String(item.updatedAt || item.createdAt || '').slice(0, 10),
+            markdown: formatTodoMarkdown(item),
+          }, {
+            embed: url.searchParams.get('embed') === '1',
+            pdfPreview: url.searchParams.get('pdf') === '1',
+            autoPrint: url.searchParams.get('print') === '1',
+          });
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', ...CAPTURE_CORS });
+          res.end(html);
+          return true;
+        }
+        if (action === 'complete' && req.method === 'POST') {
+          const body = await readJsonBody(req, 65536).catch(() => ({}));
+          const out = todoStore.completeTodo(tid, body || {}, { forAgent: false });
+          return sendJson(res, out.ok ? 200 : 404, out, CAPTURE_CORS);
+        }
+        if (action === 'snooze' && req.method === 'POST') {
+          const body = await readJsonBody(req, 65536).catch(() => ({}));
+          const out = todoStore.snoozeTodo(tid, body || {}, { forAgent: false });
+          return sendJson(res, out.ok ? 200 : 400, out, CAPTURE_CORS);
+        }
+        if (action === 'promote' && req.method === 'POST') {
+          const body = await readJsonBody(req, 65536).catch(() => ({}));
+          const out = todoStore.promoteTodo(tid, body || {}, { forAgent: false });
+          return sendJson(res, out.ok ? 200 : 400, out, CAPTURE_CORS);
+        }
+      }
+
+      const todoIdMatch = pathname.match(/^\/api\/todos\/(TD-[A-Za-z0-9]+)$/);
+      if (todoIdMatch) {
+        const tid = todoIdMatch[1];
+        if (req.method === 'GET') {
+          const item = todoStore.getTodo(tid, { forAgent: false });
+          return sendJson(res, item ? 200 : 404, item ? { ok: true, todo: item } : { ok: false, error: 'Not found' }, CAPTURE_CORS);
+        }
+        if (req.method === 'PATCH') {
+          const body = await readJsonBody(req, 512 * 1024);
+          const out = todoStore.updateTodo(tid, body || {}, { forAgent: false });
+          return sendJson(res, out.ok ? 200 : 404, out, CAPTURE_CORS);
+        }
+        if (req.method === 'DELETE') {
+          const out = todoStore.deleteTodo(tid);
+          return sendJson(res, out.ok ? 200 : 404, out, CAPTURE_CORS);
+        }
+      }
+
+      if (req.method === 'GET' && pathname === '/api/project-pulses') {
+        const pid = url.searchParams.get('projectId') || null;
+        return sendJson(res, 200, todoStore.listProjectPulses({ projectId: pid }), CAPTURE_CORS);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/project-pulses') {
+        const body = await readJsonBody(req, 131072);
+        const out = todoStore.setProjectPulse(body || {});
+        return sendJson(res, out.ok ? 200 : 400, out, CAPTURE_CORS);
       }
 
       return false;
