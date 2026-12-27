@@ -1413,6 +1413,40 @@ test('wrkl Capture v2: video Range 206, 90s Instant Replay, HAR 1.2 + GraphQL + 
     assert.ok(multiSyn.capture.walkthroughReport.frames.some((f) => f.badge === 'TAKEAWAY' && /Files folder/i.test(f.note)), 'Late narrated takeaway after last screenshot must be preserved');
     const resyn = await fetch(`${srv.url}/api/captures/${encodeURIComponent(multiSyn.capture.id)}/resynthesize`, { method: 'POST' }).then((r) => r.json());
     assert.equal(resyn.ok, true);
+
+    // 14. Virtual-Key Proxy v2: Responses API cached-token metering + daily UTC hard cap + allowlist
+    const { calcCostUsd, createVirtualKeyProxy } = await import('../src/studio/vkey-proxy.mjs');
+    const cachedCost = calcCostUsd('gpt-6.2-sol', {
+      input_tokens: 1_000_000,
+      input_tokens_details: { cached_tokens: 900_000 },
+      output_tokens: 10_000,
+    });
+    // 100k uncached * $2.50/M ($0.25) + 900k cached * $0.25/M ($0.225) + 10k out * $10/M ($0.10) = $0.575
+    assert.ok(Math.abs(cachedCost - 0.575) < 0.0001, `expected ~$0.575 cached cost, got ${cachedCost}`);
+
+    const vkTmp = path.join(tmp, 'vkey-test');
+    const vkp = createVirtualKeyProxy({ dataDir: vkTmp, upstreamBaseUrl: 'http://127.0.0.1:1/v1' });
+    const kDaily = vkp.ensureKey({ name: 'test-daily', dailyBudgetUsd: 1, allowedModels: ['gpt-6.2-sol'], rpmLimit: 60 });
+    // Force spend >= daily cap in keys file and verify 429 workloom_daily_cap_exceeded
+    const vkFile = path.join(vkTmp, 'virtual-keys.json');
+    const vkJson = JSON.parse(fs.readFileSync(vkFile, 'utf8'));
+    vkJson.keys[0].spentTodayUsd = 1.05;
+    fs.writeFileSync(vkFile, JSON.stringify(vkJson, null, 2));
+    const vkpReload = createVirtualKeyProxy({ dataDir: vkTmp, upstreamBaseUrl: 'http://127.0.0.1:1/v1' });
+    let capStatus = 0;
+    let capBody = '';
+    const fakeRes = {
+      writeHead: (st) => { capStatus = st; },
+      end: (b) => { capBody = String(b || ''); },
+    };
+    await vkpReload.handleRequest(
+      { method: 'POST', headers: { authorization: `Bearer ${kDaily.key}` } },
+      fakeRes,
+      '/v1/responses',
+      async () => JSON.stringify({ model: 'gpt-6.2-sol', input: 'hi' }),
+    );
+    assert.equal(capStatus, 429);
+    assert.match(capBody, /workloom_daily_cap_exceeded/);
   } finally {
     await srv.close();
     fs.rmSync(tmp, { recursive: true, force: true });

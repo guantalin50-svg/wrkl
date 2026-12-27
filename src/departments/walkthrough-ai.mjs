@@ -14,6 +14,7 @@
  *   - Deterministic DOM-aligned fallback if offline / no LLM configured
  */
 import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { getAzureEntraToken } from './live-provider.mjs';
 import { renderDocArtboardHtml } from '../artboards/doc-artboard-runtime.mjs';
 
@@ -264,15 +265,30 @@ function buildDeterministicWalkthrough({ mode, sourceProduct, transcript, transc
   };
 }
 
+function resolveStudioProxyForWalkthrough() {
+  const proxyUrl = String(process.env.WRKL_VKEY_PROXY_URL || '').replace(/\/+$/, '');
+  if (!proxyUrl) return null;
+  try {
+    const keysFile = join(process.env.WRKL_STUDIO_DATA_DIR || join(process.env.HOME || '/tmp', '.wl', 'studio'), 'virtual-keys.json');
+    if (!existsSync(keysFile)) return null;
+    const data = JSON.parse(readFileSync(keysFile, 'utf8'));
+    const entry = (data.keys || []).find((k) => k.name === 'studio-consultancy' && !k.revoked && k.key);
+    if (entry) return { url: `${proxyUrl}/chat/completions`, token: entry.key };
+  } catch {}
+  return null;
+}
+
 async function callAzureFoundryVision({ system, userParts, maxTokens = 8000 }) {
+  const proxy = resolveStudioProxyForWalkthrough();
   const endpoint = String(process.env.AZURE_FOUNDRY_ENDPOINT || '').replace(/\/+$/, '');
-  if (!endpoint) throw new Error('AZURE_FOUNDRY_ENDPOINT not configured');
-  const token = await getAzureEntraToken();
+  if (!proxy && !endpoint) throw new Error('AZURE_FOUNDRY_ENDPOINT not configured');
+  const token = proxy ? proxy.token : await getAzureEntraToken();
+  const targetUrl = proxy ? proxy.url : `${endpoint}/openai/v1/chat/completions`;
   const models = ['gpt-6.3-astra', 'gpt-6.2-sol'];
   let lastErr = null;
   for (const model of models) {
     try {
-      const res = await fetch(`${endpoint}/openai/v1/chat/completions`, {
+      const res = await fetch(targetUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
@@ -287,7 +303,7 @@ async function callAzureFoundryVision({ system, userParts, maxTokens = 8000 }) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data?.error?.message || `HTTP ${res.status}`);
       const text = data?.choices?.[0]?.message?.content || '';
-      if (text) return { text, modelUsed: `azure-foundry/${model}` };
+      if (text) return { text, modelUsed: proxy ? `vkey-proxy/${model}` : `azure-foundry/${model}` };
     } catch (e) { lastErr = e; }
   }
   throw lastErr || new Error('Azure Foundry vision call failed');

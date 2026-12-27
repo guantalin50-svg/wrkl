@@ -498,18 +498,38 @@ function getProviderStatus() {
   };
 }
 
+function resolveStudioConsultancyProxy() {
+  const proxyUrl = String(process.env.WRKL_VKEY_PROXY_URL || '').replace(/\/+$/, '');
+  if (!proxyUrl) return null;
+  try {
+    const keysFile = join(process.env.WRKL_STUDIO_DATA_DIR || join(process.env.HOME || '/tmp', '.wl', 'studio'), 'virtual-keys.json');
+    if (!existsSync(keysFile)) return null;
+    const data = JSON.parse(readFileSync(keysFile, 'utf8'));
+    const entry = (data.keys || []).find((k) => k.name === 'studio-consultancy' && !k.revoked && k.key);
+    if (entry) return { url: `${proxyUrl}/chat/completions`, token: entry.key };
+  } catch {}
+  return null;
+}
+
 async function callAzureFoundry({ model, system, user, maxTokens = 12000 }) {
+  const proxy = resolveStudioConsultancyProxy();
   const ep = (process.env.AZURE_FOUNDRY_ENDPOINT || '').replace(/\/+$/, '');
-  if (!ep) throw new Error('AZURE_FOUNDRY_ENDPOINT not configured');
-  const entra = await getAzureEntraToken();
-  const apiKey = process.env.AZURE_FOUNDRY_API_KEY || '';
-  if (!entra && !apiKey) throw new Error('Azure Foundry authentication unavailable');
+  if (!proxy && !ep) throw new Error('AZURE_FOUNDRY_ENDPOINT not configured');
 
   const headers = { 'Content-Type': 'application/json' };
-  if (entra) headers.Authorization = `Bearer ${entra}`;
-  else headers['api-key'] = apiKey;
+  let targetUrl = '';
+  if (proxy) {
+    headers.Authorization = `Bearer ${proxy.token}`;
+    targetUrl = proxy.url;
+  } else {
+    const entra = await getAzureEntraToken();
+    const apiKey = process.env.AZURE_FOUNDRY_API_KEY || '';
+    if (!entra && !apiKey) throw new Error('Azure Foundry authentication unavailable');
+    if (entra) headers.Authorization = `Bearer ${entra}`;
+    else headers['api-key'] = apiKey;
+    targetUrl = `${ep}/openai/v1/chat/completions`;
+  }
 
-  const isReasoning = /^gpt-(5|6)/.test(model);
   const fallbacks = [model, 'gpt-6.3-astra', 'gpt-6.2-sol', 'kimi-k3.1-pro', 'deepseek-v4.1-flash-1017'].filter((v, i, a) => a.indexOf(v) === i);
   let lastErr = null;
 
@@ -524,7 +544,7 @@ async function callAzureFoundry({ model, system, user, maxTokens = 12000 }) {
     };
     if (/^gpt-(5|6)/.test(m)) body.reasoning_effort = 'low';
     try {
-      const res = await fetch(`${ep}/openai/v1/chat/completions`, {
+      const res = await fetch(targetUrl, {
         method: 'POST',
         headers,
         body: JSON.stringify(body),

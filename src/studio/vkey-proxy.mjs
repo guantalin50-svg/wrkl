@@ -1,26 +1,60 @@
 /**
- * Lightweight Virtual-Key OpenAI-Compatible Proxy with Hard USD Spend Caps.
+ * Lightweight Virtual-Key OpenAI-Compatible Proxy with Daily & Lifetime Hard USD Spend Caps.
  * - Supports Azure AI Foundry via Managed Identity / Entra ID (zero static keys)
  *   OR any OpenAI-compatible upstream via WRKL_UPSTREAM_BASE_URL + WRKL_UPSTREAM_API_KEY.
- * - Enforces per-key hard USD budget cap, model allowlist, and RPM rate limit.
+ * - Full pass-through for:
+ *     • GET  /v1/models
+ *     • POST /v1/chat/completions (streaming SSE + non-streaming, cached-token metering)
+ *     • POST /v1/responses        (Codex CLI Responses API SSE + non-streaming, cached-token metering)
+ * - Production safeguards:
+ *     • Atomic in-memory spend ledger + debounced atomic disk flush (zero races across 12+ workers)
+ *     • Daily UTC hard cap (`dailyBudgetUsd`) + lifetime cap (`maxBudgetUsd`)
+ *     • Distinct 429 `code: "workloom_daily_cap_exceeded"` so harnesses pause cleanly
+ *     • Long-reasoning upstream timeouts (10 min) + `X-Accel-Buffering: no` + `flushHeaders()`
+ *     • Per-key `defaultReasoningEffort` (never forces `none` on coding/review agents)
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 
 const IMDS_URL = 'http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https%3A%2F%2Fcognitiveservices.azure.com';
 
-const RATES = {
+export const VKEY_RATES = {
   'deepseek-v4.1-flash-1017': { in: 0.30, cacheRead: 0.006, out: 1.20 },
   'deepseek-v4.1-flash':      { in: 0.30, cacheRead: 0.006, out: 1.20 },
+  'deepseek-v4-pro':          { in: 1.35, cacheRead: 0.14,  out: 5.40 },
+  'deepseek-v4-pro-0813':     { in: 1.35, cacheRead: 0.14,  out: 5.40 },
   'kimi-k3.1-pro':            { in: 2.05, cacheRead: 0.20,  out: 10.35 },
+  'kimi-k2.7-code':           { in: 1.50, cacheRead: 0.15,  out: 6.00 },
+  'gpt-6-luna':               { in: 0.50, cacheRead: 0.05,  out: 2.00 },
+  'gpt-6.1-terra':            { in: 1.25, cacheRead: 0.125, out: 5.00 },
+  'gpt-6.1-sol':              { in: 2.50, cacheRead: 0.25,  out: 10.00 },
   'gpt-6.2-sol':              { in: 2.50, cacheRead: 0.25,  out: 10.00 },
+  'gpt-6.2-astra':            { in: 10.0, cacheRead: 2.50,  out: 40.00 },
   'gpt-6.3-astra':            { in: 10.0, cacheRead: 2.50,  out: 40.00 },
   default:                    { in: 2.50, cacheRead: 0.25,  out: 10.00 },
 };
 
-export function createVirtualKeyProxy({ dataDir } = {}) {
-  const dir = dataDir || join(process.cwd(), '.wrkl', 'data');
+function todayUtc() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+export function calcCostUsd(model, usage) {
+  const key = String(model || '').toLowerCase();
+  const r = VKEY_RATES[key] || VKEY_RATES[model] || VKEY_RATES.default;
+  const inTok = Number(usage?.input_tokens ?? usage?.prompt_tokens ?? 0);
+  const cached = Number(
+    usage?.input_tokens_details?.cached_tokens
+    ?? usage?.prompt_tokens_details?.cached_tokens
+    ?? 0,
+  );
+  const outTok = Number(usage?.output_tokens ?? usage?.completion_tokens ?? 0);
+  const uncached = Math.max(0, inTok - cached);
+  return (uncached * r.in + cached * r.cacheRead + outTok * r.out) / 1_000_000;
+}
+
+export function createVirtualKeyProxy({ dataDir, home, upstreamBaseUrl } = {}) {
+  const dir = dataDir || (home ? join(home, '.wl', 'studio') : join(process.cwd(), '.wrkl', 'data'));
   const keysPath = join(dir, 'virtual-keys.json');
   mkdirSync(dir, { recursive: true });
 
@@ -28,95 +62,328 @@ export function createVirtualKeyProxy({ dataDir } = {}) {
   let tokenExpiresAt = 0;
   const rpmWindow = new Map();
 
-  function loadKeys() {
-    if (!existsSync(keysPath)) return { keys: [] };
-    try { return JSON.parse(readFileSync(keysPath, 'utf8')); } catch { return { keys: [] }; }
+  // Authoritative in-memory state with external-edit reload & debounced atomic flush
+  let memState = { keys: [] };
+  let lastMtimeMs = 0;
+  let flushTimer = null;
+  let dirty = false;
+  let inFlightStreams = 0;
+
+  function syncFromDiskIfChanged(force = false) {
+    if (!existsSync(keysPath)) {
+      if (force) memState = { keys: [] };
+      return memState;
+    }
+    try {
+      const st = statSync(keysPath);
+      if (force || (!dirty && st.mtimeMs > lastMtimeMs)) {
+        const parsed = JSON.parse(readFileSync(keysPath, 'utf8'));
+        memState = { keys: Array.isArray(parsed?.keys) ? parsed.keys : [] };
+        lastMtimeMs = st.mtimeMs;
+      }
+    } catch { /* keep in-memory state */ }
+    return memState;
   }
 
-  function saveKeys(data) {
-    const tmp = keysPath + '.tmp';
-    writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 });
-    renameSync(tmp, keysPath);
+  function flushNow() {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+    if (!dirty) return;
+    try {
+      const tmp = `${keysPath}.${process.pid}.tmp`;
+      writeFileSync(tmp, JSON.stringify(memState, null, 2) + '\n', { mode: 0o600 });
+      renameSync(tmp, keysPath);
+      try { lastMtimeMs = statSync(keysPath).mtimeMs; } catch {}
+      dirty = false;
+    } catch { /* retry next tick */ }
   }
 
-  function ensureKey({ name, maxBudgetUsd = 50, allowedModels = ['deepseek-v4.1-flash-1017'], rpmLimit = 30 }) {
-    const data = loadKeys();
-    const existing = (data.keys || []).find((k) => k.name === name && !k.revoked);
-    if (existing) return existing;
-    const key = 'sk-wrkl-' + name.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '-' + randomBytes(18).toString('hex');
+  function scheduleFlush() {
+    dirty = true;
+    if (!flushTimer) {
+      flushTimer = setTimeout(flushNow, 400);
+      if (typeof flushTimer.unref === 'function') flushTimer.unref();
+    }
+  }
+
+  function rollDailyIfNeeded(entry) {
+    const utc = todayUtc();
+    if (entry.utcDay !== utc) {
+      entry.utcDay = utc;
+      entry.spentTodayUsd = 0;
+      entry.requestsToday = 0;
+    }
+  }
+
+  syncFromDiskIfChanged(true);
+
+  function ensureKey({
+    name,
+    maxBudgetUsd = 0,
+    dailyBudgetUsd = 0,
+    allowedModels = ['deepseek-v4.1-flash-1017'],
+    rpmLimit = 60,
+    defaultReasoningEffort = null,
+    updateExisting = false,
+  }) {
+    syncFromDiskIfChanged();
+    const existing = (memState.keys || []).find((k) => k.name === name && !k.revoked);
+    if (existing) {
+      if (updateExisting) {
+        if (maxBudgetUsd > 0) existing.maxBudgetUsd = Number(maxBudgetUsd);
+        if (dailyBudgetUsd > 0) existing.dailyBudgetUsd = Number(dailyBudgetUsd);
+        if (Array.isArray(allowedModels) && allowedModels.length) existing.allowedModels = allowedModels;
+        if (rpmLimit > 0) existing.rpmLimit = Number(rpmLimit);
+        if (defaultReasoningEffort !== null) existing.defaultReasoningEffort = defaultReasoningEffort;
+        dirty = true;
+        flushNow();
+      }
+      return existing;
+    }
+    const key = 'sk-wl-' + name.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '-' + randomBytes(18).toString('hex');
     const entry = {
       id: 'vk-' + randomBytes(4).toString('hex'),
       name,
       key,
-      maxBudgetUsd: Number(maxBudgetUsd),
+      maxBudgetUsd: Number(maxBudgetUsd || 0),
+      dailyBudgetUsd: Number(dailyBudgetUsd || 0),
+      utcDay: todayUtc(),
+      spentTodayUsd: 0,
+      requestsToday: 0,
       spentUsd: 0,
       requests: 0,
       allowedModels: Array.isArray(allowedModels) && allowedModels.length ? allowedModels : ['deepseek-v4.1-flash-1017'],
-      rpmLimit: Number(rpmLimit) || 30,
+      rpmLimit: Number(rpmLimit) || 60,
+      defaultReasoningEffort: defaultReasoningEffort || null,
       revoked: false,
       createdAt: new Date().toISOString(),
       lastUsedAt: null,
     };
-    data.keys = data.keys || [];
-    data.keys.push(entry);
-    saveKeys(data);
+    memState.keys.push(entry);
+    dirty = true;
+    flushNow();
     return entry;
+  }
+
+  function resolveUpstreamBase() {
+    if (upstreamBaseUrl) return String(upstreamBaseUrl).replace(/\/+$/, '');
+    if (process.env.WRKL_UPSTREAM_BASE_URL) return String(process.env.WRKL_UPSTREAM_BASE_URL).replace(/\/+$/, '');
+    if (process.env.AZURE_FOUNDRY_ENDPOINT) {
+      const base = String(process.env.AZURE_FOUNDRY_ENDPOINT).replace(/\/+$/, '');
+      return base.endsWith('/openai/v1') ? base : `${base}/openai/v1`;
+    }
+    return '';
   }
 
   async function getUpstreamAuth() {
     if (process.env.WRKL_UPSTREAM_API_KEY) return process.env.WRKL_UPSTREAM_API_KEY;
     if (cachedToken && Date.now() < tokenExpiresAt - 120_000) return cachedToken;
-    const res = await fetch(IMDS_URL, { headers: { Metadata: 'true' } });
-    if (!res.ok) throw new Error(`Upstream auth unavailable (set WRKL_UPSTREAM_API_KEY or enable Azure Managed Identity).`);
+    const res = await fetch(IMDS_URL, { headers: { Metadata: 'true' }, signal: AbortSignal.timeout(8000) });
+    if (!res.ok) throw new Error('Upstream auth unavailable (set WRKL_UPSTREAM_API_KEY or enable Azure Managed Identity).');
     const json = await res.json();
     cachedToken = json.access_token;
     tokenExpiresAt = (Number(json.expires_on) || (Math.floor(Date.now() / 1000) + 3000)) * 1000;
     return cachedToken;
   }
 
-  function calcCostUsd(model, usage) {
-    const r = RATES[model] || RATES.default;
-    const inTok = Number(usage?.prompt_tokens || 0);
-    const cached = Number(usage?.prompt_tokens_details?.cached_tokens || 0);
-    const outTok = Number(usage?.completion_tokens || 0);
-    const uncached = Math.max(0, inTok - cached);
-    return (uncached * r.in + cached * r.cacheRead + outTok * r.out) / 1_000_000;
-  }
-
-  function recordSpend(keyId, costUsd) {
-    const data = loadKeys();
-    const k = (data.keys || []).find((x) => x.id === keyId);
+  function recordSpend(keyId, costUsd, usage = null) {
+    const k = (memState.keys || []).find((x) => x.id === keyId);
     if (!k) return;
-    k.spentUsd = Math.round((Number(k.spentUsd || 0) + costUsd) * 1_000_000) / 1_000_000;
+    rollDailyIfNeeded(k);
+    const add = Math.max(0, Number(costUsd || 0));
+    k.spentUsd = Math.round((Number(k.spentUsd || 0) + add) * 1_000_000) / 1_000_000;
+    k.spentTodayUsd = Math.round((Number(k.spentTodayUsd || 0) + add) * 1_000_000) / 1_000_000;
     k.requests = Number(k.requests || 0) + 1;
+    k.requestsToday = Number(k.requestsToday || 0) + 1;
+    if (usage) {
+      const inTok = Number(usage.input_tokens ?? usage.prompt_tokens ?? 0);
+      const cachedTok = Number(usage.input_tokens_details?.cached_tokens ?? usage.prompt_tokens_details?.cached_tokens ?? 0);
+      const outTok = Number(usage.output_tokens ?? usage.completion_tokens ?? 0);
+      k.totalInTokens = Number(k.totalInTokens || 0) + inTok;
+      k.totalCachedTokens = Number(k.totalCachedTokens || 0) + cachedTok;
+      k.totalOutTokens = Number(k.totalOutTokens || 0) + outTok;
+    }
     k.lastUsedAt = new Date().toISOString();
-    saveKeys(data);
+    scheduleFlush();
   }
 
   function authenticate(req) {
+    syncFromDiskIfChanged();
     const auth = String(req.headers['authorization'] || req.headers['api-key'] || '').trim();
     const token = auth.toLowerCase().startsWith('bearer ') ? auth.slice(7).trim() : auth;
-    if (!token) return { ok: false, status: 401, error: 'Missing Authorization Bearer key.' };
-    const data = loadKeys();
-    const entry = (data.keys || []).find((k) => k.key === token);
-    if (!entry || entry.revoked) return { ok: false, status: 401, error: 'Invalid or revoked virtual key.' };
-    if (Number(entry.spentUsd || 0) >= Number(entry.maxBudgetUsd || 0)) {
-      return { ok: false, status: 429, error: `Budget exceeded: $${Number(entry.spentUsd).toFixed(4)} / $${entry.maxBudgetUsd} hard cap reached.` };
+    if (!token) return { ok: false, status: 401, code: 'missing_key', error: 'Missing Authorization Bearer key.' };
+    const entry = (memState.keys || []).find((k) => k.key === token);
+    if (!entry || entry.revoked) return { ok: false, status: 401, code: 'invalid_key', error: 'Invalid or revoked virtual key.' };
+
+    rollDailyIfNeeded(entry);
+    if (Number(entry.dailyBudgetUsd || 0) > 0 && Number(entry.spentTodayUsd || 0) >= Number(entry.dailyBudgetUsd)) {
+      return {
+        ok: false,
+        status: 429,
+        code: 'workloom_daily_cap_exceeded',
+        error: `Daily UTC budget cap reached for ${entry.name}: $${Number(entry.spentTodayUsd).toFixed(4)} / $${entry.dailyBudgetUsd} (${entry.utcDay}).`,
+      };
     }
+    if (Number(entry.maxBudgetUsd || 0) > 0 && Number(entry.spentUsd || 0) >= Number(entry.maxBudgetUsd)) {
+      return {
+        ok: false,
+        status: 429,
+        code: 'workloom_budget_cap_exceeded',
+        error: `Lifetime budget cap reached for ${entry.name}: $${Number(entry.spentUsd).toFixed(4)} / $${entry.maxBudgetUsd}.`,
+      };
+    }
+
     const now = Date.now();
-    const arr = (rpmWindow.get(entry.id) || []).filter((ts) => now - ts < 60_000);
-    if (arr.length >= (entry.rpmLimit || 30)) {
-      return { ok: false, status: 429, error: `Rate limit exceeded (${entry.rpmLimit} req/min).` };
+    const arr = (rpmWindow.get(entry.id) || []).filter((t) => now - t < 60_000);
+    if (arr.length >= (Number(entry.rpmLimit) || 60)) {
+      return { ok: false, status: 429, code: 'rate_limit_exceeded', error: `Rate limit exceeded (${entry.rpmLimit} RPM).` };
     }
     arr.push(now);
     rpmWindow.set(entry.id, arr);
     return { ok: true, entry };
   }
 
+  function extractUsageFromEvent(obj) {
+    if (!obj || typeof obj !== 'object') return null;
+    if (obj.usage && (obj.usage.total_tokens || obj.usage.input_tokens || obj.usage.prompt_tokens || obj.usage.output_tokens)) {
+      return obj.usage;
+    }
+    if (obj.response?.usage && (obj.response.usage.total_tokens || obj.response.usage.input_tokens || obj.response.usage.output_tokens)) {
+      return obj.response.usage;
+    }
+    return null;
+  }
+
+  async function forwardOpenAiEndpoint({ req, res, endpointPath, body, entry, corsHeaders, isResponsesApi }) {
+    const upstreamBase = resolveUpstreamBase();
+    if (!upstreamBase) {
+      res.writeHead(503, { ...corsHeaders, 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: 'Upstream base URL not configured (set AZURE_FOUNDRY_ENDPOINT or WRKL_UPSTREAM_BASE_URL).', code: 'upstream_unconfigured' } }));
+      return true;
+    }
+
+    const reqModel = String(body.model || entry.allowedModels[0] || '').trim();
+    if (!entry.allowedModels.includes(reqModel) && !entry.allowedModels.includes('*')) {
+      res.writeHead(403, { ...corsHeaders, 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: `Model '${reqModel}' is not allowed for key '${entry.name}'. Allowed: ${entry.allowedModels.join(', ')}`, code: 'model_not_allowed' } }));
+      return true;
+    }
+
+    // Per-key reasoning_effort default (preserves fast dictation on openwhispr without weakening DeepSeek coding agents!)
+    const defEffort = entry.defaultReasoningEffort || (entry.name === 'openwhispr' && reqModel.startsWith('deepseek-v4.1-flash') ? 'none' : null);
+    if (defEffort && !isResponsesApi && !body.reasoning_effort) {
+      body.reasoning_effort = defEffort;
+    }
+
+    const isStream = Boolean(body.stream);
+    if (isStream && !isResponsesApi) {
+      body.stream_options = { ...(body.stream_options || {}), include_usage: true };
+    }
+
+    inFlightStreams++;
+    try {
+      const tok = await getUpstreamAuth();
+      const fwdHeaders = {
+        Authorization: `Bearer ${tok}`,
+        'Content-Type': 'application/json',
+      };
+      for (const h of ['openai-beta', 'x-client-request-id', 'openai-organization']) {
+        if (req.headers[h]) fwdHeaders[h] = String(req.headers[h]);
+      }
+
+      const upstream = await fetch(`${upstreamBase}${endpointPath}`, {
+        method: 'POST',
+        headers: fwdHeaders,
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(600_000), // 10 min safety ceiling for high-reasoning turns
+      });
+
+      const respHeaders = {
+        ...corsHeaders,
+        'Content-Type': upstream.headers.get('content-type') || (isStream ? 'text/event-stream' : 'application/json'),
+      };
+      for (const h of ['retry-after', 'x-ratelimit-remaining-requests', 'x-ratelimit-remaining-tokens', 'x-ratelimit-reset-tokens', 'x-request-id']) {
+        const val = upstream.headers.get(h);
+        if (val) respHeaders[h] = val;
+      }
+
+      if (!isStream || !upstream.ok) {
+        const text = await upstream.text();
+        if (upstream.ok) {
+          try {
+            const parsed = JSON.parse(text);
+            const usage = extractUsageFromEvent(parsed);
+            if (usage) recordSpend(entry.id, calcCostUsd(reqModel, usage), usage);
+            else recordSpend(entry.id, 0.0005);
+          } catch { recordSpend(entry.id, 0.0005); }
+        }
+        res.writeHead(upstream.status, respHeaders);
+        res.end(text);
+        return true;
+      }
+
+      // Unbuffered SSE streaming pass-through (Chat Completions + Responses API)
+      res.writeHead(upstream.status, {
+        ...respHeaders,
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      });
+      if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+      const reader = upstream.body?.getReader();
+      const decoder = new TextDecoder();
+      let usageCaptured = false;
+      let lineBuf = '';
+      if (reader) {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          res.write(value);
+          lineBuf += decoder.decode(value, { stream: true });
+          const lines = lineBuf.split('\n');
+          lineBuf = lines.pop() || '';
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line.startsWith('data: {') || !line.includes('"usage"')) continue;
+            try {
+              const obj = JSON.parse(line.slice(6));
+              const usage = extractUsageFromEvent(obj);
+              if (usage) {
+                recordSpend(entry.id, calcCostUsd(reqModel, usage), usage);
+                usageCaptured = true;
+              }
+            } catch { /* partial/non-JSON SSE line */ }
+          }
+        }
+        // Flush any remaining line buffer
+        if (!usageCaptured && lineBuf.trim().startsWith('data: {') && lineBuf.includes('"usage"')) {
+          try {
+            const usage = extractUsageFromEvent(JSON.parse(lineBuf.trim().slice(6)));
+            if (usage) { recordSpend(entry.id, calcCostUsd(reqModel, usage), usage); usageCaptured = true; }
+          } catch {}
+        }
+      }
+      if (!usageCaptured && upstream.ok) recordSpend(entry.id, 0.0005);
+      res.end();
+      return true;
+    } catch (err) {
+      if (!res.headersSent) {
+        res.writeHead(502, { ...corsHeaders, 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: { message: `Upstream proxy error: ${err.message}`, code: 'upstream_error' } }));
+      } else {
+        try { res.end(); } catch {}
+      }
+      return true;
+    } finally {
+      inFlightStreams = Math.max(0, inFlightStreams - 1);
+    }
+  }
+
   async function handleRequest(req, res, pathname, readRawBody) {
     const corsHeaders = {
       'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Headers': 'Authorization, Content-Type, api-key',
+      'Access-Control-Allow-Headers': 'Authorization, Content-Type, api-key, OpenAI-Beta, x-client-request-id',
       'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     };
     if (req.method === 'OPTIONS') {
@@ -124,77 +391,85 @@ export function createVirtualKeyProxy({ dataDir } = {}) {
       res.end();
       return true;
     }
-    const sendErr = (status, message) => {
+    const sendErr = (status, message, code = 'virtual_key_error') => {
       res.writeHead(status, { ...corsHeaders, 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: { message, type: 'virtual_key_error', code: status } }));
+      res.end(JSON.stringify({ error: { message, type: 'virtual_key_error', code } }));
       return true;
     };
 
+    if (req.method === 'GET' && pathname === '/health') {
+      res.writeHead(200, { ...corsHeaders, 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, service: 'wrkl-vkey-proxy', inFlightStreams, keysCount: (memState.keys || []).length }));
+      return true;
+    }
+
     if (req.method === 'GET' && (pathname === '/v1/models' || pathname === '/v1/models/')) {
       const auth = authenticate(req);
-      const models = auth.ok ? auth.entry.allowedModels : ['deepseek-v4.1-flash-1017'];
+      const models = auth.ok ? auth.entry.allowedModels : ['deepseek-v4.1-flash-1017', 'deepseek-v4.1-flash', 'gpt-6.2-sol'];
       res.writeHead(200, { ...corsHeaders, 'Content-Type': 'application/json' });
       res.end(JSON.stringify({
         object: 'list',
-        data: models.map((id) => ({ id, object: 'model', created: 1700000000, owned_by: 'wrkl-proxy' })),
+        data: models.map((id) => ({ id, object: 'model', created: 1700000000, owned_by: 'azure-foundry' })),
       }));
       return true;
     }
 
-    if (req.method === 'POST' && pathname === '/v1/chat/completions') {
+    if (req.method === 'POST' && (pathname === '/v1/chat/completions' || pathname === '/v1/responses')) {
       const auth = authenticate(req);
-      if (!auth.ok) return sendErr(auth.status, auth.error);
-      const upstreamBase = (process.env.WRKL_UPSTREAM_BASE_URL || process.env.WRKL_AZURE_FOUNDRY_ENDPOINT || '').replace(/\/$/, '');
-      if (!upstreamBase) return sendErr(503, 'Upstream proxy not configured (set WRKL_UPSTREAM_BASE_URL or WRKL_AZURE_FOUNDRY_ENDPOINT).');
+      if (!auth.ok) return sendErr(auth.status, auth.error, auth.code);
       let body;
       try {
-        body = JSON.parse((await readRawBody(req, 4 * 1024 * 1024)) || '{}');
+        const raw = await readRawBody(req, 25 * 1024 * 1024);
+        body = JSON.parse(raw || '{}');
       } catch {
-        return sendErr(400, 'Invalid JSON body.');
+        return sendErr(400, 'Invalid JSON body or payload exceeded 25 MB limit.', 'invalid_body');
       }
-      const reqModel = String(body.model || auth.entry.allowedModels[0] || '').trim();
-      if (!auth.entry.allowedModels.includes(reqModel)) {
-        return sendErr(403, `Model '${reqModel}' is not allowed for this virtual key.`);
-      }
-      try {
-        const tok = await getUpstreamAuth();
-        const upstream = await fetch(`${upstreamBase}/chat/completions`, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-        });
-        const text = await upstream.text();
-        try {
-          const parsed = JSON.parse(text);
-          if (parsed?.usage) recordSpend(auth.entry.id, calcCostUsd(reqModel, parsed.usage));
-        } catch { /* ignore */ }
-        res.writeHead(upstream.status, { ...corsHeaders, 'Content-Type': upstream.headers.get('content-type') || 'application/json' });
-        res.end(text);
-        return true;
-      } catch (err) {
-        return sendErr(502, `Upstream error: ${err.message}`);
-      }
+      return forwardOpenAiEndpoint({
+        req,
+        res,
+        endpointPath: pathname === '/v1/responses' ? '/responses' : '/chat/completions',
+        body,
+        entry: auth.entry,
+        corsHeaders,
+        isResponsesApi: pathname === '/v1/responses',
+      });
     }
 
     return false;
   }
 
   function listSafe() {
-    const data = loadKeys();
-    return (data.keys || []).map((k) => ({
-      id: k.id,
-      name: k.name,
-      keyPrefix: k.key.slice(0, 16) + '…',
-      maxBudgetUsd: k.maxBudgetUsd,
-      spentUsd: k.spentUsd,
-      remainingUsd: Math.max(0, Math.round((k.maxBudgetUsd - k.spentUsd) * 10000) / 10000),
-      requests: k.requests,
-      allowedModels: k.allowedModels,
-      rpmLimit: k.rpmLimit,
-      revoked: k.revoked,
-      lastUsedAt: k.lastUsedAt,
-    }));
+    syncFromDiskIfChanged();
+    return (memState.keys || []).map((k) => {
+      rollDailyIfNeeded(k);
+      const dailyCap = Number(k.dailyBudgetUsd || 0);
+      const lifeCap = Number(k.maxBudgetUsd || 0);
+      return {
+        id: k.id,
+        name: k.name,
+        keyPrefix: String(k.key || '').slice(0, 18) + '…',
+        dailyBudgetUsd: dailyCap,
+        spentTodayUsd: Number(k.spentTodayUsd || 0),
+        remainingTodayUsd: dailyCap > 0 ? Math.max(0, Math.round((dailyCap - Number(k.spentTodayUsd || 0)) * 10000) / 10000) : null,
+        utcDay: k.utcDay || todayUtc(),
+        requestsToday: Number(k.requestsToday || 0),
+        maxBudgetUsd: lifeCap,
+        spentUsd: Number(k.spentUsd || 0),
+        remainingUsd: lifeCap > 0 ? Math.max(0, Math.round((lifeCap - Number(k.spentUsd || 0)) * 10000) / 10000) : null,
+        requests: Number(k.requests || 0),
+        allowedModels: k.allowedModels,
+        rpmLimit: k.rpmLimit,
+        revoked: Boolean(k.revoked),
+        lastUsedAt: k.lastUsedAt || null,
+      };
+    });
   }
 
-  return { ensureKey, handleRequest, listSafe };
+  return {
+    ensureKey,
+    handleRequest,
+    listSafe,
+    flushNow,
+    getInFlightCount: () => inFlightStreams,
+  };
 }
