@@ -80,9 +80,47 @@
   }
 
   const SKIP_TAGS = new Set(['SCRIPT', 'NOSCRIPT', 'IFRAME', 'OBJECT', 'EMBED']);
+  let lastCssHash = '';
+  let lastCssBundle = '';
+
+  function hashStr(s) {
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0).toString(36) + ':' + s.length;
+  }
+
+  // Serialize ALL live CSS rules including CSS-in-JS (styled-components/emotion speedy insertRule) + adoptedStyleSheets!
+  function extractLiveStylesCss() {
+    const chunks = [];
+    const readSheet = (sheet) => {
+      try {
+        const rules = sheet.cssRules || sheet.rules;
+        if (!rules || !rules.length) return;
+        const lines = [];
+        for (let i = 0; i < rules.length; i++) {
+          lines.push(rules[i].cssText);
+        }
+        if (lines.length) chunks.push(lines.join('\n'));
+      } catch { /* cross-origin stylesheet stays linked via <link href> + <base href> */ }
+    };
+    try {
+      for (const sh of document.styleSheets || []) {
+        if (sh.ownerNode && sh.ownerNode.id === 'wrkl-ext-freeze-style') continue;
+        readSheet(sh);
+      }
+      if (Array.isArray(document.adoptedStyleSheets)) {
+        for (const sh of document.adoptedStyleSheets) readSheet(sh);
+      }
+    } catch {}
+    const joined = chunks.join('\n').slice(0, 260000);
+    return joined;
+  }
 
   function safeCloneForReplay(node, depth = 0) {
-    if (!node || depth > 40) return null;
+    if (!node || depth > 42) return null;
     if (node.nodeType === 3) return document.createTextNode(node.nodeValue || '');
     if (node.nodeType !== 1) return null;
     const tag = node.tagName;
@@ -95,6 +133,8 @@
       }
       return null;
     }
+    // Empty <style> tags are already extracted via extractLiveStylesCss() — skip duplicates
+    if (tag === 'STYLE') return null;
     if (node.id === 'wrkl-ext-host' || node.id === 'wrkl-ext-cursor-style' || node.id === 'wrkl-ext-freeze-style') return null;
     const clone = node.namespaceURI && node.namespaceURI !== 'http://www.w3.org/1999/xhtml'
       ? document.createElementNS(node.namespaceURI, node.localName || tag)
@@ -102,6 +142,8 @@
     for (const attr of node.attributes || []) {
       const an = attr.name.toLowerCase();
       if (an.startsWith('on') || an === 'allow') continue;
+      // Avoid bloated inline base64 images blowing the snapshot budget
+      if ((an === 'src' || an === 'href') && attr.value && attr.value.startsWith('data:') && attr.value.length > 10000) continue;
       clone.setAttribute(attr.name, attr.value);
     }
     if (tag === 'INPUT' || tag === 'TEXTAREA') {
@@ -112,6 +154,9 @@
         if (tag === 'TEXTAREA') clone.textContent = '••••••';
         return clone;
       }
+      // Preserve live user-typed values (not just initial HTML attribute)
+      if (tag === 'INPUT' && node.value != null && type !== 'file') clone.setAttribute('value', String(node.value).slice(0, 200));
+      if (tag === 'TEXTAREA' && node.value != null) { clone.textContent = String(node.value).slice(0, 400); return clone; }
     }
     for (let child = node.firstChild; child; child = child.nextSibling) {
       const c = safeCloneForReplay(child, depth + 1);
@@ -122,22 +167,34 @@
 
   function captureDomSnapshot(reason = 'tick') {
     const now = Date.now();
-    if (reason === 'tick' && now - lastSnapshotTs < 5000) return;
+    if (reason === 'tick' && now - lastSnapshotTs < 3000) return;
     if (!document.documentElement) return;
     lastSnapshotTs = now;
     try {
+      const css = extractLiveStylesCss();
+      const cssHash = hashStr(css);
+      if (css && cssHash !== lastCssHash) {
+        lastCssHash = cssHash;
+        lastCssBundle = css;
+        pushReplay({ type: 'styles', cssHash, css });
+      }
       const clone = safeCloneForReplay(document.documentElement);
       if (!clone) return;
-      // Resolve relative stylesheet hrefs so sandboxed iframe renders exact CSS cleanly
+      // Resolve relative stylesheet/asset hrefs so sandboxed iframe renders exact CSS & icons cleanly
       const base = document.createElement('base');
       base.href = location.href;
       const head = clone.querySelector('head');
       if (head) head.insertBefore(base, head.firstChild);
       let html = clone.outerHTML;
-      if (html.length > 140000) html = html.slice(0, 140000);
+      // Never blindly slice HTML mid-tag (breaks </body>); allow up to 340KB cleanly
+      if (html.length > 340000) {
+        const bodyEnd = html.lastIndexOf('</div>', 330000);
+        html = (bodyEnd > 1000 ? html.slice(0, bodyEnd + 6) : html.slice(0, 330000)) + '</body></html>';
+      }
       pushReplay({
         type: 'snapshot',
         reason,
+        cssHash: lastCssHash,
         url: location.pathname + location.hash,
         w: window.innerWidth,
         h: window.innerHeight,
@@ -151,7 +208,24 @@
   // Rolling 90s snapshot heartbeat (lightweight; pauses when tab hidden)
   setInterval(() => {
     if (document.visibilityState === 'visible') captureDomSnapshot('tick');
-  }, 4500);
+  }, 3000);
+
+  // MAIN-world Hover Freeze: intercepts mouseleave/mouseout/pointerleave/pointerout/blur BEFORE React sees them!
+  let hoverFrozen = false;
+  const blockLeaveInMain = (ev) => {
+    if (!hoverFrozen) return;
+    // Allow interactions inside wrkl Capture's own Shadow DOM host
+    if (ev.target && ev.target.id === 'wrkl-ext-host') return;
+    ev.stopImmediatePropagation();
+    ev.stopPropagation();
+  };
+  for (const evtName of ['mouseleave', 'mouseout', 'pointerleave', 'pointerout', 'blur', 'focusout']) {
+    window.addEventListener(evtName, blockLeaveInMain, true);
+    document.addEventListener(evtName, blockLeaveInMain, true);
+  }
+  window.addEventListener('wrkl:hover-freeze', (ev) => {
+    hoverFrozen = Boolean(ev?.detail?.on);
+  });
   if (document.readyState === 'complete') setTimeout(() => captureDomSnapshot('init'), 500);
   else window.addEventListener('load', () => setTimeout(() => captureDomSnapshot('load'), 500), { once: true });
 
@@ -361,17 +435,17 @@
   }
   window.addEventListener('popstate', checkRouteChange);
 
-  // Mouse, click, scroll interaction recording
+  // Mouse, click, scroll interaction recording (high-resolution 75ms cursor tracking)
   document.addEventListener('mousemove', (e) => {
     const now = Date.now();
-    if (now - lastMoveTs < 140) return;
+    if (now - lastMoveTs < 75) return;
     lastMoveTs = now;
     pushReplay({ type: 'move', x: Math.round(e.clientX), y: Math.round(e.clientY) });
   }, { passive: true, capture: true });
 
   window.addEventListener('scroll', () => {
     const now = Date.now();
-    if (now - lastScrollTs < 180) return;
+    if (now - lastScrollTs < 120) return;
     lastScrollTs = now;
     pushReplay({ type: 'scroll', sx: Math.round(window.scrollX), sy: Math.round(window.scrollY) });
   }, { passive: true, capture: true });
@@ -384,7 +458,7 @@
     const text = redact((el.innerText || el.getAttribute?.('aria-label') || '').trim(), 120);
     pushCap(breadcrumbs, { ts, at: new Date(ts).toISOString(), type: 'click', target, text, url: location.pathname + location.hash }, 40);
     pushReplay({ type: 'click', x: Math.round(e.clientX), y: Math.round(e.clientY), target: target.slice(0, 120), text: text.slice(0, 80) });
-    setTimeout(() => captureDomSnapshot('click'), 320);
+    setTimeout(() => captureDomSnapshot('click'), 180);
   }, true);
 
   function collectEnvAndStorage() {

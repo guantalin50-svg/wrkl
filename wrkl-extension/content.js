@@ -147,6 +147,7 @@
       <button class="jbtn" id="j-add-pin" type="button" title="Pin a specific DOM/React element for this step">+ Pin</button>
       <button class="jbtn" id="j-add-area" type="button" title="Drag a marquee region for this step">+ Area</button>
       <button class="jbtn" id="j-add-step" type="button" title="Snap full screen as next step">+ Step</button>
+      <button class="jbtn" id="j-delay-3s" type="button" title="3-second countdown so you can hover a tooltip/menu before capture">⏱ 3s</button>
       <button class="jbtn vid" id="j-add-video" type="button" title="Record a short Video + Mic clip inside this Journey">● Video</button>
       <button class="jbtn bug" id="j-add-bug" type="button" title="Mark the exact bug moment (attaches last 90s Replay)">+ Bug</button>
       <button class="jbtn blast" id="j-add-blast" type="button" title="Mark downstream blast radius on this page">+ Blast</button>
@@ -215,8 +216,9 @@
       <button class="btn" id="btn-area" type="button" title="Drag a marquee box over any region">▭ Area</button>
       <button class="btn" id="btn-journey" type="button" title="Record a multi-step cross-page Journey with pause/wait & blast radius">▶ Journey</button>
       <button class="btn" id="btn-replay" type="button" title="Capture last 90 seconds of DOM, clicks & errors retroactively">⏪ Replay</button>
-      <button class="btn" id="btn-video" type="button" title="Record up to 60s Video + Mic clip with synced timeline">● Video</button>
-      <button class="btn" id="btn-freeze" type="button" title="Freeze all CSS animations & videos">⏸ Freeze</button>
+      <button class="btn" id="btn-video" type="button" title="Record up to 60s Video + Mic clip (MV3 native tab capture)">● Video</button>
+      <button class="btn" id="btn-delay" type="button" title="3s countdown capture for hover menus & tooltips (or press Alt+H to lock hover / Alt+Shift+S to snap under cursor)">⏱ 3s</button>
+      <button class="btn" id="btn-freeze" type="button" title="Lock hover popovers & freeze animations (Alt+H)">🔒 Hover</button>
       <button class="btn" id="btn-send" type="button">Send <span class="pill" id="open-cnt">0</span></button>
       <button class="btn" id="btn-hide" type="button" title="Hide bar (Alt+Shift+B to reopen)">×</button>
     </div>
@@ -840,7 +842,92 @@
     await beginCapture({ kind: 'instant_replay', includeReplay: true });
   }
 
-  // Video + Mic Clip Recording (up to 60s, synced telemetry offsets + live speech transcript)
+  let recUseOffscreen = false;
+  let recUsingFallback = false;
+  let activeVideoObjectUrl = null;
+  let hoverLocked = false;
+  let delayTimer = null;
+  let lastMouseX = Math.round(window.innerWidth / 2);
+  let lastMouseY = Math.round(window.innerHeight / 2);
+
+  function dataUrlToBlob(dataUrl, fallbackMime = 'video/webm') {
+    const m = String(dataUrl || '').match(/^data:([^;,]+)(?:;[^,]*)?;base64,(.+)$/i);
+    if (!m) return null;
+    const bin = atob(m[2]);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], { type: m[1] || fallbackMime });
+  }
+
+  function setHoverLock(on) {
+    hoverLocked = typeof on === 'boolean' ? on : !hoverLocked;
+    try { window.dispatchEvent(new CustomEvent('wrkl:hover-freeze', { detail: { on: hoverLocked } })); } catch {}
+    if (hoverLocked && !frozen) toggleAnimationFreeze(true);
+    else if (!hoverLocked && frozen) toggleAnimationFreeze(false);
+    btnFreeze.classList.toggle('active', hoverLocked);
+    btnFreeze.textContent = hoverLocked ? '🔓 Unlock' : '🔒 Hover';
+    showToast(hoverLocked ? 'Hover & popovers locked — move mouse freely to click Pin / Area / Step (Alt+H to release)' : 'Hover lock released', 3200);
+  }
+
+  function startDelayedCapture(targetMode = 'step') {
+    if (delayTimer) { clearInterval(delayTimer); delayTimer = null; }
+    let left = 3;
+    hud.classList.add('visible');
+    hudAction.textContent = 'Cancel';
+    hudText.textContent = `Hover your target now — capturing in ${left}s…`;
+    delayTimer = setInterval(() => {
+      left--;
+      if (left > 0) {
+        hudText.textContent = `Hover your target now — capturing in ${left}s…`;
+        return;
+      }
+      clearInterval(delayTimer);
+      delayTimer = null;
+      hud.classList.remove('visible');
+      snapUnderCursorNow(targetMode === 'journey_step');
+    }, 1000);
+  }
+
+  function snapUnderCursorNow(asJourneyStep = false) {
+    if (!hoverLocked) setHoverLock(true);
+    const el = document.elementFromPoint(lastMouseX, lastMouseY);
+    const target = el && el !== host ? el : null;
+    if (asJourneyStep || activeJourney) {
+      captureJourneyStep((activeJourney?.steps?.length || 0) === 0 ? 'trigger' : 'step');
+      return;
+    }
+    resetModes();
+    beginCapture({ kind: target ? 'element_pin' : 'flow_bug', el: target, clickX: lastMouseX, clickY: lastMouseY });
+  }
+
+  async function finishRecordedVideoPayload({ videoDataUrl, audioDataUrl = null, durationMs = 0 }) {
+    if (recSpeech) { try { recSpeech.stop(); } catch {} recSpeech = null; }
+    let segments = pendingTranscriptSegments.slice();
+    if (audioDataUrl && recUseElevenLabs) {
+      showToast('Transcribing audio with ElevenLabs Scribe…', 6000);
+      try {
+        const tr = await safeSendMessage({ type: 'TRANSCRIBE_AUDIO', audioDataUrl });
+        if (tr?.ok && (tr.text || tr.segments?.length)) {
+          segments = tr.segments?.length ? tr.segments : [{ tOffsetMs: 0, text: tr.text }];
+          showToast('ElevenLabs transcript ready ✓');
+        } else if (tr?.error) {
+          showToast(tr.error, 4500);
+        }
+      } catch {}
+    }
+    const jRole = journeyPickRole;
+    journeyPickRole = null;
+    await beginCapture({
+      kind: jRole ? 'journey' : 'video_clip',
+      journeyRole: jRole || null,
+      videoDataUrl,
+      videoDurationMs: durationMs,
+      sinceTs: recStartMs,
+      transcriptSegments: segments,
+    });
+  }
+
+  // Video + Mic Clip Recording (MV3 native chrome.tabCapture offscreen first — immune to Wayland/CSP black screens!)
   async function startVideoRecording() {
     if (mode === 'recording') { stopVideoRecording(); return; }
     resetModes();
@@ -851,7 +938,57 @@
     try {
       const sttCfg = await safeSendMessage({ type: 'GET_STT_CONFIG' });
       recUseElevenLabs = Boolean(sttCfg?.ok && sttCfg.provider === 'elevenlabs' && sttCfg.hasApiKey);
+      pendingTranscriptSegments = [];
+      recStartMs = Date.now();
+      recUseOffscreen = false;
+      recUsingFallback = false;
 
+      // 1. Preferred path: MV3 Offscreen Tab Capture (zero picker popup, zero black screen, bypasses Attio CSP!)
+      const tabRec = await safeSendMessage({
+        type: 'START_TAB_RECORDING',
+        captureMic: true,
+        wantSeparateAudio: recUseElevenLabs,
+      });
+
+      if (tabRec?.ok) {
+        recUseOffscreen = true;
+        const micActive = Boolean(tabRec.micActive);
+        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (micActive && !recUseElevenLabs && SR) {
+          try {
+            recSpeech = new SR();
+            recSpeech.lang = 'en-US';
+            recSpeech.continuous = true;
+            recSpeech.interimResults = false;
+            recSpeech.onresult = (ev) => {
+              for (let i = ev.resultIndex; i < ev.results.length; i++) {
+                if (ev.results[i].isFinal) {
+                  pendingTranscriptSegments.push({ tOffsetMs: Date.now() - recStartMs, text: ev.results[i][0].transcript.trim() });
+                }
+              }
+            };
+            recSpeech.start();
+          } catch {}
+        }
+        mode = 'recording';
+        btnVideo.classList.add('active');
+        btnVideo.textContent = '■ Stop';
+        hudAction.textContent = '■ Stop & Attach';
+        hudAction.classList.add('stop');
+        hud.classList.add('visible');
+        const updateTimer = () => {
+          const sec = Math.floor((Date.now() - recStartMs) / 1000);
+          const micLbl = micActive ? (recUseElevenLabs ? ' · Mic ON (ElevenLabs)' : ' · Mic ON (Browser)') : ' · Video only';
+          hudText.textContent = `REC 00:${String(sec).padStart(2, '0')} / 01:00${micLbl}`;
+          if (sec >= 60) stopVideoRecording();
+        };
+        updateTimer();
+        recTimerInterval = setInterval(updateTimer, 500);
+        return;
+      }
+
+      // 2. Fallback path: getDisplayMedia with reliable VP8 codec (+ Opus ONLY when mic track exists!)
+      recUsingFallback = true;
       const displayStream = await navigator.mediaDevices.getDisplayMedia({
         video: { displaySurface: 'browser' },
         audio: false,
@@ -859,29 +996,26 @@
       });
       const tracks = [...displayStream.getVideoTracks()];
       recStreams = [displayStream];
-      // Best-effort mic capture (doesn't fail if no mic)
       let micActive = false;
       let micTrackStream = null;
       try {
         micTrackStream = await navigator.mediaDevices.getUserMedia({ audio: true });
         recStreams.push(micTrackStream);
         tracks.push(...micTrackStream.getAudioTracks());
-        micActive = true;
+        micActive = micTrackStream.getAudioTracks().length > 0;
       } catch {}
 
       const combined = new MediaStream(tracks);
-      const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus')
-        ? 'video/webm;codecs=vp9,opus'
-        : (MediaRecorder.isTypeSupported('video/webm') ? 'video/webm' : '');
+      const candidates = micActive
+        ? ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm']
+        : ['video/webm;codecs=vp8', 'video/webm;codecs=vp9', 'video/webm'];
+      const mime = candidates.find((c) => MediaRecorder.isTypeSupported(c)) || '';
       recChunks = [];
       recAudioChunks = [];
       recAudioRecorder = null;
-      pendingTranscriptSegments = [];
-      recStartMs = Date.now();
-      mediaRecorder = mime ? new MediaRecorder(combined, { mimeType: mime, videoBitsPerSecond: 1400000 }) : new MediaRecorder(combined);
+      mediaRecorder = mime ? new MediaRecorder(combined, { mimeType: mime, videoBitsPerSecond: 1600000 }) : new MediaRecorder(combined);
       mediaRecorder.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) recChunks.push(ev.data); };
 
-      // If ElevenLabs BYOK is active, record clean standalone audio track for high-accuracy Scribe word-timestamped STT
       let audioBlobPromise = null;
       if (micActive && recUseElevenLabs && micTrackStream) {
         try {
@@ -897,7 +1031,6 @@
 
       mediaRecorder.onstop = async () => {
         clearInterval(recTimerInterval);
-        if (recSpeech) { try { recSpeech.stop(); } catch {} recSpeech = null; }
         if (recAudioRecorder && recAudioRecorder.state !== 'inactive') { try { recAudioRecorder.stop(); } catch {} }
         const audioBlob = audioBlobPromise ? await audioBlobPromise.catch(() => null) : null;
         for (const s of recStreams) s.getTracks().forEach((t) => { try { t.stop(); } catch {} });
@@ -909,39 +1042,14 @@
         resetModes();
         if (!blob.size) { showToast('Empty video clip discarded.'); return; }
         const videoDataUrl = await blobToDataUrl(blob);
-
-        let segments = pendingTranscriptSegments.slice();
-        if (audioBlob && audioBlob.size > 200 && recUseElevenLabs) {
-          showToast('Transcribing audio with ElevenLabs Scribe…', 6000);
-          try {
-            const audioDataUrl = await blobToDataUrl(audioBlob);
-            const tr = await safeSendMessage({ type: 'TRANSCRIBE_AUDIO', audioDataUrl });
-            if (tr?.ok && (tr.text || tr.segments?.length)) {
-              segments = tr.segments?.length ? tr.segments : [{ tOffsetMs: 0, text: tr.text }];
-              showToast('ElevenLabs transcript ready ✓');
-            } else if (tr?.error) {
-              showToast(tr.error, 4500);
-            }
-          } catch {}
-        }
-
-        const jRole = journeyPickRole;
-        journeyPickRole = null;
-        await beginCapture({
-          kind: jRole ? 'journey' : 'video_clip',
-          journeyRole: jRole || null,
-          videoDataUrl,
-          videoDurationMs: durationMs,
-          sinceTs: recStartMs,
-          transcriptSegments: segments,
-        });
+        const audioDataUrl = audioBlob && audioBlob.size > 200 ? await blobToDataUrl(audioBlob) : null;
+        await finishRecordedVideoPayload({ videoDataUrl, audioDataUrl, durationMs });
       };
 
       displayStream.getVideoTracks()[0]?.addEventListener('ended', () => {
         if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
       });
 
-      // Native Browser live SpeechRecognition (default free mode)
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (micActive && !recUseElevenLabs && SR) {
         try {
@@ -982,7 +1090,24 @@
     }
   }
 
-  function stopVideoRecording() {
+  async function stopVideoRecording() {
+    clearInterval(recTimerInterval);
+    if (recUseOffscreen) {
+      recUseOffscreen = false;
+      resetModes();
+      showToast('Finalizing tab video…', 2000);
+      const res = await safeSendMessage({ type: 'STOP_TAB_RECORDING' });
+      if (!res?.ok || !res.videoDataUrl) {
+        showToast(res?.error || 'Could not finalize tab video.');
+        return;
+      }
+      await finishRecordedVideoPayload({
+        videoDataUrl: res.videoDataUrl,
+        audioDataUrl: res.audioDataUrl || null,
+        durationMs: res.durationMs || (Date.now() - recStartMs),
+      });
+      return;
+    }
     if (mediaRecorder && mediaRecorder.state !== 'inactive') {
       try { mediaRecorder.stop(); } catch {}
     } else {
@@ -1082,8 +1207,18 @@
       previewWrap.classList.remove('show');
     }
 
+    if (activeVideoObjectUrl) {
+      try { URL.revokeObjectURL(activeVideoObjectUrl); } catch {}
+      activeVideoObjectUrl = null;
+    }
     if (videoDataUrl) {
-      popVideo.src = videoDataUrl;
+      const vBlob = dataUrlToBlob(videoDataUrl, 'video/webm');
+      if (vBlob) {
+        activeVideoObjectUrl = URL.createObjectURL(vBlob);
+        popVideo.src = activeVideoObjectUrl;
+      } else {
+        popVideo.src = videoDataUrl;
+      }
       popVideo.style.display = 'block';
     } else {
       popVideo.removeAttribute('src');
@@ -1296,8 +1431,13 @@
   shadow.getElementById('btn-journey').onclick = () => startJourneyMode();
   shadow.getElementById('btn-replay').onclick = () => startInstantReplay();
   btnVideo.onclick = () => startVideoRecording();
-  btnFreeze.onclick = () => toggleAnimationFreeze();
-  hudAction.onclick = () => (mode === 'recording' ? stopVideoRecording() : resetModes());
+  shadow.getElementById('btn-delay')?.addEventListener('click', () => startDelayedCapture('pin'));
+  btnFreeze.onclick = () => setHoverLock();
+  hudAction.onclick = () => {
+    if (delayTimer) { clearInterval(delayTimer); delayTimer = null; hud.classList.remove('visible'); return; }
+    if (mode === 'recording') stopVideoRecording();
+    else resetModes();
+  };
 
   // Journey top bar handlers
   jbarLabel.onclick = (ev) => {
@@ -1318,6 +1458,7 @@
     hudText.textContent = `Journey Step #${(activeJourney?.steps?.length || 0) + 1} — Drag a box over the area`;
   };
   shadow.getElementById('j-add-step').onclick = () => captureJourneyStep('step');
+  shadow.getElementById('j-delay-3s')?.addEventListener('click', () => startDelayedCapture('journey_step'));
   shadow.getElementById('j-add-video').onclick = () => {
     jDrawer.classList.remove('open');
     journeyPickRole = 'video';
@@ -1623,6 +1764,8 @@
 
   const onMouseMove = (e) => {
     if (!alive || e.target === host) return;
+    lastMouseX = Math.round(e.clientX);
+    lastMouseY = Math.round(e.clientY);
     if (mode === 'pin') {
       const r = e.target.getBoundingClientRect();
       hb.style.display = 'block';
@@ -1692,9 +1835,15 @@
     } else if (e.altKey && e.shiftKey && (e.code === 'KeyA' || String(e.key || '').toLowerCase() === 'a')) {
       e.preventDefault();
       startAreaSelect();
+    } else if (e.altKey && (e.code === 'KeyH' || String(e.key || '').toLowerCase() === 'h')) {
+      e.preventDefault();
+      setHoverLock();
+    } else if (e.altKey && e.shiftKey && (e.code === 'KeyS' || String(e.key || '').toLowerCase() === 's')) {
+      e.preventDefault();
+      snapUnderCursorNow(Boolean(activeJourney));
     } else if (e.altKey && e.shiftKey && (e.code === 'KeyP' || String(e.key || '').toLowerCase() === 'p')) {
       e.preventDefault();
-      toggleAnimationFreeze();
+      setHoverLock();
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && edBackdrop.classList.contains('open')) {
       e.preventDefault();
       edOps.pop();

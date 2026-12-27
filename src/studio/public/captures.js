@@ -132,6 +132,16 @@
       const totalMs = Math.max(1000, tEnd - t0);
       const errEvents = events.filter((e) => e.type === 'console_error' || e.type === 'network_error');
 
+      // Index deduplicated CSS-in-JS / adoptedStyleSheets bundles captured in replay stream
+      const cssByHash = new Map();
+      let defaultCss = '';
+      for (const ev of events) {
+        if (ev.type === 'styles' && ev.css) {
+          if (ev.cssHash) cssByHash.set(ev.cssHash, ev.css);
+          defaultCss = ev.css;
+        }
+      }
+
       container.innerHTML = `
         <div style="display:flex;flex-direction:column;gap:10px">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;border:1px solid var(--v2-line);border-radius:9px;background:var(--v2-sunken)">
@@ -139,11 +149,15 @@
             <button class="btn-secondary" id="rep-speed" type="button" style="padding:5px 10px;font-size:12px">1×</button>
             <input id="rep-scrub" type="range" min="0" max="${totalMs}" value="0" style="flex:1;min-width:140px" />
             <span class="mono muted" id="rep-clock" style="font-size:11.5px">00:00 / ${fmtOffset(totalMs)}</span>
+            <button class="btn-secondary" id="rep-expand" type="button" style="padding:5px 10px;font-size:12px">Expand ⤢</button>
           </div>
-          <div style="position:relative;width:100%;height:380px;border:1px solid var(--v2-line-strong);border-radius:10px;overflow:hidden;background:#fff">
+          <div id="rep-stage" style="position:relative;width:100%;height:420px;border:1px solid var(--v2-line-strong);border-radius:10px;overflow:hidden;background:#fff">
             <iframe id="rep-frame" sandbox="allow-same-origin" style="border:0;transform-origin:0 0;position:absolute;top:0;left:0;pointer-events:none"></iframe>
-            <div id="rep-cursor" style="position:absolute;width:14px;height:14px;border-radius:99px;background:rgba(239,68,68,0.85);border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.35);transform:translate(-50%,-50%);pointer-events:none;display:none"></div>
-            <div id="rep-banner" style="position:absolute;left:10px;bottom:10px;background:rgba(17,24,39,0.88);color:#fff;font-size:11px;font-family:ui-monospace,monospace;padding:4px 8px;border-radius:6px;max-width:92%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></div>
+            <div id="rep-ripple" style="position:absolute;width:28px;height:28px;border-radius:99px;border:2.5px solid #4450BE;background:rgba(68,80,190,0.18);transform:translate(-50%,-50%) scale(0.4);opacity:0;pointer-events:none;transition:transform 260ms ease,opacity 260ms ease"></div>
+            <div id="rep-cursor" style="position:absolute;width:22px;height:22px;pointer-events:none;display:none;transition:left 70ms linear,top 70ms linear;filter:drop-shadow(0 2px 4px rgba(0,0,0,0.4))">
+              <svg viewBox="0 0 24 24" width="22" height="22"><path d="M4 2l15 10.5-6.5 1.3L9.8 20z" fill="#16181F" stroke="#FFFFFF" stroke-width="1.8" stroke-linejoin="round"/></svg>
+            </div>
+            <div id="rep-banner" style="position:absolute;left:10px;bottom:10px;background:rgba(22,24,31,0.9);color:#fff;font-size:11px;font-family:'IBM Plex Mono',ui-monospace,monospace;padding:5px 9px;border-radius:7px;max-width:92%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></div>
           </div>
           ${errEvents.length ? `
             <div style="border:1px solid var(--v2-line);border-radius:9px;padding:10px 12px;background:var(--v2-bad-bg)">
@@ -156,22 +170,40 @@
         </div>
       `;
 
+      const stage = container.querySelector('#rep-stage');
       const frame = container.querySelector('#rep-frame');
       const cursor = container.querySelector('#rep-cursor');
+      const ripple = container.querySelector('#rep-ripple');
       const banner = container.querySelector('#rep-banner');
       const scrub = container.querySelector('#rep-scrub');
       const clock = container.querySelector('#rep-clock');
       const playBtn = container.querySelector('#rep-play');
       const speedBtn = container.querySelector('#rep-speed');
+      const expandBtn = container.querySelector('#rep-expand');
 
       let curMs = 0;
       let playing = false;
       let speed = 1;
+      let expanded = false;
       let lastRenderedSnapIdx = -1;
+      let lastClickTs = 0;
       let rafId = null;
       let lastTick = 0;
       let snapW = 1280;
       let snapH = 720;
+
+      function injectCssIntoHtml(rawHtml, css) {
+        if (!css || !rawHtml) return rawHtml || '';
+        const tag = `<style data-wrkl-inlined="1">${css.replace(/<\/style/gi, '<\\/style')}</style>`;
+        if (/<\/head>/i.test(rawHtml)) return rawHtml.replace(/<\/head>/i, `${tag}</head>`);
+        return tag + rawHtml;
+      }
+
+      function computeScale() {
+        const hostW = stage?.clientWidth || 720;
+        const hostH = stage?.clientHeight || 420;
+        return Math.min(hostW / snapW, hostH / snapH);
+      }
 
       function renderAt(offsetMs) {
         curMs = Math.max(0, Math.min(totalMs, offsetMs));
@@ -179,14 +211,16 @@
         clock.textContent = `${fmtOffset(curMs)} / ${fmtOffset(totalMs)}`;
         const targetT = t0 + curMs;
 
-        // Find latest snapshot <= targetT
+        // Find latest snapshot, scroll, cursor & label <= targetT
         let snapIdx = -1;
         let lastMove = null;
+        let lastScroll = null;
         let lastEventLabel = '';
         for (let i = 0; i < events.length; i++) {
           const e = events[i];
           if (e.t > targetT) break;
-          if (e.type === 'snapshot') snapIdx = i;
+          if (e.type === 'snapshot') { snapIdx = i; lastScroll = { sx: e.sx || 0, sy: e.sy || 0 }; }
+          if (e.type === 'scroll') lastScroll = { sx: e.sx || 0, sy: e.sy || 0 };
           if (e.type === 'move' || e.type === 'click') lastMove = e;
           if (e.type === 'click') lastEventLabel = `Click: ${e.text || e.target}`;
           else if (e.type === 'route') lastEventLabel = `Route → ${e.url}`;
@@ -199,23 +233,44 @@
           const snap = events[snapIdx];
           snapW = Math.max(320, Number(snap.w || 1280));
           snapH = Math.max(240, Number(snap.h || 720));
-          const hostW = frame.parentElement?.clientWidth || 720;
-          const scale = Math.min(hostW / snapW, 380 / snapH);
+          const scale = computeScale();
           frame.style.width = `${snapW}px`;
           frame.style.height = `${snapH}px`;
           frame.style.transform = `scale(${scale})`;
-          frame.srcdoc = snap.html || '';
+          const css = (snap.cssHash && cssByHash.get(snap.cssHash)) || defaultCss;
+          const sx = lastScroll ? lastScroll.sx : (snap.sx || 0);
+          const sy = lastScroll ? lastScroll.sy : (snap.sy || 0);
+          frame.onload = () => { try { frame.contentWindow?.scrollTo(sx, sy); } catch {} };
+          frame.srcdoc = injectCssIntoHtml(snap.html || '', css);
+        } else if (lastScroll && frame.contentWindow) {
+          try { frame.contentWindow.scrollTo(lastScroll.sx, lastScroll.sy); } catch {}
         }
         if (lastMove) {
-          const hostW = frame.parentElement?.clientWidth || 720;
-          const scale = Math.min(hostW / snapW, 380 / snapH);
+          const scale = computeScale();
+          const cx = Math.round(lastMove.x * scale);
+          const cy = Math.round(lastMove.y * scale);
           cursor.style.display = 'block';
-          cursor.style.left = `${Math.round(lastMove.x * scale)}px`;
-          cursor.style.top = `${Math.round(lastMove.y * scale)}px`;
-          cursor.style.background = lastMove.type === 'click' ? '#4450BE' : 'rgba(239,68,68,0.85)';
+          cursor.style.left = `${cx}px`;
+          cursor.style.top = `${cy}px`;
+          if (lastMove.type === 'click' && lastMove.t !== lastClickTs) {
+            lastClickTs = lastMove.t;
+            ripple.style.left = `${cx}px`;
+            ripple.style.top = `${cy}px`;
+            ripple.style.opacity = '1';
+            ripple.style.transform = 'translate(-50%,-50%) scale(1.25)';
+            setTimeout(() => { ripple.style.opacity = '0'; ripple.style.transform = 'translate(-50%,-50%) scale(0.4)'; }, 260);
+          }
         }
         banner.textContent = lastEventLabel || `${events.length} replay events captured`;
       }
+
+      expandBtn.onclick = () => {
+        expanded = !expanded;
+        stage.style.height = expanded ? '70vh' : '420px';
+        expandBtn.textContent = expanded ? 'Shrink ⤡' : 'Expand ⤢';
+        const scale = computeScale();
+        frame.style.transform = `scale(${scale})`;
+      };
 
       function step(ts) {
         if (!playing) return;

@@ -209,6 +209,49 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
     }
 
+    if (msg.type === 'START_TAB_RECORDING') {
+      try {
+        const tabId = sender?.tab?.id;
+        if (!tabId) return sendResponse({ ok: false, error: 'Missing active tab for recording' });
+        if (!chrome.tabCapture?.getMediaStreamId || !chrome.offscreen?.createDocument) {
+          return sendResponse({ ok: false, fallback: true, error: 'MV3 tabCapture/offscreen unavailable' });
+        }
+        const hasDoc = await chrome.offscreen.hasDocument?.().catch(() => false);
+        if (!hasDoc) {
+          await chrome.offscreen.createDocument({
+            url: 'offscreen.html',
+            reasons: ['USER_MEDIA'],
+            justification: 'Record active tab video + optional mic cleanly without Wayland/CSP black screens',
+          });
+        }
+        const streamId = await new Promise((resolve, reject) => {
+          chrome.tabCapture.getMediaStreamId({ targetTabId: tabId }, (id) => {
+            if (chrome.runtime.lastError || !id) reject(new Error(chrome.runtime.lastError?.message || 'tabCapture streamId denied'));
+            else resolve(id);
+          });
+        });
+        const recRes = await chrome.runtime.sendMessage({
+          target: 'offscreen',
+          type: 'OFFSCREEN_START_TAB_REC',
+          streamId,
+          captureMic: msg.captureMic !== false,
+          wantSeparateAudio: Boolean(msg.wantSeparateAudio),
+        });
+        return sendResponse(recRes || { ok: false, fallback: true, error: 'Offscreen recorder did not respond' });
+      } catch (err) {
+        return sendResponse({ ok: false, fallback: true, error: err?.message || 'Tab capture failed' });
+      }
+    }
+
+    if (msg.type === 'STOP_TAB_RECORDING') {
+      try {
+        const res = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'OFFSCREEN_STOP_TAB_REC' });
+        return sendResponse(res || { ok: false, error: 'Offscreen stop failed' });
+      } catch (err) {
+        return sendResponse({ ok: false, error: err?.message || 'Offscreen stop failed' });
+      }
+    }
+
     if (msg.type === 'JOURNEY_GET') {
       const d = await chrome.storage.local.get(['wrklActiveJourney']);
       return sendResponse({ ok: true, journey: d.wrklActiveJourney || null });
