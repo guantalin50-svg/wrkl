@@ -12,6 +12,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { formatWalkthroughForAgent } from './walkthrough-ai.mjs';
 
 const REDACT_KEYS = /pass(word)?|token|secret|auth(orization)?|cookie|api[-_]?key|session|bearer|credit[-_]?card|cvv|ssn/i;
 const REDACT_TEXT_PATTERNS = [
@@ -47,6 +48,9 @@ export function sanitizeData(val, depth = 0) {
 
 export function formatCaptureMarkdown(c) {
   if (!c) return '';
+  if (c.kind === 'walkthrough' && c.walkthroughReport) {
+    return formatWalkthroughForAgent(c, { target: c.intent === 'reference' ? 'planning' : 'cxo' });
+  }
   const failedNet = (c.networkLogs || []).filter((n) => !n.ok || n.status >= 400 || n.status === 0);
   const errCon = (c.consoleLogs || []).filter((l) => l.level === 'error' || l.level === 'unhandledrejection');
   const wsErrs = (c.wsLogs || []).filter((w) => w.type === 'error' || (w.type === 'close' && w.code && w.code !== 1000));
@@ -386,6 +390,10 @@ export function createCaptureStore({ dataDir, mcpPlane = null } = {}) {
       note: it.note,
       severity: it.severity,
       kind: it.kind,
+      intent: it.intent || 'bug',
+      sourceProduct: it.sourceProduct || null,
+      walkthroughFrameCount: (it.walkthroughReport?.frames || []).length,
+      walkthroughModel: it.walkthroughReport?.modelUsed || null,
       status: it.status,
       url: it.url,
       pathname: it.pathname,
@@ -595,8 +603,8 @@ export function createCaptureStore({ dataDir, mcpPlane = null } = {}) {
       }
       : null;
 
-    const validKinds = ['element_pin', 'area_pin', 'text_pin', 'flow_bug', 'video_clip', 'instant_replay', 'journey', 'ux_tweak'];
-    const inferredKind = journeySteps.length ? 'journey' : (vid.videoUrl ? 'video_clip' : (rep.replayUrl ? 'instant_replay' : (regionRect ? 'area_pin' : (payload.selectedText ? 'text_pin' : (element ? 'element_pin' : 'flow_bug')))));
+    const validKinds = ['element_pin', 'area_pin', 'text_pin', 'flow_bug', 'video_clip', 'instant_replay', 'journey', 'walkthrough', 'ux_tweak'];
+    const inferredKind = payload.walkthroughReport ? 'walkthrough' : (journeySteps.length ? 'journey' : (vid.videoUrl ? 'video_clip' : (rep.replayUrl ? 'instant_replay' : (regionRect ? 'area_pin' : (payload.selectedText ? 'text_pin' : (element ? 'element_pin' : 'flow_bug'))))));
 
     const item = {
       id,
@@ -607,6 +615,10 @@ export function createCaptureStore({ dataDir, mcpPlane = null } = {}) {
       note,
       severity: ['p0', 'p1', 'p2', 'ux'].includes(payload.severity) ? payload.severity : 'p1',
       kind: validKinds.includes(payload.kind) ? payload.kind : inferredKind,
+      intent: payload.intent === 'reference' ? 'reference' : 'bug',
+      sourceProduct: payload.sourceProduct ? sanitizeString(payload.sourceProduct, 80) : null,
+      transcript: payload.transcript ? sanitizeString(payload.transcript, 16000) : null,
+      walkthroughReport: payload.walkthroughReport && typeof payload.walkthroughReport === 'object' ? payload.walkthroughReport : null,
       status: 'open',
       url: sanitizeString(payload.url || '', 1000),
       pathname,
@@ -646,7 +658,7 @@ export function createCaptureStore({ dataDir, mcpPlane = null } = {}) {
     return { ok: true, capture: item, summary: summarize(item), markdown: formatCaptureMarkdown(item) };
   }
 
-  function listCaptures({ status = 'all', projectId = null, batchId = null, urlContains = null, limit = 100 } = {}) {
+  function listCaptures({ status = 'all', intent = 'all', projectId = null, batchId = null, urlContains = null, limit = 100 } = {}) {
     const idx = loadIndex();
     let items = idx.items;
     if (projectId && projectId !== 'all') items = items.filter((i) => !i.projectId || i.projectId === projectId);
@@ -661,7 +673,11 @@ export function createCaptureStore({ dataDir, mcpPlane = null } = {}) {
       in_progress: items.filter((i) => i.status === 'in_progress').length,
       resolved: items.filter((i) => i.status === 'resolved').length,
       wontfix: items.filter((i) => i.status === 'wontfix').length,
+      reference: items.filter((i) => i.intent === 'reference').length,
+      walkthrough: items.filter((i) => i.kind === 'walkthrough').length,
     };
+    if (intent === 'reference' || intent === 'bug') items = items.filter((i) => (i.intent || 'bug') === intent);
+    else if (intent === 'walkthrough') items = items.filter((i) => i.kind === 'walkthrough');
     if (status && status !== 'all') items = items.filter((i) => i.status === status);
     const lim = Math.min(Math.max(Number(limit) || 100, 1), 300);
     return { ok: true, counts, captures: items.slice(0, lim).map(summarize) };
@@ -720,6 +736,24 @@ export function createCaptureStore({ dataDir, mcpPlane = null } = {}) {
     if (typeof patch.note === 'string') {
       item.note = sanitizeString(patch.note, 4000);
       if (!patch.title && item.note.trim()) item.title = item.note.split(/\r?\n/)[0].trim().slice(0, 110);
+    }
+    if (patch.intent === 'reference' || patch.intent === 'bug') item.intent = patch.intent;
+    if (typeof patch.sourceProduct === 'string' && patch.sourceProduct.trim()) item.sourceProduct = sanitizeString(patch.sourceProduct.trim(), 80);
+    if (typeof patch.screenshotFile === 'string' && patch.screenshotFile.trim()) {
+      item.screenshotFile = patch.screenshotFile.trim();
+      item.screenshotUrl = patch.screenshotUrl || `/api/captures/media/${item.screenshotFile}`;
+    }
+    if (patch.walkthroughReport && typeof patch.walkthroughReport === 'object') {
+      item.walkthroughReport = {
+        ...(item.walkthroughReport || {}),
+        ...patch.walkthroughReport,
+      };
+      if (typeof item.walkthroughReport.title === 'string' && item.walkthroughReport.title.trim()) {
+        item.title = sanitizeString(item.walkthroughReport.title.trim(), 180);
+      }
+      if (typeof item.walkthroughReport.summary === 'string') {
+        item.note = sanitizeString(item.walkthroughReport.summary, 4000);
+      }
     }
     if (patch.commitSha || patch.notes || patch.resolvedBy || patch.linkedStoryId || patch.linkedTaskId || patch.status === 'resolved') {
       item.resolution = {

@@ -20,6 +20,29 @@ async function getSttConfig({ includeSecret = false } = {}) {
   return base;
 }
 
+async function getAiConfig({ includeSecret = false } = {}) {
+  const res = await chrome.storage.local.get(['aiProvider', 'aiApiKey', 'aiModel']);
+  const provider = ['gemini', 'openai'].includes(res.aiProvider) ? res.aiProvider : 'studio';
+  const apiKey = String(res.aiApiKey || '').trim();
+  const model = String(res.aiModel || '').trim();
+  const base = { provider, model, hasApiKey: Boolean(apiKey) };
+  if (includeSecret) base.apiKey = apiKey;
+  return base;
+}
+
+async function ensureOffscreenDoc() {
+  if (!chrome.offscreen?.createDocument) return false;
+  const hasDoc = await chrome.offscreen.hasDocument?.().catch(() => false);
+  if (!hasDoc) {
+    await chrome.offscreen.createDocument({
+      url: 'offscreen.html',
+      reasons: ['USER_MEDIA'],
+      justification: 'Record active tab video and cross-page walkthrough mic audio cleanly without CSP/Wayland failures',
+    });
+  }
+  return true;
+}
+
 function dataUrlToBlob(dataUrl, fallbackMime = 'audio/webm') {
   const m = String(dataUrl || '').match(/^data:([^;,]+)(?:;[^,]*)?;base64,(.+)$/i);
   if (!m) throw new Error('Invalid audio payload');
@@ -132,12 +155,12 @@ chrome.runtime.onInstalled?.addListener(() => { reinjectAllOpenTabs(); });
 chrome.runtime.onStartup?.addListener(() => { reinjectAllOpenTabs(); });
 
 chrome.commands?.onCommand?.addListener(async (command) => {
-  if (command !== 'start-pin') return;
+  if (command !== 'start-pin' && command !== 'start-walkthrough') return;
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab?.id || !isInjectableUrl(tab.url)) return;
   const inj = await ensureInjected(tab.id);
   if (inj.ok) {
-    chrome.tabs.sendMessage(tab.id, { type: 'START_PIN' }).catch(() => {});
+    chrome.tabs.sendMessage(tab.id, { type: command === 'start-walkthrough' ? 'START_WALKTHROUGH' : 'START_PIN' }).catch(() => {});
   }
 });
 
@@ -185,6 +208,25 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       await chrome.storage.local.set(updates);
       const stt = await getSttConfig({ includeSecret: false });
       return sendResponse({ ok: true, ...stt });
+    }
+
+    if (msg.type === 'GET_AI_CONFIG') {
+      const ai = await getAiConfig({ includeSecret: false });
+      return sendResponse({ ok: true, ...ai });
+    }
+
+    if (msg.type === 'SET_AI_CONFIG') {
+      const ownOrigin = `chrome-extension://${chrome.runtime.id}/`;
+      if (!String(sender?.url || '').startsWith(ownOrigin)) {
+        return sendResponse({ ok: false, error: 'Forbidden from non-extension page' });
+      }
+      const updates = {};
+      if (['studio', 'gemini', 'openai'].includes(msg.provider)) updates.aiProvider = msg.provider;
+      if (typeof msg.apiKey === 'string') updates.aiApiKey = msg.apiKey.trim();
+      if (typeof msg.model === 'string') updates.aiModel = msg.model.trim();
+      await chrome.storage.local.set(updates);
+      const ai = await getAiConfig({ includeSecret: false });
+      return sendResponse({ ok: true, ...ai });
     }
 
     if (msg.type === 'TRANSCRIBE_AUDIO') {
@@ -415,6 +457,167 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return sendResponse({ ok: res.ok && Boolean(data?.ok), status: res.status, data });
       } catch (err) {
         return sendResponse({ ok: false, status: 0, error: err?.message || `Cannot reach Studio at ${base}` });
+      }
+    }
+
+    if (msg.type === 'WALKTHROUGH_GET') {
+      const d = await chrome.storage.local.get(['wrklActiveWalkthrough']);
+      return sendResponse({ ok: true, walkthrough: d.wrklActiveWalkthrough || null });
+    }
+
+    if (msg.type === 'WALKTHROUGH_START') {
+      let micActive = false;
+      try {
+        const okDoc = await ensureOffscreenDoc();
+        if (okDoc) {
+          const mRes = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'OFFSCREEN_START_MIC_ONLY' }).catch(() => null);
+          micActive = Boolean(mRes?.ok && mRes?.micActive);
+        }
+      } catch {}
+      const walkthrough = {
+        id: `WLK-${Date.now().toString(36)}`,
+        startedAt: Date.now(),
+        mode: msg.mode === 'reference' ? 'reference' : 'bug',
+        sourceProduct: String(msg.sourceProduct || '').slice(0, 80),
+        startUrl: String(msg.url || '').slice(0, 1000),
+        micActive,
+        keyframes: [],
+        fallbackSegments: [],
+      };
+      await chrome.storage.local.set({ wrklActiveWalkthrough: walkthrough });
+      return sendResponse({ ok: true, walkthrough });
+    }
+
+    if (msg.type === 'WALKTHROUGH_SET_MODE') {
+      const d = await chrome.storage.local.get(['wrklActiveWalkthrough']);
+      const w = d.wrklActiveWalkthrough;
+      if (!w) return sendResponse({ ok: false, error: 'No active walkthrough' });
+      w.mode = msg.mode === 'reference' ? 'reference' : 'bug';
+      await chrome.storage.local.set({ wrklActiveWalkthrough: w });
+      return sendResponse({ ok: true, walkthrough: w });
+    }
+
+    if (msg.type === 'WALKTHROUGH_APPEND_TRANSCRIPT') {
+      const d = await chrome.storage.local.get(['wrklActiveWalkthrough']);
+      const w = d.wrklActiveWalkthrough;
+      if (!w) return sendResponse({ ok: false });
+      const text = String(msg.text || '').trim();
+      if (text) {
+        w.fallbackSegments = Array.isArray(w.fallbackSegments) ? w.fallbackSegments : [];
+        w.fallbackSegments.push({ tOffsetMs: Math.max(0, Number(msg.tOffsetMs || (Date.now() - w.startedAt))), text: text.slice(0, 500) });
+        if (w.fallbackSegments.length > 200) w.fallbackSegments = w.fallbackSegments.slice(-200);
+        await chrome.storage.local.set({ wrklActiveWalkthrough: w });
+      }
+      return sendResponse({ ok: true });
+    }
+
+    if (msg.type === 'WALKTHROUGH_ADD_KEYFRAME') {
+      const d = await chrome.storage.local.get(['wrklActiveWalkthrough']);
+      const w = d.wrklActiveWalkthrough;
+      if (!w) return sendResponse({ ok: false, error: 'No active walkthrough' });
+      if ((w.keyframes || []).length >= 20) return sendResponse({ ok: false, limit: true, error: 'Max 20 frames per walkthrough reached.' });
+
+      let screenshotFile = null;
+      let screenshotUrl = null;
+      if (msg.screenshotDataUrl) {
+        try {
+          const stgRes = await fetch(`${base}/api/captures/media-stage`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ screenshotDataUrl: msg.screenshotDataUrl }),
+          });
+          const stg = await stgRes.json().catch(() => ({}));
+          if (stgRes.ok && stg?.ok) {
+            screenshotFile = stg.screenshotFile || null;
+            screenshotUrl = stg.screenshotUrl || null;
+          }
+        } catch {}
+      }
+
+      const kf = {
+        id: `kf-${(w.keyframes?.length || 0) + 1}`,
+        tOffsetMs: Math.max(0, Number(msg.tOffsetMs ?? (Date.now() - w.startedAt))),
+        url: String(msg.url || '').slice(0, 1000),
+        pathname: String(msg.pathname || '').slice(0, 400),
+        reason: String(msg.reason || 'click').slice(0, 40),
+        viewport: msg.viewport || null,
+        target: msg.target || null,
+        consoleErrors: Array.isArray(msg.consoleErrors) ? msg.consoleErrors.slice(-6) : [],
+        failedRequests: Array.isArray(msg.failedRequests) ? msg.failedRequests.slice(-6) : [],
+        note: msg.note ? String(msg.note).slice(0, 500) : '',
+        screenshotFile,
+        screenshotUrl,
+      };
+      w.keyframes = Array.isArray(w.keyframes) ? w.keyframes : [];
+      w.keyframes.push(kf);
+      await chrome.storage.local.set({ wrklActiveWalkthrough: w });
+      return sendResponse({ ok: true, walkthrough: w, keyframe: kf });
+    }
+
+    if (msg.type === 'WALKTHROUGH_CANCEL') {
+      try { await chrome.runtime.sendMessage({ target: 'offscreen', type: 'OFFSCREEN_STOP_MIC_ONLY' }); } catch {}
+      await chrome.storage.local.remove(['wrklActiveWalkthrough']);
+      return sendResponse({ ok: true });
+    }
+
+    if (msg.type === 'WALKTHROUGH_FINISH') {
+      const d = await chrome.storage.local.get(['wrklActiveWalkthrough']);
+      const w = d.wrklActiveWalkthrough;
+      if (!w) return sendResponse({ ok: false, error: 'No active walkthrough' });
+
+      // Stop offscreen mic recording (if active)
+      let audioDataUrl = null;
+      try {
+        const mStop = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'OFFSCREEN_STOP_MIC_ONLY' }).catch(() => null);
+        if (mStop?.ok && mStop.audioDataUrl) audioDataUrl = mStop.audioDataUrl;
+      } catch {}
+
+      let transcriptSegments = Array.isArray(w.fallbackSegments) ? w.fallbackSegments.slice() : [];
+      if (Array.isArray(msg.extraSegments) && msg.extraSegments.length) {
+        transcriptSegments = [...transcriptSegments, ...msg.extraSegments];
+      }
+      let transcript = transcriptSegments.map((s) => s.text).join(' ').trim();
+
+      // If user configured ElevenLabs Scribe BYOK key and we captured offscreen audio, run word-timestamped Scribe STT!
+      const stt = await getSttConfig({ includeSecret: true });
+      if (audioDataUrl && stt.provider === 'elevenlabs' && stt.apiKey) {
+        const tr = await transcribeWithElevenLabs({ audioDataUrl, apiKey: stt.apiKey }).catch(() => null);
+        if (tr?.ok && (tr.text || tr.segments?.length)) {
+          transcript = tr.text || tr.segments.map((s) => s.text).join(' ');
+          transcriptSegments = tr.segments?.length ? tr.segments : [{ tOffsetMs: 0, text: transcript }];
+        }
+      }
+
+      const aiCfg = await getAiConfig({ includeSecret: true });
+      const byok = aiCfg.provider !== 'studio' && aiCfg.apiKey
+        ? { provider: aiCfg.provider, apiKey: aiCfg.apiKey, model: aiCfg.model || undefined }
+        : null;
+
+      try {
+        const res = await fetch(`${base}/api/captures/walkthrough/synthesize`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: w.mode,
+            sourceProduct: w.sourceProduct,
+            url: w.startUrl || w.keyframes?.[0]?.url || '',
+            transcript,
+            transcriptSegments,
+            keyframes: w.keyframes || [],
+            userAgent: msg.userAgent || '',
+            byok,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.ok) {
+          return sendResponse({ ok: false, error: data?.error || `Studio synthesis failed (HTTP ${res.status})` });
+        }
+        await chrome.storage.local.remove(['wrklActiveWalkthrough']);
+        const studioUrl = `${base}/#captures?open=${encodeURIComponent(data.capture.id)}`;
+        try { await chrome.tabs.create({ url: studioUrl }); } catch {}
+        return sendResponse({ ok: true, capture: data.capture, studioUrl });
+      } catch (err) {
+        return sendResponse({ ok: false, error: err?.message || `Cannot reach Studio at ${base}` });
       }
     }
 

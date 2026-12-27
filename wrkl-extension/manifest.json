@@ -29,6 +29,13 @@
         "mac": "Alt+Shift+B"
       },
       "description": "Pin an element on the current page"
+    },
+    "start-walkthrough": {
+      "suggested_key": {
+        "default": "Alt+Shift+W",
+        "mac": "Alt+Shift+W"
+      },
+      "description": "Start or finish an AI Narrated Walkthrough"
     }
   },
   "content_scripts": [

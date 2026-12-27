@@ -11,6 +11,8 @@
   const esc = (s) => String(s || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   let statusFilter = 'all';
   let sevFilter = 'all';
+  let intentFilter = 'all';
+  let lastAutoOpenedHash = '';
 
   async function api(url, opts) {
     const r = await fetch(url, opts);
@@ -52,6 +54,7 @@
       video_clip: 'Video + Mic',
       instant_replay: 'Instant Replay',
       journey: 'Multi-Step Journey',
+      walkthrough: 'AI Walkthrough',
       flow_bug: 'Flow Bug',
       ux_tweak: 'UX Tweak',
     })[k] || k || 'Capture';
@@ -316,10 +319,507 @@
     });
   }
 
+  function badgeColor(badge) {
+    if (badge === 'BUG') return '#DC2626';
+    if (badge === 'FRICTION') return '#D97706';
+    if (badge === 'DELIGHT' || badge === 'TAKEAWAY') return '#0F6B48';
+    return '#4450BE';
+  }
+
+  function openWalkthroughEditorDrawer(c) {
+    const draft = JSON.parse(JSON.stringify(c.walkthroughReport || {
+      title: c.title || 'AI Walkthrough Report',
+      summary: c.note || '',
+      intent: c.intent || 'bug',
+      sourceProduct: c.sourceProduct || '',
+      modelUsed: 'deterministic-dom-aligner',
+      frames: [],
+      overallDirectives: [],
+      designTokensObserved: [],
+    }));
+    draft.frames = Array.isArray(draft.frames) ? draft.frames : [];
+    draft.overallDirectives = Array.isArray(draft.overallDirectives) ? draft.overallDirectives : [];
+    draft.designTokensObserved = Array.isArray(draft.designTokensObserved) ? draft.designTokensObserved : [];
+
+    let dirty = false;
+    let saving = false;
+    let dispatching = false;
+    let activeTab = 'storyboard';
+    const BADGES = ['BUG', 'UX_PATTERN', 'DELIGHT', 'FRICTION', 'FLOW_STEP', 'ENTRY', 'TAKEAWAY'];
+    const COLORS = [
+      { hex: '#DC2626', name: 'Red' },
+      { hex: '#4450BE', name: 'Indigo' },
+      { hex: '#D97706', name: 'Amber' },
+      { hex: '#0F6B48', name: 'Green' },
+    ];
+
+    function markDirty() {
+      dirty = true;
+      const btn = document.getElementById('wk-save-btn');
+      if (btn && !saving) btn.textContent = 'Save Edits ●';
+    }
+
+    async function persistDraft(silent = false) {
+      if (saving) return true;
+      saving = true;
+      const btn = document.getElementById('wk-save-btn');
+      if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+      try {
+        draft.frames.forEach((f, i) => { f.stepNumber = i + 1; });
+        const out = await api(`/api/captures/${encodeURIComponent(c.id)}/walkthrough`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: draft.title,
+            summary: draft.summary,
+            intent: draft.intent,
+            sourceProduct: draft.sourceProduct,
+            walkthroughReport: draft,
+          }),
+        });
+        dirty = false;
+        if (!silent) window.wrklUI?.toast('Walkthrough edits saved ✓');
+        renderCapturesView();
+        return Boolean(out?.ok);
+      } catch (err) {
+        window.wrklUI?.toast(err.message || 'Could not save edits');
+        return false;
+      } finally {
+        saving = false;
+        if (btn) { btn.disabled = false; btn.textContent = dirty ? 'Save Edits ●' : 'Save Edits'; }
+      }
+    }
+
+    function renderAnnotationsHtml(frame, fIdx) {
+      const anns = Array.isArray(frame.annotations) ? frame.annotations : [];
+      return anns.map((a, aIdx) => {
+        const col = a.color || (draft.intent === 'reference' ? '#4450BE' : '#DC2626');
+        return `
+          <div class="wk-ann-box" data-fidx="${fIdx}" data-aidx="${aIdx}" style="position:absolute;left:${Number(a.xPct || 0)}%;top:${Number(a.yPct || 0)}%;width:${Number(a.wPct || 10)}%;height:${Number(a.hPct || 8)}%;border:2.5px solid ${esc(col)};background:${esc(col)}18;border-radius:4px;box-sizing:border-box;pointer-events:auto">
+            <div style="position:absolute;left:-2px;top:-22px;display:inline-flex;align-items:center;gap:4px;background:${esc(col)};color:#fff;font-size:10.5px;font-weight:700;padding:2px 6px;border-radius:4px;white-space:nowrap;max-width:240px;box-shadow:0 3px 10px rgba(0,0,0,0.22)">
+              <span style="overflow:hidden;text-overflow:ellipsis">${esc(a.label || `Box ${aIdx + 1}`)}</span>
+              <button class="wk-ann-del" data-fidx="${fIdx}" data-aidx="${aIdx}" type="button" title="Remove annotation box" style="border:0;background:rgba(0,0,0,0.22);color:#fff;width:15px;height:15px;border-radius:99px;cursor:pointer;font-size:11px;line-height:1;padding:0;display:inline-grid;place-items:center">×</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderStoryboardHtml() {
+      if (activeTab === 'transcript') {
+        const segs = Array.isArray(c.transcriptSegments) ? c.transcriptSegments : [];
+        return `
+          <div style="display:flex;flex-direction:column;gap:12px">
+            <div style="padding:14px;border:1px solid var(--v2-line);border-radius:10px;background:var(--v2-sunken)">
+              <div class="eyebrow" style="margin-bottom:6px">Full Narrated Transcript</div>
+              <div style="font-size:13.5px;line-height:1.65;color:var(--v2-ink);white-space:pre-wrap">${esc(c.transcript || segs.map((s) => s.text).join(' ') || '(No voice transcript captured — visual frames only)')}</div>
+            </div>
+            ${segs.length ? `
+              <div class="v2-list" style="border:1px solid var(--v2-line);border-radius:10px;overflow:hidden">
+                ${segs.map((s) => `
+                  <div class="v2-list-row" style="cursor:default">
+                    <span class="v2-list-id" style="min-width:52px">${fmtOffset(s.tOffsetMs)}</span>
+                    <div class="v2-list-main"><div class="v2-list-title" style="font-size:12.5px;font-weight:500">${esc(s.text)}</div></div>
+                  </div>
+                `).join('')}
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }
+
+      if (activeTab === 'tokens') {
+        return `
+          <div style="display:flex;flex-direction:column;gap:12px">
+            <div style="padding:14px;border:1px solid var(--v2-line);border-radius:10px;background:var(--v2-sunken)">
+              <div class="eyebrow" style="margin-bottom:8px">Observed UI / CSS Design Tokens (${draft.designTokensObserved.length})</div>
+              ${draft.designTokensObserved.length ? `
+                <div style="display:flex;flex-direction:column;gap:6px">
+                  ${draft.designTokensObserved.map((t) => `<code class="v2-doc-code" style="display:block;padding:6px 9px;font-size:11.5px">${esc(t)}</code>`).join('')}
+                </div>
+              ` : '<div class="muted" style="font-size:12.5px">No CSS tokens recorded on clicked elements.</div>'}
+            </div>
+            <div style="padding:14px;border:1px solid var(--v2-line);border-radius:10px;background:var(--v2-sunken)">
+              <div class="eyebrow" style="margin-bottom:6px">Synthesis Engine &amp; Source Metadata</div>
+              <div class="mono" style="font-size:12px;color:var(--v2-body)">
+                Model: ${esc(draft.modelUsed || 'unknown')} · Intent: ${esc(draft.intent)} · Product: ${esc(draft.sourceProduct || 'Web App')} · URL: ${esc(c.url || '—')}
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      return `
+        <div style="display:flex;flex-direction:column;gap:16px">
+          <div style="padding:14px 16px;border:1px solid var(--v2-line);border-radius:11px;background:var(--v2-sunken);display:flex;flex-direction:column;gap:10px">
+            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+              <label style="flex:2;min-width:220px;display:flex;flex-direction:column;gap:4px;font-size:11px;font-weight:600;color:var(--v2-muted);text-transform:uppercase;letter-spacing:.04em">
+                Report Title
+                <input id="wk-title" class="v2-input" value="${esc(draft.title || '')}" />
+              </label>
+              <label style="width:160px;display:flex;flex-direction:column;gap:4px;font-size:11px;font-weight:600;color:var(--v2-muted);text-transform:uppercase;letter-spacing:.04em">
+                Mode
+                <select id="wk-intent" class="v2-select">
+                  <option value="bug" ${draft.intent !== 'reference' ? 'selected' : ''}>Bug Audit</option>
+                  <option value="reference" ${draft.intent === 'reference' ? 'selected' : ''}>Competitor Reference</option>
+                </select>
+              </label>
+              <label style="width:150px;display:flex;flex-direction:column;gap:4px;font-size:11px;font-weight:600;color:var(--v2-muted);text-transform:uppercase;letter-spacing:.04em">
+                Product
+                <input id="wk-product" class="v2-input" value="${esc(draft.sourceProduct || '')}" placeholder="Workloom / Attio" />
+              </label>
+            </div>
+            <label style="display:flex;flex-direction:column;gap:4px;font-size:11px;font-weight:600;color:var(--v2-muted);text-transform:uppercase;letter-spacing:.04em">
+              Executive Summary
+              <textarea id="wk-summary" class="v2-textarea" rows="2">${esc(draft.summary || '')}</textarea>
+            </label>
+            <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:var(--v2-muted);flex-wrap:wrap;gap:6px">
+              <span>Tip: <strong>Drag directly on any frame screenshot</strong> to draw a new highlight box, click <strong>×</strong> on a tag to remove one, or tweak any note before dispatching.</span>
+              <span class="mono" style="font-size:11px">${esc(draft.modelUsed || '')}</span>
+            </div>
+          </div>
+
+          <div id="wk-frames-list" style="display:flex;flex-direction:column;gap:16px">
+            ${draft.frames.length ? draft.frames.map((f, fIdx) => {
+              const anns = Array.isArray(f.annotations) ? f.annotations : [];
+              const bCol = badgeColor(f.badge);
+              return `
+                <div class="wk-frame-card" data-fidx="${fIdx}" style="border:1px solid var(--v2-line-strong);border-radius:12px;background:var(--v2-surface);overflow:hidden">
+                  <div style="padding:10px 14px;border-bottom:1px solid var(--v2-line);background:var(--v2-sunken);display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                    <span class="mono" style="font-weight:700;font-size:12px;color:var(--v2-ink)">Frame #${fIdx + 1}</span>
+                    <select class="v2-select wk-f-badge" data-fidx="${fIdx}" style="width:auto;padding:3px 8px;font-size:11px;font-weight:700;color:${esc(bCol)};border-color:${esc(bCol)}44">
+                      ${BADGES.map((b) => `<option value="${b}" ${f.badge === b ? 'selected' : ''}>${b.replace(/_/g, ' ')}</option>`).join('')}
+                    </select>
+                    <input class="v2-input wk-f-title" data-fidx="${fIdx}" value="${esc(f.title || '')}" placeholder="Frame title…" style="flex:1;min-width:180px;padding:4px 9px;font-size:13px;font-weight:600" />
+                    <span class="mono muted" style="font-size:11px">@${fmtOffset(f.tOffsetMs)}${f.pathname ? ` · ${esc(f.pathname)}` : ''}</span>
+                    <button class="btn-secondary wk-f-del" data-fidx="${fIdx}" type="button" style="padding:3px 8px;font-size:11px;color:var(--v2-bad) !important">Remove</button>
+                  </div>
+
+                  ${f.screenshotUrl ? `
+                    <div style="padding:12px;background:#F3F4F6;border-bottom:1px solid var(--v2-line)">
+                      <div class="wk-stage" data-fidx="${fIdx}" style="position:relative;display:block;width:100%;border-radius:8px;overflow:visible;cursor:crosshair;touch-action:none;user-select:none;border:1px solid rgba(17,24,39,0.14);background:#fff">
+                        <img src="${esc(f.screenshotUrl)}" alt="Frame ${fIdx + 1}" draggable="false" style="width:100%;height:auto;display:block;border-radius:7px;pointer-events:none" />
+                        <div class="wk-ann-layer" data-fidx="${fIdx}" style="position:absolute;inset:0;pointer-events:none">
+                          ${renderAnnotationsHtml(f, fIdx)}
+                        </div>
+                        <div class="wk-draw-rect" data-fidx="${fIdx}" style="position:absolute;display:none;border:2px dashed #4450BE;background:rgba(68,80,190,0.16);border-radius:4px;pointer-events:none"></div>
+                      </div>
+                      <div class="wk-ann-chips" data-fidx="${fIdx}" style="display:flex;flex-direction:column;gap:6px;margin-top:9px">
+                        ${anns.length ? anns.map((a, aIdx) => `
+                          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;background:#fff;border:1px solid var(--v2-line);border-radius:7px;padding:4px 8px">
+                            <span style="width:10px;height:10px;border-radius:99px;background:${esc(a.color || '#4450BE')};flex-shrink:0"></span>
+                            <input class="v2-input wk-ann-lbl" data-fidx="${fIdx}" data-aidx="${aIdx}" value="${esc(a.label || '')}" placeholder="Box label…" style="flex:1;min-width:140px;padding:3px 7px;font-size:12px" />
+                            <div style="display:inline-flex;gap:3px">
+                              ${COLORS.map((col) => `<button class="wk-ann-col" data-fidx="${fIdx}" data-aidx="${aIdx}" data-col="${col.hex}" type="button" title="${col.name}" style="width:16px;height:16px;border-radius:99px;border:${(a.color || '#4450BE') === col.hex ? '2px solid #111827' : '1px solid rgba(0,0,0,0.15)'};background:${col.hex};cursor:pointer;padding:0"></button>`).join('')}
+                            </div>
+                            <button class="btn-secondary wk-ann-del" data-fidx="${fIdx}" data-aidx="${aIdx}" type="button" style="padding:2px 7px;font-size:11px">×</button>
+                          </div>
+                        `).join('') : '<div class="muted" style="font-size:11.5px">No boxes on this frame yet — drag anywhere on the screenshot above to highlight an element or pattern.</div>'}
+                      </div>
+                    </div>
+                  ` : ''}
+
+                  <div style="padding:12px 14px;display:grid;grid-template-columns:1fr 1fr;gap:10px">
+                    <label style="display:flex;flex-direction:column;gap:4px;font-size:11px;font-weight:600;color:var(--v2-muted);text-transform:uppercase;letter-spacing:.04em">
+                      Observation / Spoken Note
+                      <textarea class="v2-textarea wk-f-note" data-fidx="${fIdx}" rows="2" style="font-size:12.5px">${esc(f.note || '')}</textarea>
+                    </label>
+                    <label style="display:flex;flex-direction:column;gap:4px;font-size:11px;font-weight:600;color:var(--v2-muted);text-transform:uppercase;letter-spacing:.04em">
+                      Agent Directive (${draft.intent === 'reference' ? 'What to Build / Adopt' : 'What to Fix'})
+                      <textarea class="v2-textarea wk-f-dir" data-fidx="${fIdx}" rows="2" style="font-size:12.5px">${esc(f.agentDirective || '')}</textarea>
+                    </label>
+                  </div>
+                  ${f.target?.reactComponent || f.target?.selector || (f.consoleErrors || []).length || (f.failedRequests || []).length ? `
+                    <div style="padding:7px 14px;border-top:1px solid var(--v2-line);background:var(--v2-sunken);font-size:11px;display:flex;gap:10px;flex-wrap:wrap;color:var(--v2-muted)" class="mono">
+                      ${f.target?.reactComponent ? `<span>&lt;${esc(f.target.reactComponent)}&gt;${f.target.sourceFile ? ` (${esc(f.target.sourceFile)})` : ''}</span>` : ''}
+                      ${f.target?.selector ? `<span>${esc(f.target.selector.slice(0, 72))}</span>` : ''}
+                      ${(f.consoleErrors || []).length ? `<span style="color:var(--v2-bad)">${f.consoleErrors.length} console err</span>` : ''}
+                      ${(f.failedRequests || []).length ? `<span style="color:var(--v2-bad)">${f.failedRequests.length} failed API</span>` : ''}
+                    </div>
+                  ` : ''}
+                </div>
+              `;
+            }).join('') : '<div class="muted" style="padding:20px;text-align:center">All frames were removed.</div>'}
+          </div>
+
+          <div style="padding:12px 14px;border:1px solid var(--v2-line);border-radius:10px;background:var(--v2-sunken)">
+            <label style="display:flex;flex-direction:column;gap:5px;font-size:11px;font-weight:600;color:var(--v2-muted);text-transform:uppercase;letter-spacing:.04em">
+              Overall Agent Directives (one per line)
+              <textarea id="wk-directives" class="v2-textarea" rows="3" style="font-size:12.5px">${esc(draft.overallDirectives.join('\n'))}</textarea>
+            </label>
+          </div>
+        </div>
+      `;
+    }
+
+    const bodyHtml = `
+      <div class="v2-tabs" style="margin-bottom:14px">
+        <button class="v2-tab wk-tab selected" data-tab="storyboard" type="button">Editable Storyboard (${draft.frames.length} frames)</button>
+        <button class="v2-tab wk-tab" data-tab="transcript" type="button">Transcript</button>
+        <button class="v2-tab wk-tab" data-tab="tokens" type="button">UI Tokens (${draft.designTokensObserved.length})</button>
+      </div>
+      <div id="wk-editor-pane">${renderStoryboardHtml()}</div>
+    `;
+
+    const footerHtml = `
+      <button class="btn-primary" id="wk-save-btn" type="button">Save Edits</button>
+      <button class="btn-secondary" id="wk-doc-btn" type="button">Docs &amp; PDF ↗</button>
+      <button class="btn-secondary" id="wk-send-cxo" type="button">Send to CXO</button>
+      <button class="btn-secondary" id="wk-send-plan" type="button">To Planning</button>
+      <button class="btn-secondary" id="wk-del-btn" type="button" style="margin-left:auto;color:var(--v2-bad) !important">Delete</button>
+    `;
+
+    function bindStoryboardEvents(pane) {
+      if (!pane) return;
+      pane.querySelector('#wk-title')?.addEventListener('input', (e) => { draft.title = e.target.value; markDirty(); });
+      pane.querySelector('#wk-summary')?.addEventListener('input', (e) => { draft.summary = e.target.value; markDirty(); });
+      pane.querySelector('#wk-product')?.addEventListener('input', (e) => { draft.sourceProduct = e.target.value; markDirty(); });
+      pane.querySelector('#wk-intent')?.addEventListener('change', (e) => { draft.intent = e.target.value; markDirty(); });
+      pane.querySelector('#wk-directives')?.addEventListener('input', (e) => {
+        draft.overallDirectives = e.target.value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+        markDirty();
+      });
+
+      pane.querySelectorAll('.wk-f-badge').forEach((sel) => {
+        sel.onchange = () => {
+          const f = draft.frames[Number(sel.dataset.fidx)];
+          if (f) { f.badge = sel.value; markDirty(); }
+        };
+      });
+      pane.querySelectorAll('.wk-f-title').forEach((inp) => {
+        inp.oninput = () => {
+          const f = draft.frames[Number(inp.dataset.fidx)];
+          if (f) { f.title = inp.value; markDirty(); }
+        };
+      });
+      pane.querySelectorAll('.wk-f-note').forEach((ta) => {
+        ta.oninput = () => {
+          const f = draft.frames[Number(ta.dataset.fidx)];
+          if (f) { f.note = ta.value; markDirty(); }
+        };
+      });
+      pane.querySelectorAll('.wk-f-dir').forEach((ta) => {
+        ta.oninput = () => {
+          const f = draft.frames[Number(ta.dataset.fidx)];
+          if (f) { f.agentDirective = ta.value; markDirty(); }
+        };
+      });
+      pane.querySelectorAll('.wk-f-del').forEach((btn) => {
+        btn.onclick = () => {
+          draft.frames.splice(Number(btn.dataset.fidx), 1);
+          markDirty();
+          rerenderPane(pane);
+        };
+      });
+      pane.querySelectorAll('.wk-ann-del').forEach((btn) => {
+        btn.onclick = (ev) => {
+          ev.stopPropagation();
+          const f = draft.frames[Number(btn.dataset.fidx)];
+          if (f && Array.isArray(f.annotations)) {
+            f.annotations.splice(Number(btn.dataset.aidx), 1);
+            markDirty();
+            rerenderPane(pane);
+          }
+        };
+      });
+      pane.querySelectorAll('.wk-ann-lbl').forEach((inp) => {
+        inp.oninput = () => {
+          const f = draft.frames[Number(inp.dataset.fidx)];
+          const a = f?.annotations?.[Number(inp.dataset.aidx)];
+          if (a) {
+            a.label = inp.value;
+            markDirty();
+            const layer = pane.querySelector(`.wk-ann-layer[data-fidx="${inp.dataset.fidx}"]`);
+            if (layer) {
+              layer.innerHTML = renderAnnotationsHtml(f, Number(inp.dataset.fidx));
+              layer.querySelectorAll('.wk-ann-del').forEach((b) => {
+                b.onclick = (ev) => {
+                  ev.stopPropagation();
+                  f.annotations.splice(Number(b.dataset.aidx), 1);
+                  markDirty();
+                  rerenderPane(pane);
+                };
+              });
+            }
+          }
+        };
+      });
+      pane.querySelectorAll('.wk-ann-col').forEach((btn) => {
+        btn.onclick = () => {
+          const f = draft.frames[Number(btn.dataset.fidx)];
+          const a = f?.annotations?.[Number(btn.dataset.aidx)];
+          if (a) {
+            a.color = btn.dataset.col;
+            markDirty();
+            rerenderPane(pane);
+          }
+        };
+      });
+
+      // Drag-to-draw new percentage-based highlight box directly on any frame screenshot!
+      pane.querySelectorAll('.wk-stage').forEach((stage) => {
+        const fIdx = Number(stage.dataset.fidx);
+        const drawBox = stage.querySelector('.wk-draw-rect');
+        let startPt = null;
+        let curRect = null;
+
+        stage.addEventListener('pointerdown', (ev) => {
+          if (ev.button !== 0) return;
+          if (ev.target && ev.target.closest && ev.target.closest('.wk-ann-del, button')) return;
+          const r = stage.getBoundingClientRect();
+          if (!r.width || !r.height) return;
+          ev.preventDefault();
+          startPt = { x: ev.clientX - r.left, y: ev.clientY - r.top, w: r.width, h: r.height };
+          curRect = { x: startPt.x, y: startPt.y, w: 0, h: 0 };
+          drawBox.style.display = 'block';
+          drawBox.style.left = `${startPt.x}px`;
+          drawBox.style.top = `${startPt.y}px`;
+          drawBox.style.width = '0px';
+          drawBox.style.height = '0px';
+          try { stage.setPointerCapture(ev.pointerId); } catch {}
+        });
+
+        stage.addEventListener('pointermove', (ev) => {
+          if (!startPt) return;
+          const r = stage.getBoundingClientRect();
+          const cx = Math.max(0, Math.min(r.width, ev.clientX - r.left));
+          const cy = Math.max(0, Math.min(r.height, ev.clientY - r.top));
+          const x = Math.min(startPt.x, cx);
+          const y = Math.min(startPt.y, cy);
+          const w = Math.abs(cx - startPt.x);
+          const h = Math.abs(cy - startPt.y);
+          curRect = { x, y, w, h, sw: r.width, sh: r.height };
+          drawBox.style.left = `${x}px`;
+          drawBox.style.top = `${y}px`;
+          drawBox.style.width = `${w}px`;
+          drawBox.style.height = `${h}px`;
+        });
+
+        const finishDraw = (ev) => {
+          if (!startPt) return;
+          try { stage.releasePointerCapture(ev.pointerId); } catch {}
+          drawBox.style.display = 'none';
+          const box = curRect;
+          startPt = null;
+          curRect = null;
+          if (!box || box.w < 12 || box.h < 12 || !box.sw || !box.sh) return;
+          const f = draft.frames[fIdx];
+          if (!f) return;
+          f.annotations = Array.isArray(f.annotations) ? f.annotations : [];
+          f.annotations.push({
+            id: `ann-${Date.now().toString(36)}`,
+            type: 'box',
+            xPct: Number(((box.x / box.sw) * 100).toFixed(2)),
+            yPct: Number(((box.y / box.sh) * 100).toFixed(2)),
+            wPct: Number(((box.w / box.sw) * 100).toFixed(2)),
+            hPct: Number(((box.h / box.sh) * 100).toFixed(2)),
+            label: `${f.annotations.length + 1}. Highlight`,
+            color: draft.intent === 'reference' ? '#4450BE' : '#DC2626',
+          });
+          markDirty();
+          rerenderPane(pane);
+          const newest = pane.querySelector(`.wk-ann-lbl[data-fidx="${fIdx}"][data-aidx="${f.annotations.length - 1}"]`);
+          newest?.focus();
+          newest?.select();
+        };
+        stage.addEventListener('pointerup', finishDraw);
+        stage.addEventListener('pointercancel', finishDraw);
+      });
+    }
+
+    function rerenderPane(pane) {
+      pane.innerHTML = renderStoryboardHtml();
+      bindStoryboardEvents(pane);
+      const tabBtn = document.querySelector('.wk-tab[data-tab="storyboard"]');
+      if (tabBtn) tabBtn.textContent = `Editable Storyboard (${draft.frames.length} frames)`;
+    }
+
+    window.wrklUI?.openDetailDrawer({
+      eyebrow: `#${c.seq} · ${c.id} · ${draft.intent === 'reference' ? `INSPIRATION · ${(draft.sourceProduct || 'REFERENCE').toUpperCase()}` : 'AI WALKTHROUGH · BUG AUDIT'}`,
+      title: draft.title || c.title,
+      subtitle: `${fmtTime(c.createdAt)} · ${draft.frames.length} annotated frame${draft.frames.length === 1 ? '' : 's'} · Edit boxes & notes before dispatching`,
+      bodyHtml,
+      footerHtml,
+      wide: true,
+      onMount: (bd, close) => {
+        const pane = bd.querySelector('#wk-editor-pane');
+        bindStoryboardEvents(pane);
+
+        bd.querySelectorAll('.wk-tab').forEach((b) => {
+          b.onclick = () => {
+            activeTab = b.dataset.tab;
+            bd.querySelectorAll('.wk-tab').forEach((x) => x.classList.toggle('selected', x === b));
+            rerenderPane(pane);
+          };
+        });
+
+        document.getElementById('wk-save-btn')?.addEventListener('click', () => persistDraft(false));
+        document.getElementById('wk-doc-btn')?.addEventListener('click', async () => {
+          if (dirty) await persistDraft(true);
+          window.wrklUI?.openDocArtboard({
+            url: `/api/captures/${encodeURIComponent(c.id)}/doc`,
+            title: draft.title || c.title,
+          });
+        });
+
+        const dispatch = async (target, btnEl, idleLbl) => {
+          if (dispatching) return;
+          dispatching = true;
+          btnEl.disabled = true;
+          btnEl.textContent = target === 'planning' ? 'Saving to Planning…' : 'Sending to CXO…';
+          try {
+            if (dirty) await persistDraft(true);
+            const r = await api(`/api/captures/${encodeURIComponent(c.id)}/dispatch-agent`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ target }),
+            });
+            if (r?.ok) {
+              window.wrklUI?.toast(target === 'planning'
+                ? 'Saved to Product Planning as a Competitor Dossier / QA Report ✓'
+                : 'Dispatched annotated walkthrough brief to CXO (antigravity) ✓');
+            }
+          } catch (err) {
+            window.wrklUI?.toast(err.message || 'Dispatch failed');
+          } finally {
+            dispatching = false;
+            btnEl.disabled = false;
+            btnEl.textContent = idleLbl;
+          }
+        };
+
+        const cxoBtn = document.getElementById('wk-send-cxo');
+        const planBtn = document.getElementById('wk-send-plan');
+        cxoBtn?.addEventListener('click', () => dispatch('cxo', cxoBtn, 'Send to CXO'));
+        planBtn?.addEventListener('click', () => dispatch('planning', planBtn, 'To Planning'));
+
+        document.getElementById('wk-del-btn')?.addEventListener('click', () => {
+          window.wrklUI?.openConfirm({
+            title: `Delete walkthrough ${c.id}?`,
+            message: 'This permanently deletes the walkthrough report and its staged keyframe screenshots.',
+            confirmLabel: 'Delete',
+            danger: true,
+            onConfirm: async () => {
+              await api(`/api/captures/${encodeURIComponent(c.id)}`, { method: 'DELETE' });
+              close();
+              renderCapturesView();
+              window.wrklUI?.toast(`Deleted ${c.id}`);
+            },
+          });
+        });
+      },
+    });
+  }
+
   async function openCaptureDetailDrawer(captureId) {
     const res = await api(`/api/captures/${encodeURIComponent(captureId)}`).catch((e) => ({ error: e.message }));
     const c = res.capture;
     if (!c) { window.wrklUI?.toast(res.error || 'Could not load capture'); return; }
+
+    // Dedicated Editable Annotated Storyboard Editor for AI Narrated Walkthroughs
+    if (c.walkthroughReport) {
+      return openWalkthroughEditorDrawer(c);
+    }
 
     let activeTab = 'overview';
     const netLogs = c.networkLogs || [];
@@ -571,6 +1071,7 @@
     `;
 
     const footerHtml = `
+      <button class="btn-secondary" id="cap-open-doc-btn" type="button">Docs Artboard ↗</button>
       <button class="btn-secondary" id="cap-copy-md-btn" type="button">Copy Markdown for AI</button>
       ${c.status !== 'resolved' ? '<button class="btn-primary" id="cap-mark-resolved" type="button">Mark Resolved ✓</button>' : '<button class="btn-secondary" id="cap-mark-open" type="button">Reopen</button>'}
       ${c.status === 'open' ? '<button class="btn-secondary" id="cap-mark-prog" type="button">In Progress</button>' : ''}
@@ -624,6 +1125,9 @@
               }
             }
           };
+        });
+        document.getElementById('cap-open-doc-btn')?.addEventListener('click', () => {
+          window.wrklUI?.openDocArtboard({ url: `/api/captures/${encodeURIComponent(c.id)}/doc`, title: c.title || c.id });
         });
         document.getElementById('cap-copy-md-btn')?.addEventListener('click', async () => {
           try {
@@ -690,10 +1194,15 @@
       if (badge) badge.textContent = String(counts.open || 0);
 
       const filtered = all.filter((c) => {
+        if (intentFilter === 'bug' && c.intent === 'reference') return false;
+        if (intentFilter === 'reference' && c.intent !== 'reference') return false;
+        if (intentFilter === 'walkthrough' && c.kind !== 'walkthrough') return false;
         if (statusFilter !== 'all' && c.status !== statusFilter) return false;
         if (sevFilter !== 'all' && c.severity !== sevFilter) return false;
         return true;
       });
+      const refCount = all.filter((c) => c.intent === 'reference').length;
+      const walkCount = all.filter((c) => c.kind === 'walkthrough').length;
 
       root.innerHTML = `
         <div class="v2-page-head">
@@ -717,7 +1226,11 @@
         </div>
 
         <div class="v2-filter-strip">
-          ${[['all', `All ${counts.total}`], ['open', `Open ${counts.open}`], ['in_progress', `In Progress ${counts.in_progress}`], ['resolved', `Resolved ${counts.resolved}`]].map(([k, lbl]) =>
+          ${[['all', `All ${counts.total}`], ['bug', `Bugs ${Math.max(0, all.length - refCount)}`], ['reference', `References / Inspiration ${refCount}`], ['walkthrough', `AI Walkthroughs ${walkCount}`]].map(([k, lbl]) =>
+            `<button class="v2-chip cap-int-chip ${intentFilter === k ? 'active' : ''}" data-int="${k}" type="button">${esc(lbl)}</button>`
+          ).join('')}
+          <span style="width:1px;background:var(--v2-line);margin:0 4px"></span>
+          ${[['all', 'Any Status'], ['open', `Open ${counts.open}`], ['in_progress', `In Progress ${counts.in_progress}`], ['resolved', `Resolved ${counts.resolved}`]].map(([k, lbl]) =>
             `<button class="v2-chip cap-st-chip ${statusFilter === k ? 'active' : ''}" data-st="${k}" type="button">${esc(lbl)}</button>`
           ).join('')}
           <span style="width:1px;background:var(--v2-line);margin:0 4px"></span>
@@ -739,8 +1252,10 @@
                   <div class="v2-list-title">${esc(c.title)}</div>
                   <div class="v2-list-meta">
                     <span>${esc(kindLabel(c.kind))}</span> ·
+                    ${c.sourceProduct && c.intent === 'reference' ? `<strong>${esc(c.sourceProduct)}</strong> · ` : ''}
                     ${c.reactComponent ? `<span class="mono">&lt;${esc(c.reactComponent)}&gt;</span> · ` : ''}
                     ${esc(c.pathname || c.url || 'page')}
+                    ${c.walkthroughFrameCount ? ` · ${c.walkthroughFrameCount} annotated frames` : ''}
                     ${c.journeyStepCount ? ` · ${c.journeyStepCount} steps${c.journeyWaitMs ? ` (${Math.round(c.journeyWaitMs / 1000)}s wait)` : ''}` : ''}
                     ${c.videoUrl ? ` · Video ${Math.max(1, Math.round((c.videoDurationMs || 0) / 1000))}s` : ''}
                     ${c.replayUrl ? ` · ⏪ Replay` : ''}
@@ -750,7 +1265,7 @@
                   </div>
                 </div>
                 <div class="v2-list-right">
-                  <span class="v2-status-pill ${sevTone(c.severity)}">${esc(c.severity.toUpperCase())}</span>
+                  ${c.intent === 'reference' ? `<span class="v2-status-pill is-info">INSPIRATION${c.sourceProduct ? ` · ${esc(c.sourceProduct.toUpperCase())}` : ''}</span>` : `<span class="v2-status-pill ${sevTone(c.severity)}">${esc(c.severity.toUpperCase())}</span>`}
                   <span class="v2-status-pill ${stTone(c.status)}"><i class="v2-dot"></i>${esc(c.status.replace(/_/g, ' '))}</span>
                   <span class="muted">→</span>
                 </div>
@@ -784,9 +1299,18 @@
         });
       });
 
+      root.querySelectorAll('.cap-int-chip').forEach((b) => { b.onclick = () => { intentFilter = b.dataset.int; renderCapturesView(); }; });
       root.querySelectorAll('.cap-st-chip').forEach((b) => { b.onclick = () => { statusFilter = b.dataset.st; renderCapturesView(); }; });
       root.querySelectorAll('.cap-sev-chip').forEach((b) => { b.onclick = () => { sevFilter = b.dataset.sev; renderCapturesView(); }; });
       root.querySelectorAll('.cap-row').forEach((b) => { b.onclick = () => openCaptureDetailDrawer(b.dataset.id); });
+
+      // Deep-link support: #captures?open=CAP-xxxxxx auto-opens the Editable Storyboard immediately!
+      const h = location.hash || '';
+      const openMatch = h.match(/[?&]open=(CAP-[A-Za-z0-9]+)/);
+      if (openMatch && h !== lastAutoOpenedHash) {
+        lastAutoOpenedHash = h;
+        setTimeout(() => openCaptureDetailDrawer(openMatch[1]), 60);
+      }
     } catch (err) {
       root.innerHTML = `<div class="panel" style="padding:18px;color:var(--v2-bad)">Failed to load Captures: ${esc(err.message)}</div>`;
     }

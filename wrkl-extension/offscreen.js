@@ -10,6 +10,21 @@ let videoChunks = [];
 let audioChunks = [];
 let startedAt = 0;
 
+// Dedicated cross-page mic recorder for AI Narrated Walkthroughs
+let walkMicRecorder = null;
+let walkMicStream = null;
+let walkMicChunks = [];
+let walkMicStartedAt = 0;
+
+function cleanupWalkMic() {
+  if (walkMicStream) {
+    try { walkMicStream.getTracks().forEach((t) => t.stop()); } catch {}
+    walkMicStream = null;
+  }
+  walkMicRecorder = null;
+  walkMicChunks = [];
+}
+
 function blobToDataUrl(blob) {
   return new Promise((resolve, reject) => {
     const r = new FileReader();
@@ -135,6 +150,49 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       } catch (err) {
         cleanupStreams();
         return sendResponse({ ok: false, error: err?.message || 'Stop recording failed' });
+      }
+    }
+
+    if (msg.type === 'OFFSCREEN_START_MIC_ONLY') {
+      try {
+        if (walkMicRecorder && walkMicRecorder.state !== 'inactive') {
+          try { walkMicRecorder.stop(); } catch {}
+        }
+        cleanupWalkMic();
+        walkMicStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const aMime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm';
+        walkMicChunks = [];
+        walkMicStartedAt = Date.now();
+        walkMicRecorder = new MediaRecorder(walkMicStream, { mimeType: aMime });
+        walkMicRecorder.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) walkMicChunks.push(ev.data);
+        };
+        walkMicRecorder.start(500);
+        return sendResponse({ ok: true, micActive: true, mime: aMime });
+      } catch (err) {
+        cleanupWalkMic();
+        return sendResponse({ ok: false, micActive: false, error: err?.message || 'Mic permission denied' });
+      }
+    }
+
+    if (msg.type === 'OFFSCREEN_STOP_MIC_ONLY') {
+      if (!walkMicRecorder || walkMicRecorder.state === 'inactive') {
+        cleanupWalkMic();
+        return sendResponse({ ok: true, audioDataUrl: null, durationMs: 0, bytes: 0 });
+      }
+      try {
+        const aBlob = await new Promise((resolve) => {
+          walkMicRecorder.onstop = () => resolve(new Blob(walkMicChunks, { type: 'audio/webm' }));
+          walkMicRecorder.stop();
+        });
+        const durationMs = Math.max(0, Date.now() - walkMicStartedAt);
+        cleanupWalkMic();
+        if (aBlob.size < 200) return sendResponse({ ok: true, audioDataUrl: null, durationMs, bytes: aBlob.size });
+        const audioDataUrl = await blobToDataUrl(aBlob);
+        return sendResponse({ ok: true, audioDataUrl, durationMs, bytes: aBlob.size });
+      } catch (err) {
+        cleanupWalkMic();
+        return sendResponse({ ok: false, error: err?.message || 'Failed to finalize mic audio' });
       }
     }
   })();

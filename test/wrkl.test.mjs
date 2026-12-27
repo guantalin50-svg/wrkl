@@ -1255,6 +1255,111 @@ test('wrkl Capture v2: video Range 206, 90s Instant Replay, HAR 1.2 + GraphQL + 
     assert.equal(DEPTH_BUDGETS.exhaustive.webQueriesRound1 + DEPTH_BUDGETS.exhaustive.webQueriesRound2, 12);
     assert.equal(DEPTH_BUDGETS.exhaustive.webBrowsePages, 10);
     assert.equal(DEPTH_BUDGETS.exhaustive.maxCitations, 36);
+
+    // 13. AI Narrated Walkthrough (Auto-Framed, Auto-Annotated, Editable Report + Competitor Reference + Dispatch)
+    const wkTinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8bAAAAAASUVORK5CYII=';
+    const wkSyn = await fetch(`${srv.url}/api/captures/walkthrough/synthesize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'auto',
+        url: 'https://app.attio.com/records/people',
+        transcriptSegments: [
+          { tOffsetMs: 500, text: 'Look how clean Attio keeps the inline filter bar at the top of People.' },
+          { tOffsetMs: 4200, text: 'When I hover the row actions, the quick-assign menu appears with zero jump.' },
+        ],
+        keyframes: [
+          {
+            id: 'kf-1',
+            tOffsetMs: 400,
+            url: 'https://app.attio.com/records/people',
+            pathname: '/records/people',
+            reason: 'start',
+            viewport: { width: 1440, height: 900, dpr: 2 },
+            screenshotDataUrl: wkTinyPng,
+            target: {
+              selector: '.filter-bar',
+              tagName: 'div',
+              textSnippet: 'Add filter',
+              rect: { x: 120, y: 80, width: 320, height: 40 },
+              computedStyles: { fontSize: '13px', color: 'rgb(17, 24, 39)', backgroundColor: 'rgb(255, 255, 255)', display: 'flex' },
+            },
+          },
+          {
+            id: 'kf-2',
+            tOffsetMs: 4100,
+            url: 'https://app.attio.com/records/people',
+            pathname: '/records/people',
+            reason: 'hover',
+            viewport: { width: 1440, height: 900, dpr: 2 },
+            screenshotDataUrl: wkTinyPng,
+            target: {
+              selector: '.row-quick-actions',
+              tagName: 'button',
+              textSnippet: 'Quick Assign',
+              rect: { x: 960, y: 240, width: 140, height: 32 },
+            },
+          },
+        ],
+      }),
+    }).then((r) => r.json());
+    assert.equal(wkSyn.ok, true);
+    assert.equal(wkSyn.capture.kind, 'walkthrough');
+    assert.equal(wkSyn.capture.intent, 'reference');
+    assert.equal(wkSyn.capture.sourceProduct, 'Attio');
+    assert.ok(wkSyn.capture.screenshotUrl, 'Walkthrough cover screenshotUrl should be persisted');
+    assert.ok(wkSyn.capture.walkthroughReport.frames.length >= 2);
+    assert.ok(wkSyn.capture.walkthroughReport.frames[0].annotations.length >= 1);
+
+    // Intent filter lists only references when ?intent=reference
+    const refList = await fetch(`${srv.url}/api/captures?intent=reference`).then((r) => r.json());
+    assert.equal(refList.ok, true);
+    assert.ok(refList.captures.some((c) => c.id === wkSyn.capture.id));
+
+    // Edit annotations + frame note via PATCH /api/captures/:id/walkthrough
+    const editedReport = structuredClone(wkSyn.capture.walkthroughReport);
+    editedReport.title = 'Attio Inline Filter + Hover Actions Blueprint';
+    editedReport.frames[0].annotations.push({
+      id: 'ann-custom-1',
+      type: 'box',
+      xPct: 12,
+      yPct: 15,
+      wPct: 24,
+      hPct: 10,
+      label: 'Adopt this exact spacing',
+      color: '#0F6B48',
+    });
+    const wkPatch = await fetch(`${srv.url}/api/captures/${encodeURIComponent(wkSyn.capture.id)}/walkthrough`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ walkthroughReport: editedReport }),
+    }).then((r) => r.json());
+    assert.equal(wkPatch.ok, true);
+    assert.equal(wkPatch.capture.title, 'Attio Inline Filter + Hover Actions Blueprint');
+    assert.ok(wkPatch.capture.walkthroughReport.frames[0].annotations.some((a) => a.label === 'Adopt this exact spacing'));
+
+    // Docs & PDF Artboard renders edited walkthrough report
+    const wkDocHtml = await fetch(`${srv.url}/api/captures/${encodeURIComponent(wkSyn.capture.id)}/doc`).then((r) => r.text());
+    assert.match(wkDocHtml, /Attio Inline Filter \+ Hover Actions Blueprint/);
+    assert.match(wkDocHtml, /Adopt this exact spacing/);
+
+    // 1-Click Dispatch to Coding Agent (CXO) & Product Planning (Competitor Dossier)
+    const dispCxo = await fetch(`${srv.url}/api/captures/${encodeURIComponent(wkSyn.capture.id)}/dispatch-agent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ target: 'cxo' }),
+    }).then((r) => r.json());
+    assert.equal(dispCxo.ok, true);
+    assert.equal(dispCxo.target, 'cxo');
+
+    const dispPlan = await fetch(`${srv.url}/api/captures/${encodeURIComponent(wkSyn.capture.id)}/dispatch-agent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ target: 'planning' }),
+    }).then((r) => r.json());
+    assert.equal(dispPlan.ok, true);
+    assert.equal(dispPlan.target, 'planning');
+    assert.equal(dispPlan.artifact.kind, 'competitor_dossier');
   } finally {
     await srv.close();
     fs.rmSync(tmp, { recursive: true, force: true });

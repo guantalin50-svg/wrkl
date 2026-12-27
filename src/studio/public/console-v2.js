@@ -324,7 +324,9 @@
     if (crumb) crumb.textContent = VIEW_LABELS[target] || target;
     document.body.classList.remove('v2-mobile-rail-open');
     ensureSectionBar(target);
-    try { history.replaceState(null, '', `#${target}`); } catch {}
+    const curHash = location.hash || '';
+    const keepQuery = curHash.startsWith(`#${target}?`) ? curHash.slice(target.length + 1) : '';
+    try { history.replaceState(null, '', `#${target}${keepQuery}`); } catch {}
     if (target === 'home') renderHomeView();
     if (target === 'org' && typeof window.renderOrgMapView === 'function') window.renderOrgMapView();
     if (target === 'departments' && typeof window.renderDepartmentsView === 'function') window.renderDepartmentsView();

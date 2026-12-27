@@ -63,6 +63,22 @@
       .j-role.blast_radius { background: #F5F3FF; color: #6D28D9; }
       .j-role.wait { background: #FFFBEB; color: #B45309; }
 
+      /* AI Narrated Walkthrough Pill Bar */
+      .wbar { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); pointer-events: auto; display: none; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px; background: rgba(17,24,39,0.96); color: #F9FAFB; border: 1px solid rgba(255,255,255,0.20); box-shadow: 0 18px 44px rgba(0,0,0,0.40); backdrop-filter: blur(12px); font-size: 12px; font-weight: 600; z-index: 23; flex-wrap: wrap; max-width: calc(100vw - 24px); }
+      .wbar.visible { display: flex; }
+      .wdot { width: 8px; height: 8px; border-radius: 99px; background: #EF4444; box-shadow: 0 0 0 3px rgba(239,68,68,0.36); animation: wrklPulse 1.6s ease-in-out infinite; }
+      @keyframes wrklPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+      .wseg { display: inline-flex; background: rgba(255,255,255,0.10); border-radius: 99px; padding: 2px; gap: 2px; }
+      .wseg-btn { border: 0; border-radius: 99px; padding: 3px 8px; font-size: 11px; font-weight: 600; cursor: pointer; background: transparent; color: rgba(255,255,255,0.72); }
+      .wseg-btn.on { background: #4450BE; color: #fff; }
+      .wseg-btn.on.bug { background: #DC2626; }
+      .wbtn { border: 0; border-radius: 99px; padding: 4px 9px; font-size: 11.5px; font-weight: 600; cursor: pointer; background: rgba(255,255,255,0.14); color: #fff; white-space: nowrap; }
+      .wbtn:hover { background: rgba(255,255,255,0.24); }
+      .wbtn.finish { background: #10B981; color: #fff; }
+      .wbtn.finish:disabled { opacity: 0.65; cursor: wait; }
+      .w-flash { position: fixed; inset: 0; pointer-events: none; border: 3px solid rgba(68,80,190,0.65); opacity: 0; transition: opacity 220ms ease; z-index: 19; }
+      .w-flash.on { opacity: 1; }
+
       .dock { position: fixed; right: 16px; bottom: 16px; pointer-events: auto; display: none; align-items: center; gap: 5px; padding: 6px 8px; border-radius: 12px; background: rgba(17,24,39,0.94); color: #F9FAFB; border: 1px solid rgba(255,255,255,0.14); box-shadow: 0 18px 42px rgba(0,0,0,0.34); backdrop-filter: blur(10px); z-index: 15; }
       .dock.visible { display: flex; }
       .btn { border: 0; border-radius: 8px; padding: 6px 9px; font-size: 11.5px; font-weight: 600; cursor: pointer; background: rgba(255,255,255,0.10); color: #F9FAFB; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
@@ -157,6 +173,21 @@
     </div>
     <div class="j-drawer" id="j-drawer"></div>
 
+    <div class="wbar" id="wbar">
+      <span class="drag-grip" id="wbar-grip" title="Drag anywhere (double-click to reset)">⋮⋮</span>
+      <span class="wdot" id="wbar-dot"></span>
+      <span id="wbar-label" style="font-variant-numeric:tabular-nums">Walking 00:00 · 0 frames</span>
+      <span class="wseg" title="Auto-selected from domain — switch any time">
+        <button class="wseg-btn bug" id="w-mode-bug" type="button">Bug Audit</button>
+        <button class="wseg-btn" id="w-mode-ref" type="button">Competitor Ref</button>
+      </span>
+      <button class="wbtn" id="w-snap" type="button" title="Capture a keyframe right now">📸 Snap</button>
+      <button class="wbtn" id="w-hover" type="button" title="Lock hover popover & snap frame (Alt+H)">🔒 Hover</button>
+      <button class="wbtn finish" id="w-finish" type="button">■ Finish &amp; AI Report</button>
+      <button class="wbtn" id="w-cancel" type="button" title="Cancel walkthrough">×</button>
+    </div>
+    <div class="w-flash" id="w-flash"></div>
+
     <div class="hb" id="hb"></div>
     <div class="ht" id="ht"></div>
     <div class="marquee" id="marquee"><span class="marquee-dim" id="marquee-dim"></span></div>
@@ -212,6 +243,7 @@
     <div class="toast" id="toast"></div>
     <div class="dock" id="dock">
       <span class="drag-grip" id="dock-grip" title="Drag to move anywhere (double-click to reset)">⋮⋮</span>
+      <button class="btn primary" id="btn-walkthrough" type="button" style="background:#2d357e" title="AI Narrated Walkthrough — speak & browse, auto-frames & annotates (Alt+Shift+W)">🎙 Walk</button>
       <button class="btn primary" id="btn-pin" type="button" title="Pin DOM element or highlighted text (Alt+Shift+B)">Pin</button>
       <button class="btn" id="btn-area" type="button" title="Drag a marquee box over any region">▭ Area</button>
       <button class="btn" id="btn-journey" type="button" title="Record a multi-step cross-page Journey with pause/wait & blast radius">▶ Journey</button>
@@ -234,6 +266,12 @@
   const jDrawer = shadow.getElementById('j-drawer');
   const jPauseBtn = shadow.getElementById('j-pause');
   const jSummaryList = shadow.getElementById('j-summary-list');
+  const wbar = shadow.getElementById('wbar');
+  const wbarLabel = shadow.getElementById('wbar-label');
+  const wModeBug = shadow.getElementById('w-mode-bug');
+  const wModeRef = shadow.getElementById('w-mode-ref');
+  const wFinishBtn = shadow.getElementById('w-finish');
+  const wFlash = shadow.getElementById('w-flash');
   const dock = shadow.getElementById('dock');
   const hb = shadow.getElementById('hb');
   const ht = shadow.getElementById('ht');
@@ -281,6 +319,16 @@
   let journeyWaitInterval = null;
   let pendingJourneyRole = null; // null | 'trigger' | 'step' | 'bug' | 'blast_radius' | 'video' | 'finish'
   let journeyPickRole = null;    // set when picking an element/area/video specifically for a Journey step
+
+  // AI Narrated Walkthrough state (persists cross-page via chrome.storage.local)
+  let activeWalkthrough = null;
+  let walkTimerInterval = null;
+  let walkUrlInterval = null;
+  let walkLastHref = location.href;
+  let walkLastSnapTs = 0;
+  let walkFinishing = false;
+  let walkSpeech = null;
+  let walkSnapInFlight = false;
 
   // Video recording state
   let mediaRecorder = null;
@@ -517,6 +565,245 @@
         if (r?.ok) { activeJourney = r.journey; renderJourneyBar(); renderJourneyPeekDrawer(); }
       };
     });
+  }
+
+  function inferDefaultWalkMode() {
+    const h = String(location.hostname || '').toLowerCase();
+    if (h.includes('workloom') || h === 'localhost' || h === '127.0.0.1') return 'bug';
+    return 'reference';
+  }
+
+  function inferProductName() {
+    const h = String(location.hostname || '').replace(/^www\./i, '').toLowerCase();
+    if (h.includes('workloom') || h === 'localhost' || h === '127.0.0.1') return 'Workloom';
+    const core = h.replace(/^(app|studio|dashboard|console|my)\./, '').split('.')[0] || h;
+    return core ? core.charAt(0).toUpperCase() + core.slice(1) : 'Web App';
+  }
+
+  function extractLightTarget(el) {
+    if (!el || el.nodeType !== 1 || el === host) return null;
+    try {
+      const r = el.getBoundingClientRect();
+      if (!r || (r.width < 2 && r.height < 2)) return null;
+      const cs = getComputedStyle(el);
+      return {
+        selector: buildSelector(el),
+        tagName: el.tagName.toLowerCase(),
+        textSnippet: (el.innerText || el.getAttribute?.('aria-label') || el.getAttribute?.('placeholder') || '').trim().slice(0, 160),
+        rect: { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) },
+        computedStyles: { display: cs.display, position: cs.position, fontSize: cs.fontSize, color: cs.color, backgroundColor: cs.backgroundColor, borderRadius: cs.borderRadius },
+      };
+    } catch { return null; }
+  }
+
+  function flashWalkFrame() {
+    wFlash.classList.add('on');
+    setTimeout(() => wFlash.classList.remove('on'), 220);
+  }
+
+  function stopWalkFallbackSpeech() {
+    if (walkSpeech) {
+      const ref = walkSpeech;
+      walkSpeech = null;
+      try { ref.onend = null; ref.stop(); } catch {}
+    }
+  }
+
+  async function startWalkFallbackSpeech() {
+    stopWalkFallbackSpeech();
+    if (!activeWalkthrough) return;
+    const sttCfg = await safeSendMessage({ type: 'GET_STT_CONFIG' }).catch(() => null);
+    // If ElevenLabs is active AND offscreen mic is recording, let ElevenLabs Scribe handle full audio cleanly
+    if (sttCfg?.ok && sttCfg.provider === 'elevenlabs' && sttCfg.hasApiKey && activeWalkthrough.micActive) return;
+    const SRClass = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SRClass) return;
+    try {
+      const sr = new SRClass();
+      sr.lang = 'en-US';
+      sr.continuous = true;
+      sr.interimResults = false;
+      sr.onresult = (ev) => {
+        for (let i = ev.resultIndex; i < ev.results.length; i++) {
+          if (ev.results[i].isFinal) {
+            const txt = String(ev.results[i][0]?.transcript || '').trim();
+            if (txt && activeWalkthrough) {
+              safeSendMessage({
+                type: 'WALKTHROUGH_APPEND_TRANSCRIPT',
+                text: txt,
+                tOffsetMs: Math.max(0, Date.now() - Number(activeWalkthrough.startedAt || Date.now())),
+              });
+            }
+          }
+        }
+      };
+      sr.onend = () => {
+        // Auto-restart while walkthrough is active (Chrome stops SpeechRecognition after ~60s silence)
+        if (alive && activeWalkthrough && !walkFinishing && walkSpeech === sr) {
+          try { sr.start(); } catch {}
+        }
+      };
+      sr.onerror = () => {};
+      walkSpeech = sr;
+      sr.start();
+    } catch {}
+  }
+
+  function renderWalkthroughBar() {
+    clearInterval(walkTimerInterval);
+    clearInterval(walkUrlInterval);
+    if (!activeWalkthrough) {
+      wbar.classList.remove('visible');
+      stopWalkFallbackSpeech();
+      return;
+    }
+    wbar.classList.add('visible');
+    const isRef = activeWalkthrough.mode === 'reference';
+    wModeBug.classList.toggle('on', !isRef);
+    wModeRef.classList.toggle('on', isRef);
+
+    const updateLbl = () => {
+      if (!activeWalkthrough) return;
+      const s = Math.max(0, Math.floor((Date.now() - Number(activeWalkthrough.startedAt || Date.now())) / 1000));
+      const mm = String(Math.floor(s / 60)).padStart(2, '0');
+      const ss = String(s % 60).padStart(2, '0');
+      const fc = (activeWalkthrough.keyframes || []).length;
+      const micTag = activeWalkthrough.micActive || walkSpeech ? '🎙' : '👁';
+      wbarLabel.textContent = `${micTag} ${mm}:${ss} · ${fc} frame${fc === 1 ? '' : 's'}`;
+    };
+    updateLbl();
+    walkTimerInterval = setInterval(updateLbl, 1000);
+    walkLastHref = location.href;
+    walkUrlInterval = setInterval(() => {
+      if (!alive || !activeWalkthrough || walkFinishing) return;
+      if (location.href !== walkLastHref) {
+        walkLastHref = location.href;
+        setTimeout(() => {
+          if (activeWalkthrough && !walkFinishing) captureWalkthroughKeyframe('route');
+        }, 520);
+      }
+    }, 700);
+  }
+
+  async function captureWalkthroughKeyframe(reason = 'click', elOrTarget = null, clickPt = null) {
+    if (!activeWalkthrough || walkFinishing || walkSnapInFlight) return;
+    const now = Date.now();
+    if (reason === 'click' && now - walkLastSnapTs < 1100) return;
+    if ((activeWalkthrough.keyframes || []).length >= 20) return;
+    walkLastSnapTs = now;
+    walkSnapInFlight = true;
+    try {
+      const target = elOrTarget && elOrTarget.nodeType === 1
+        ? extractLightTarget(elOrTarget)
+        : (elOrTarget && typeof elOrTarget === 'object' ? elOrTarget : null);
+      const pt = clickPt || (target?.rect ? { x: target.rect.x + Math.round(target.rect.width / 2), y: target.rect.y + Math.round(target.rect.height / 2) } : { x: lastMouseX, y: lastMouseY });
+
+      const [tel, rawShot] = await Promise.all([
+        requestPageTelemetry({ x: pt.x, y: pt.y, sinceTs: Number(activeWalkthrough.startedAt || 0) }),
+        captureNativeScreenshot(null), // Clean un-baked Retina PNG so Studio renders editable SVG boxes on top!
+      ]);
+      if (target && tel?.reactInfo) Object.assign(target, tel.reactInfo);
+      const consoleErrors = (tel?.consoleLogs || []).filter((l) => l.level === 'error' || l.level === 'unhandledrejection').slice(-4).map((l) => l.message);
+      const failedRequests = (tel?.networkLogs || []).filter((n) => !n.ok || n.status >= 400 || n.status === 0).slice(-4).map((n) => ({ status: n.status, method: n.method, url: n.url }));
+
+      const res = await safeSendMessage({
+        type: 'WALKTHROUGH_ADD_KEYFRAME',
+        screenshotDataUrl: rawShot,
+        tOffsetMs: Math.max(0, Date.now() - Number(activeWalkthrough.startedAt || Date.now())),
+        url: location.href,
+        pathname: location.pathname,
+        reason,
+        viewport: { width: window.innerWidth, height: window.innerHeight, dpr: window.devicePixelRatio || 1 },
+        target,
+        consoleErrors,
+        failedRequests,
+      });
+      if (res?.ok && res.walkthrough) {
+        activeWalkthrough = res.walkthrough;
+        flashWalkFrame();
+        renderWalkthroughBar();
+      } else if (res?.limit) {
+        showToast('Reached 20 frames — click Finish & AI Report to generate your storyboard!');
+      }
+    } finally {
+      walkSnapInFlight = false;
+    }
+  }
+
+  async function syncActiveWalkthrough() {
+    const r = await safeSendMessage({ type: 'WALKTHROUGH_GET' });
+    activeWalkthrough = r?.ok ? (r.walkthrough || null) : null;
+    renderWalkthroughBar();
+    if (activeWalkthrough) {
+      startWalkFallbackSpeech();
+      // If user just navigated to a new page during a walkthrough, auto-snap arrival frame after settle
+      const lastKf = (activeWalkthrough.keyframes || []).slice(-1)[0];
+      if (!lastKf || lastKf.url !== location.href) {
+        setTimeout(() => { if (activeWalkthrough && !walkFinishing) captureWalkthroughKeyframe('route'); }, 650);
+      }
+    }
+  }
+
+  async function startWalkthroughMode() {
+    if (activeWalkthrough) {
+      showToast('Walkthrough already running — talk & browse, then click ■ Finish & AI Report!');
+      return;
+    }
+    resetModes();
+    closePop();
+    closePinCard();
+    const defaultMode = inferDefaultWalkMode();
+    const product = inferProductName();
+    const r = await safeSendMessage({
+      type: 'WALKTHROUGH_START',
+      mode: defaultMode,
+      sourceProduct: product,
+      url: location.href,
+    });
+    if (r?.ok && r.walkthrough) {
+      activeWalkthrough = r.walkthrough;
+      walkFinishing = false;
+      wFinishBtn.disabled = false;
+      wFinishBtn.textContent = '■ Finish & AI Report';
+      renderWalkthroughBar();
+      await startWalkFallbackSpeech();
+      showToast(`AI Walkthrough started (${defaultMode === 'reference' ? `Competitor Ref · ${product}` : 'Bug Audit'}) — speak & browse naturally!`);
+      setTimeout(() => captureWalkthroughKeyframe('start'), 250);
+    } else {
+      showToast(r?.error || 'Could not start AI Walkthrough');
+    }
+  }
+
+  async function finishWalkthroughMode() {
+    if (!activeWalkthrough || walkFinishing) return;
+    walkFinishing = true;
+    stopWalkFallbackSpeech();
+    wFinishBtn.disabled = true;
+    wFinishBtn.textContent = 'Synthesizing AI Report…';
+    showToast('Transcribing & auto-annotating your walkthrough frames — Studio will open automatically…', 8000);
+    try {
+      // Ensure at least 1 frame was captured
+      if (!(activeWalkthrough.keyframes || []).length) {
+        walkFinishing = false;
+        await captureWalkthroughKeyframe('final');
+        walkFinishing = true;
+      }
+      const res = await safeSendMessage({
+        type: 'WALKTHROUGH_FINISH',
+        userAgent: navigator.userAgent,
+      });
+      if (res?.ok) {
+        activeWalkthrough = null;
+        renderWalkthroughBar();
+        showToast(`AI Walkthrough Report ready (#${res.capture?.seq || ''}) — opened in Studio!`, 5000);
+        syncCountAndPins();
+      } else {
+        showToast(res?.error || 'AI Walkthrough synthesis failed — check Studio connection.', 6000);
+      }
+    } finally {
+      walkFinishing = false;
+      wFinishBtn.disabled = false;
+      wFinishBtn.textContent = '■ Finish & AI Report';
+    }
   }
 
   async function syncActiveJourney() {
@@ -867,6 +1154,10 @@
     btnFreeze.classList.toggle('active', hoverLocked);
     btnFreeze.textContent = hoverLocked ? '🔓 Unlock' : '🔒 Hover';
     showToast(hoverLocked ? 'Hover & popovers locked — move mouse freely to click Pin / Area / Step (Alt+H to release)' : 'Hover lock released', 3200);
+    if (hoverLocked && activeWalkthrough && !walkFinishing) {
+      const hovered = document.elementFromPoint(lastMouseX, lastMouseY);
+      setTimeout(() => captureWalkthroughKeyframe('hover', hovered && hovered !== host ? hovered : null, { x: lastMouseX, y: lastMouseY }), 120);
+    }
   }
 
   function startDelayedCapture(targetMode = 'step') {
@@ -1426,6 +1717,28 @@
   popPreview.onclick = openAnnotationEditor;
 
   // ==================== DOCK & POPOVER CONTROLS ====================
+  shadow.getElementById('btn-walkthrough').onclick = () => startWalkthroughMode();
+  wModeBug.onclick = async () => {
+    const r = await safeSendMessage({ type: 'WALKTHROUGH_SET_MODE', mode: 'bug' });
+    if (r?.ok) { activeWalkthrough = r.walkthrough; renderWalkthroughBar(); showToast('Switched to Bug Audit mode'); }
+  };
+  wModeRef.onclick = async () => {
+    const r = await safeSendMessage({ type: 'WALKTHROUGH_SET_MODE', mode: 'reference' });
+    if (r?.ok) { activeWalkthrough = r.walkthrough; renderWalkthroughBar(); showToast('Switched to Competitor Reference mode'); }
+  };
+  shadow.getElementById('w-snap').onclick = () => {
+    const el = document.elementFromPoint(lastMouseX, lastMouseY);
+    captureWalkthroughKeyframe('manual', el && el !== host ? el : null, { x: lastMouseX, y: lastMouseY });
+  };
+  shadow.getElementById('w-hover').onclick = () => setHoverLock();
+  wFinishBtn.onclick = () => finishWalkthroughMode();
+  shadow.getElementById('w-cancel').onclick = async () => {
+    await safeSendMessage({ type: 'WALKTHROUGH_CANCEL' });
+    activeWalkthrough = null;
+    renderWalkthroughBar();
+    showToast('Walkthrough cancelled');
+  };
+
   btnPin.onclick = () => (mode === 'pin' ? resetModes() : startPicking());
   btnArea.onclick = () => (mode === 'area' ? resetModes() : startAreaSelect());
   shadow.getElementById('btn-journey').onclick = () => startJourneyMode();
@@ -1815,7 +2128,19 @@
   };
 
   const onClick = (e) => {
-    if (!alive || mode !== 'pin' || e.target === host) return;
+    if (!alive || e.target === host) return;
+    if (mode === 'idle' && activeWalkthrough && !walkFinishing) {
+      // Passive zero-interruption auto-keyframe on user clicks while walking!
+      const clickedTarget = extractLightTarget(e.target);
+      const clickPt = { x: Math.round(e.clientX), y: Math.round(e.clientY) };
+      setTimeout(() => {
+        if (alive && activeWalkthrough && !walkFinishing) {
+          captureWalkthroughKeyframe('click', clickedTarget, clickPt);
+        }
+      }, 240);
+      return;
+    }
+    if (mode !== 'pin') return;
     e.preventDefault();
     e.stopPropagation();
     const target = e.target;
@@ -1829,7 +2154,11 @@
 
   const onKeyDown = (e) => {
     if (!alive) return;
-    if (e.altKey && (e.code === 'KeyB' || String(e.key || '').toLowerCase() === 'b')) {
+    if (e.altKey && e.shiftKey && (e.code === 'KeyW' || String(e.key || '').toLowerCase() === 'w')) {
+      e.preventDefault();
+      if (activeWalkthrough) finishWalkthroughMode();
+      else startWalkthroughMode();
+    } else if (e.altKey && (e.code === 'KeyB' || String(e.key || '').toLowerCase() === 'b')) {
       e.preventDefault();
       startPicking();
     } else if (e.altKey && e.shiftKey && (e.code === 'KeyA' || String(e.key || '').toLowerCase() === 'a')) {
@@ -1891,6 +2220,7 @@
     else if (msg.type === 'START_REPLAY') { startInstantReplay(); sendResponse({ ok: true }); }
     else if (msg.type === 'START_VIDEO') { startVideoRecording(); sendResponse({ ok: true }); }
     else if (msg.type === 'START_JOURNEY') { startJourneyMode(); sendResponse({ ok: true }); }
+    else if (msg.type === 'START_WALKTHROUGH') { startWalkthroughMode(); sendResponse({ ok: true }); }
     else if (msg.type === 'TOGGLE_FREEZE') { toggleAnimationFreeze(); sendResponse({ ok: true, frozen }); }
     else if (msg.type === 'START_FLOW') { resetModes(); toggleOverlay(true); beginCapture({ kind: 'flow_bug' }); sendResponse({ ok: true }); }
   });
@@ -1990,9 +2320,11 @@
 
   makeDraggable(hud, hud, 'wrklBarPos_hud');
   makeDraggable(jbar, jbar, 'wrklBarPos_jbar');
+  makeDraggable(wbar, wbar, 'wrklBarPos_wbar');
   makeDraggable(dock, dock, 'wrklBarPos_dock');
   makeDraggable(pop, shadow.querySelector('.pop-head'), 'wrklBarPos_pop');
 
-  // Restore any active multi-page Journey bar immediately on page load!
+  // Restore any active multi-page Journey or AI Walkthrough bar immediately on page load!
   syncActiveJourney();
+  syncActiveWalkthrough();
 })();

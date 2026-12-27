@@ -19,7 +19,8 @@ import { createAiBrain } from './brain.mjs';
 import { createMeetBridge } from './meet-bridge.mjs';
 import { createConsultancyEngine } from './consultancy.mjs';
 import { createMeetingOrchestrator } from './meet-orchestrator.mjs';
-import { createCaptureStore } from './captures.mjs';
+import { createCaptureStore, formatCaptureMarkdown } from './captures.mjs';
+import { synthesizeWalkthroughReport, renderWalkthroughDocArtboard, formatWalkthroughForAgent } from './walkthrough-ai.mjs';
 
 const MEDIA_MIME = {
   '.png': 'image/png',
@@ -849,12 +850,131 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
       if (req.method === 'GET' && pathname === '/api/captures') {
         const out = captureStore.listCaptures({
           status: url.searchParams.get('status') || 'all',
+          intent: url.searchParams.get('intent') || 'all',
           projectId: url.searchParams.get('projectId') || null,
           batchId: url.searchParams.get('batchId') || null,
           urlContains: url.searchParams.get('url') || null,
           limit: Number(url.searchParams.get('limit') || 100),
         });
         return sendJson(res, 200, out, CAPTURE_CORS);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/captures/walkthrough/synthesize') {
+        const body = await readJsonBody(req, 45 * 1024 * 1024);
+        const rawKeyframes = Array.isArray(body?.keyframes) ? body.keyframes.slice(0, 20) : [];
+        const keyframes = rawKeyframes.map((kf, idx) => {
+          const item = { ...(kf || {}), id: kf?.id || `kf-${idx + 1}` };
+          if (item.screenshotDataUrl && !item.screenshotUrl) {
+            const stg = captureStore.stageMedia({ screenshotDataUrl: item.screenshotDataUrl });
+            if (stg?.ok) {
+              item.screenshotFile = stg.screenshotFile;
+              item.screenshotUrl = stg.screenshotUrl;
+              delete item.screenshotDataUrl;
+            }
+          }
+          return item;
+        });
+        const report = await synthesizeWalkthroughReport({
+          mode: body?.mode || body?.intent || 'auto',
+          sourceProduct: body?.sourceProduct || '',
+          url: body?.url || keyframes[0]?.url || '',
+          transcript: body?.transcript || '',
+          transcriptSegments: Array.isArray(body?.transcriptSegments) ? body.transcriptSegments : [],
+          keyframes,
+          byok: body?.byok || null,
+          resolveMediaPath: (file) => captureStore.resolveMediaFile(file)?.full || null,
+        });
+        const firstShotFile = report.frames?.[0]?.screenshotFile || keyframes[0]?.screenshotFile || null;
+        const firstShotUrl = report.frames?.[0]?.screenshotUrl || keyframes[0]?.screenshotUrl || null;
+        const created = captureStore.createCapture({
+          kind: 'walkthrough',
+          intent: report.intent,
+          sourceProduct: report.sourceProduct,
+          projectId: body?.projectId || null,
+          title: report.title,
+          note: report.summary,
+          severity: report.intent === 'reference' ? 'ux' : 'p1',
+          url: body?.url || keyframes[0]?.url || '',
+          viewport: keyframes[0]?.viewport || body?.viewport || null,
+          userAgent: body?.userAgent || '',
+          transcript: body?.transcript || (body?.transcriptSegments || []).map((s) => s.text).join(' '),
+          transcriptSegments: body?.transcriptSegments || [],
+          walkthroughReport: report,
+        });
+        if (created?.capture && firstShotFile) {
+          const upd = captureStore.updateCapture(created.capture.id, {
+            screenshotFile: firstShotFile,
+            screenshotUrl: firstShotUrl,
+            walkthroughReport: report,
+          });
+          if (upd?.capture) created.capture = upd.capture;
+        }
+        return sendJson(res, 201, {
+          ok: true,
+          capture: created.capture,
+          docUrl: `/api/captures/${encodeURIComponent(created.capture.id)}/doc`,
+        }, CAPTURE_CORS);
+      }
+
+      const capWalkPatchMatch = pathname.match(/^\/api\/captures\/([A-Za-z0-9._-]+)\/walkthrough$/);
+      if ((req.method === 'PATCH' || req.method === 'POST') && capWalkPatchMatch) {
+        const body = await readJsonBody(req, 4 * 1024 * 1024);
+        const out = captureStore.updateCapture(capWalkPatchMatch[1], {
+          title: body?.title,
+          note: body?.summary ?? body?.note,
+          intent: body?.intent,
+          sourceProduct: body?.sourceProduct,
+          walkthroughReport: body?.walkthroughReport || body,
+        });
+        return sendJson(res, out.ok ? 200 : 404, out, CAPTURE_CORS);
+      }
+
+      const capDocMatch = pathname.match(/^\/api\/captures\/([A-Za-z0-9._-]+)\/doc$/);
+      if (req.method === 'GET' && capDocMatch) {
+        const c = captureStore.getCapture(capDocMatch[1]);
+        if (!c) return sendJson(res, 404, { error: 'Capture not found' }, CAPTURE_CORS);
+        const html = c.walkthroughReport
+          ? renderWalkthroughDocArtboard(c, { embed: url.searchParams.get('embed') === '1', autoPrint: url.searchParams.get('print') === '1' })
+          : renderDocArtboardHtml({
+            id: c.id,
+            title: c.title || c.id,
+            subtitle: c.url || '',
+            kind: c.intent === 'reference' ? 'competitor_dossier' : 'advisory',
+            badge: c.intent === 'reference' ? 'REFERENCE CAPTURE' : 'BUG CAPTURE',
+            markdown: formatCaptureMarkdown(c),
+          }, { embed: url.searchParams.get('embed') === '1', autoPrint: url.searchParams.get('print') === '1' });
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', ...CAPTURE_CORS });
+        res.end(html);
+        return true;
+      }
+
+      const capDispatchMatch = pathname.match(/^\/api\/captures\/([A-Za-z0-9._-]+)\/dispatch-agent$/);
+      if (req.method === 'POST' && capDispatchMatch) {
+        const body = await readJsonBody(req, 262144);
+        const c = captureStore.getCapture(capDispatchMatch[1]);
+        if (!c) return sendJson(res, 404, { ok: false, error: 'Capture not found' }, CAPTURE_CORS);
+        const target = body?.target === 'planning' ? 'planning' : 'cxo';
+        const briefMd = c.walkthroughReport
+          ? formatWalkthroughForAgent(c, { target })
+          : formatCaptureMarkdown(c);
+        if (target === 'planning') {
+          const art = mcpPlane.callTool('wl_artifact_upsert', {
+            kind: c.intent === 'reference' ? 'competitor_dossier' : 'product_qa_report',
+            title: c.title || `Walkthrough ${c.id}`,
+            summary: c.note || '',
+            markdown: briefMd,
+            projectId: body?.projectId || c.projectId || undefined,
+            author: 'wrkl-walkthrough',
+          });
+          return sendJson(res, 200, { ok: true, target: 'planning', artifact: art?.artifact || art }, CAPTURE_CORS);
+        }
+        const mail = mcpPlane.callTool('wl_mail_send', {
+          from: 'owner-walkthrough',
+          to: body?.to || 'antigravity',
+          body: `${briefMd}\n\nStudio Docs Artboard: /api/captures/${c.id}/doc`,
+          urgent: c.intent !== 'reference',
+        });
+        return sendJson(res, 200, { ok: true, target: 'cxo', mail }, CAPTURE_CORS);
       }
 
       if (req.method === 'POST' && pathname === '/api/captures') {

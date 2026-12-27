@@ -61,7 +61,25 @@
     </div>
   </div>
 
-  <div class="stack">
+  <div class="stt-box">
+    <label for="ai-provider">AI Walkthrough Agent</label>
+    <select id="ai-provider">
+      <option value="studio">Studio Built-In AI (Default · No Key Needed)</option>
+      <option value="gemini">BYOK · Google Gemini (Vision + Reasoning)</option>
+      <option value="openai">BYOK · OpenAI (Vision + Reasoning)</option>
+    </select>
+    <div id="ai-key-wrap" style="display:none;margin-top:7px">
+      <div class="url-row" style="margin-bottom:0">
+        <input id="ai-key" type="password" placeholder="Paste Gemini or OpenAI API key" autocomplete="off" />
+        <button id="btn-save-ai" type="button">Save</button>
+        <button id="btn-clear-ai" type="button" title="Remove stored AI key" style="padding:7px 8px">×</button>
+      </div>
+      <div class="stt-hint" id="ai-hint">Stored locally in chrome.storage.local only — sent per-request, never saved on server.</div>
+    </div>
+  </div>
+
+  <div class="stack" style="margin-bottom:6px">
+    <button class="primary" id="btn-walkthrough" type="button" style="background:#2d357e">🎙 AI Narrated Walkthrough (Alt+Shift+W)</button>
     <button class="primary" id="btn-pin" type="button">Pin Element / Quoted Text (Alt+Shift+B)</button>
   </div>
   <div class="grid" style="margin-top:6px">

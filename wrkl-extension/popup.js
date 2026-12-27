@@ -7,6 +7,10 @@ const sttSelect = document.getElementById('stt-provider');
 const elWrap = document.getElementById('elevenlabs-key-wrap');
 const elKeyInput = document.getElementById('el-key');
 const elHint = document.getElementById('el-hint');
+const aiSelect = document.getElementById('ai-provider');
+const aiWrap = document.getElementById('ai-key-wrap');
+const aiKeyInput = document.getElementById('ai-key');
+const aiHint = document.getElementById('ai-hint');
 
 function setStatus(msg, isErr = false) {
   statusEl.textContent = msg;
@@ -28,14 +32,34 @@ function renderSttUi(stt) {
   }
 }
 
+function renderAiUi(ai) {
+  const provider = ['gemini', 'openai'].includes(ai?.provider) ? ai.provider : 'studio';
+  aiSelect.value = provider;
+  aiWrap.style.display = provider === 'studio' ? 'none' : 'block';
+  const lbl = provider === 'gemini' ? 'Gemini' : 'OpenAI';
+  if (ai?.hasApiKey) {
+    aiKeyInput.placeholder = '•••••••••••• (key saved — paste new to replace)';
+    aiHint.textContent = `BYOK ${lbl} Vision active (stored locally only — never saved on Studio server).`;
+    aiHint.classList.add('ok');
+  } else {
+    aiKeyInput.placeholder = provider === 'gemini' ? 'AIza… Gemini API key' : 'sk-… OpenAI API key';
+    aiHint.textContent = `Paste your ${lbl} API key above (or switch to Studio Built-In AI).`;
+    aiHint.classList.remove('ok');
+  }
+}
+
 async function loadState() {
   const cfg = await chrome.storage.sync.get(['studioUrl']);
   const base = String(cfg.studioUrl || DEFAULT_STUDIO).replace(/\/+$/, '');
   urlInput.value = base;
   openLink.href = `${base}/#captures`;
 
-  const stt = await chrome.runtime.sendMessage({ type: 'GET_STT_CONFIG' }).catch(() => ({ provider: 'browser', hasApiKey: false }));
+  const [stt, ai] = await Promise.all([
+    chrome.runtime.sendMessage({ type: 'GET_STT_CONFIG' }).catch(() => ({ provider: 'browser', hasApiKey: false })),
+    chrome.runtime.sendMessage({ type: 'GET_AI_CONFIG' }).catch(() => ({ provider: 'studio', hasApiKey: false })),
+  ]);
   renderSttUi(stt);
+  renderAiUi(ai);
 
   const res = await chrome.runtime.sendMessage({ type: 'API_REQUEST', path: '/api/captures?status=open&limit=1' }).catch(() => null);
   if (res?.ok && res.data?.counts) {
@@ -90,6 +114,39 @@ document.getElementById('btn-clear-el').onclick = async () => {
   }
 };
 
+aiSelect.addEventListener('change', async () => {
+  aiWrap.style.display = aiSelect.value === 'studio' ? 'none' : 'block';
+  const ai = await chrome.runtime.sendMessage({ type: 'SET_AI_CONFIG', provider: aiSelect.value }).catch(() => null);
+  if (ai?.ok) {
+    renderAiUi(ai);
+    setStatus(ai.provider === 'studio'
+      ? 'AI Agent set to Studio Built-In AI'
+      : (ai.hasApiKey ? `AI Agent set to BYOK ${ai.provider}` : `Paste your ${ai.provider} API key above and click Save`));
+  }
+});
+
+async function saveAiKey() {
+  const key = aiKeyInput.value.trim();
+  if (!key) { aiKeyInput.focus(); return; }
+  const ai = await chrome.runtime.sendMessage({ type: 'SET_AI_CONFIG', provider: aiSelect.value, apiKey: key }).catch(() => null);
+  aiKeyInput.value = '';
+  if (ai?.ok) {
+    renderAiUi(ai);
+    setStatus(`BYOK ${ai.provider} API key saved locally ✓`);
+  }
+}
+
+document.getElementById('btn-save-ai').onclick = saveAiKey;
+aiKeyInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveAiKey(); } });
+document.getElementById('btn-clear-ai').onclick = async () => {
+  const ai = await chrome.runtime.sendMessage({ type: 'SET_AI_CONFIG', provider: 'studio', apiKey: '' }).catch(() => null);
+  aiKeyInput.value = '';
+  if (ai?.ok) {
+    renderAiUi(ai);
+    setStatus('Removed BYOK AI key — using Studio Built-In AI');
+  }
+};
+
 urlInput.addEventListener('change', saveUrlAndConnect);
 urlInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveUrlAndConnect(); } });
 document.getElementById('btn-save-url')?.addEventListener('click', saveUrlAndConnect);
@@ -108,6 +165,7 @@ async function sendToActiveTab(payload) {
   }
 }
 
+document.getElementById('btn-walkthrough').onclick = () => sendToActiveTab({ type: 'START_WALKTHROUGH' });
 document.getElementById('btn-pin').onclick = () => sendToActiveTab({ type: 'START_PIN' });
 document.getElementById('btn-area').onclick = () => sendToActiveTab({ type: 'START_AREA' });
 document.getElementById('btn-replay').onclick = () => sendToActiveTab({ type: 'START_REPLAY' });
