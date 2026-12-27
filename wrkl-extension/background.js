@@ -504,8 +504,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const text = String(msg.text || '').trim();
       if (text) {
         w.fallbackSegments = Array.isArray(w.fallbackSegments) ? w.fallbackSegments : [];
-        w.fallbackSegments.push({ tOffsetMs: Math.max(0, Number(msg.tOffsetMs || (Date.now() - w.startedAt))), text: text.slice(0, 500) });
-        if (w.fallbackSegments.length > 200) w.fallbackSegments = w.fallbackSegments.slice(-200);
+        w.fallbackSegments.push({ tOffsetMs: Math.max(0, Number(msg.tOffsetMs || (Date.now() - w.startedAt))), text: text.slice(0, 600) });
+        if (w.fallbackSegments.length > 600) w.fallbackSegments = w.fallbackSegments.slice(-600);
         await chrome.storage.local.set({ wrklActiveWalkthrough: w });
       }
       return sendResponse({ ok: true });
@@ -515,7 +515,46 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const d = await chrome.storage.local.get(['wrklActiveWalkthrough']);
       const w = d.wrklActiveWalkthrough;
       if (!w) return sendResponse({ ok: false, error: 'No active walkthrough' });
-      if ((w.keyframes || []).length >= 20) return sendResponse({ ok: false, limit: true, error: 'Max 20 frames per walkthrough reached.' });
+
+      const normRoute = (p = '') => String(p || '/')
+        .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, ':id')
+        .replace(/\/[0-9a-f]{16,}(?=\/|$)/gi, '/:id')
+        .replace(/\/\d{4,}(?=\/|$)/g, '/:id');
+
+      w.keyframes = Array.isArray(w.keyframes) ? w.keyframes : [];
+      const reason = String(msg.reason || 'click').slice(0, 40);
+      const curPath = String(msg.pathname || '').slice(0, 400);
+      const curNorm = normRoute(curPath);
+
+      // Never let rapid clicks on one screen starve later screens:
+      // Cap auto-clicks to 6 per normalized route (route navigations, manual snaps & hover locks ALWAYS capture!).
+      if (reason === 'click') {
+        const sameRouteClicks = w.keyframes.filter((k) => k.reason === 'click' && normRoute(k.pathname) === curNorm).length;
+        if (sameRouteClicks >= 6) {
+          return sendResponse({ ok: true, skippedRedundant: true, walkthrough: w });
+        }
+      }
+
+      // Smart rolling compaction at 80 frames: evict oldest redundant click from the most-crowded route
+      // instead of ever hard-stopping and losing later pages!
+      if (w.keyframes.length >= 80) {
+        const counts = new Map();
+        for (const k of w.keyframes) {
+          const r = normRoute(k.pathname);
+          counts.set(r, (counts.get(r) || 0) + 1);
+        }
+        let evictIdx = -1;
+        let maxCnt = 1;
+        for (let i = 0; i < w.keyframes.length; i++) {
+          const k = w.keyframes[i];
+          if (k.reason !== 'click') continue;
+          const cnt = counts.get(normRoute(k.pathname)) || 0;
+          if (cnt > maxCnt) { maxCnt = cnt; evictIdx = i; }
+        }
+        if (evictIdx === -1) evictIdx = w.keyframes.findIndex((k) => k.reason === 'click');
+        if (evictIdx >= 0) w.keyframes.splice(evictIdx, 1);
+        else w.keyframes.shift();
+      }
 
       let screenshotFile = null;
       let screenshotUrl = null;
@@ -534,12 +573,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         } catch {}
       }
 
+      w.seqCounter = Number(w.seqCounter || w.keyframes.length) + 1;
       const kf = {
-        id: `kf-${(w.keyframes?.length || 0) + 1}`,
+        id: `kf-${w.seqCounter}`,
         tOffsetMs: Math.max(0, Number(msg.tOffsetMs ?? (Date.now() - w.startedAt))),
         url: String(msg.url || '').slice(0, 1000),
-        pathname: String(msg.pathname || '').slice(0, 400),
-        reason: String(msg.reason || 'click').slice(0, 40),
+        pathname: curPath,
+        reason,
         viewport: msg.viewport || null,
         target: msg.target || null,
         consoleErrors: Array.isArray(msg.consoleErrors) ? msg.consoleErrors.slice(-6) : [],
@@ -548,7 +588,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         screenshotFile,
         screenshotUrl,
       };
-      w.keyframes = Array.isArray(w.keyframes) ? w.keyframes : [];
       w.keyframes.push(kf);
       await chrome.storage.local.set({ wrklActiveWalkthrough: w });
       return sendResponse({ ok: true, walkthrough: w, keyframe: kf });

@@ -475,8 +475,16 @@
             </label>
             <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:var(--v2-muted);flex-wrap:wrap;gap:6px">
               <span>Tip: <strong>Drag directly on any frame screenshot</strong> to draw a new highlight box, click <strong>×</strong> on a tag to remove one, or tweak any note before dispatching.</span>
-              <span class="mono" style="font-size:11px">${esc(draft.modelUsed || '')}</span>
+              <span style="display:inline-flex;align-items:center;gap:8px">
+                <span class="mono" style="font-size:11px">${esc(draft.modelUsed || '')}</span>
+                <button class="btn-secondary" id="wk-resyn-btn" type="button" style="padding:3px 9px;font-size:11px">↻ Re-Synthesize AI</button>
+              </span>
             </div>
+            ${draft.synthesisWarning || draft.modelUsed === 'deterministic-dom-aligner' ? `
+              <div style="padding:8px 11px;border-radius:8px;background:var(--v2-warn-bg);color:var(--v2-warn);font-size:12px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+                <span><strong>Note:</strong> ${esc(draft.synthesisWarning || 'Generated with deterministic aligner instead of Vision AI — click Re-Synthesize AI to run Studio GPT-6.3 Astra Vision.')}</span>
+              </div>
+            ` : ''}
           </div>
 
           <div id="wk-frames-list" style="display:flex;flex-direction:column;gap:16px">
@@ -575,6 +583,24 @@
       pane.querySelector('#wk-summary')?.addEventListener('input', (e) => { draft.summary = e.target.value; markDirty(); });
       pane.querySelector('#wk-product')?.addEventListener('input', (e) => { draft.sourceProduct = e.target.value; markDirty(); });
       pane.querySelector('#wk-intent')?.addEventListener('change', (e) => { draft.intent = e.target.value; markDirty(); });
+      pane.querySelector('#wk-resyn-btn')?.addEventListener('click', async (ev) => {
+        const b = ev.currentTarget;
+        if (b.disabled) return;
+        b.disabled = true;
+        b.textContent = 'Synthesizing…';
+        try {
+          const r = await api(`/api/captures/${encodeURIComponent(c.id)}/resynthesize`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: draft.intent }) });
+          if (r?.ok && r.capture) {
+            window.wrklUI?.toast(`Re-synthesized with ${r.capture.walkthroughReport?.modelUsed || 'Studio AI'} ✓`);
+            renderCapturesView();
+            openCaptureDetailDrawer(c.id);
+          }
+        } catch (err) {
+          window.wrklUI?.toast(err.message || 'Re-synthesis failed');
+          b.disabled = false;
+          b.textContent = '↻ Re-Synthesize AI';
+        }
+      });
       pane.querySelector('#wk-directives')?.addEventListener('input', (e) => {
         draft.overallDirectives = e.target.value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
         markDirty();

@@ -1360,6 +1360,59 @@ test('wrkl Capture v2: video Range 206, 90s Instant Replay, HAR 1.2 + GraphQL + 
     assert.equal(dispPlan.ok, true);
     assert.equal(dispPlan.target, 'planning');
     assert.equal(dispPlan.artifact.kind, 'competitor_dossier');
+
+    // Regression: Long 5-min multi-section walkthrough (22 workflow clicks + People + Companies + Files + Notes + trailing narration)
+    // must NEVER drop later sections or late narration!
+    const { selectStratifiedKeyframes } = await import('../src/departments/walkthrough-ai.mjs');
+    const longKfs = [];
+    for (let i = 0; i < 22; i++) {
+      longKfs.push({
+        id: `kf-wf-${i + 1}`,
+        tOffsetMs: i * 3000,
+        url: 'https://app.attio.com/nividh/workflows/c9a46321-8653-4779-a3fb-05842bfe0681/editor',
+        pathname: '/nividh/workflows/c9a46321-8653-4779-a3fb-05842bfe0681/editor',
+        reason: i === 0 ? 'start' : 'click',
+        screenshotDataUrl: wkTinyPng,
+      });
+    }
+    const laterRoutes = ['/nividh/people', '/nividh/companies', '/nividh/files', '/nividh/notes'];
+    laterRoutes.forEach((p, idx) => {
+      longKfs.push({
+        id: `kf-sec-${idx + 1}`,
+        tOffsetMs: 90_000 + idx * 30_000,
+        url: `https://app.attio.com${p}`,
+        pathname: p,
+        reason: 'route',
+        screenshotDataUrl: wkTinyPng,
+      });
+    });
+    const sampled12 = selectStratifiedKeyframes(longKfs, 12);
+    for (const p of laterRoutes) {
+      assert.ok(sampled12.some((k) => k.pathname === p), `Stratified sampler must keep section ${p}`);
+    }
+    const multiSyn = await fetch(`${srv.url}/api/captures/walkthrough/synthesize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'reference',
+        url: 'https://app.attio.com/nividh/workflows/c9a46321-8653-4779-a3fb-05842bfe0681/editor',
+        transcriptSegments: [
+          { tOffsetMs: 5000, text: 'Workflows canvas is smooth.' },
+          { tOffsetMs: 92000, text: 'People table has inline filters.' },
+          { tOffsetMs: 122000, text: 'Companies syncs automatically from Gmail.' },
+          { tOffsetMs: 260000, text: 'Files folder association and team notes are super clean.' },
+        ],
+        keyframes: longKfs,
+      }),
+    }).then((r) => r.json());
+    assert.equal(multiSyn.ok, true);
+    const pathsCovered = new Set(multiSyn.capture.walkthroughReport.frames.map((f) => f.pathname));
+    for (const p of laterRoutes) {
+      assert.ok(pathsCovered.has(p), `Synthesized multi-section report dropped route ${p}`);
+    }
+    assert.ok(multiSyn.capture.walkthroughReport.frames.some((f) => f.badge === 'TAKEAWAY' && /Files folder/i.test(f.note)), 'Late narrated takeaway after last screenshot must be preserved');
+    const resyn = await fetch(`${srv.url}/api/captures/${encodeURIComponent(multiSyn.capture.id)}/resynthesize`, { method: 'POST' }).then((r) => r.json());
+    assert.equal(resyn.ok, true);
   } finally {
     await srv.close();
     fs.rmSync(tmp, { recursive: true, force: true });

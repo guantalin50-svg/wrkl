@@ -940,8 +940,8 @@
   async function captureWalkthroughKeyframe(reason = 'click', elOrTarget = null, clickPt = null) {
     if (!activeWalkthrough || walkFinishing || walkSnapInFlight) return;
     const now = Date.now();
-    if (reason === 'click' && now - walkLastSnapTs < 1100) return;
-    if ((activeWalkthrough.keyframes || []).length >= 20) return;
+    // Route changes, manual snaps & hover locks ALWAYS capture immediately; throttle same-route rapid clicks to 2.5s
+    if (reason === 'click' && now - walkLastSnapTs < 2500) return;
     const walkStartedAt = Number(activeWalkthrough.startedAt || now);
     walkLastSnapTs = now;
     walkSnapInFlight = true;
@@ -974,10 +974,8 @@
       });
       if (res?.ok && res.walkthrough) {
         activeWalkthrough = res.walkthrough;
-        flashWalkFrame();
+        if (!res.skippedRedundant) flashWalkFrame();
         renderWalkthroughBar();
-      } else if (res?.limit) {
-        showToast('Reached 20 frames — click Finish & AI Report to generate your storyboard!');
       }
     } finally {
       walkSnapInFlight = false;

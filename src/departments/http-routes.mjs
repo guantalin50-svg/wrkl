@@ -861,7 +861,7 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
 
       if (req.method === 'POST' && pathname === '/api/captures/walkthrough/synthesize') {
         const body = await readJsonBody(req, 45 * 1024 * 1024);
-        const rawKeyframes = Array.isArray(body?.keyframes) ? body.keyframes.slice(0, 20) : [];
+        const rawKeyframes = Array.isArray(body?.keyframes) ? body.keyframes.slice(0, 80) : [];
         const keyframes = rawKeyframes.map((kf, idx) => {
           const item = { ...(kf || {}), id: kf?.id || `kf-${idx + 1}` };
           if (item.screenshotDataUrl && !item.screenshotUrl) {
@@ -927,6 +927,47 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
           walkthroughReport: body?.walkthroughReport || body,
         });
         return sendJson(res, out.ok ? 200 : 404, out, CAPTURE_CORS);
+      }
+
+      const capResynMatch = pathname.match(/^\/api\/captures\/([A-Za-z0-9._-]+)\/resynthesize$/);
+      if (req.method === 'POST' && capResynMatch) {
+        const body = await readJsonBody(req, 262144).catch(() => ({}));
+        const existing = captureStore.getCapture(capResynMatch[1]);
+        if (!existing) return sendJson(res, 404, { ok: false, error: 'Capture not found' }, CAPTURE_CORS);
+        const prevFrames = Array.isArray(existing.walkthroughReport?.frames) ? existing.walkthroughReport.frames : [];
+        const keyframes = prevFrames
+          .filter((f) => f && f.screenshotFile)
+          .map((f, idx) => ({
+            id: f.keyframeId || `kf-${idx + 1}`,
+            tOffsetMs: Number(f.tOffsetMs || 0),
+            url: f.url || existing.url || '',
+            pathname: f.pathname || '',
+            reason: 'frame',
+            viewport: f.viewport || existing.viewport || { width: 1440, height: 900 },
+            target: f.target || null,
+            consoleErrors: f.consoleErrors || [],
+            failedRequests: f.failedRequests || [],
+            screenshotFile: f.screenshotFile,
+            screenshotUrl: f.screenshotUrl,
+          }));
+        const report = await synthesizeWalkthroughReport({
+          mode: body?.mode || existing.intent || 'auto',
+          sourceProduct: existing.sourceProduct || '',
+          url: existing.url || '',
+          transcript: existing.transcript || '',
+          transcriptSegments: existing.transcriptSegments || [],
+          keyframes,
+          byok: body?.byok || null,
+          resolveMediaPath: (file) => captureStore.resolveMediaFile(file)?.full || null,
+        });
+        const upd = captureStore.updateCapture(existing.id, {
+          title: report.title,
+          note: report.summary,
+          intent: report.intent,
+          sourceProduct: report.sourceProduct,
+          walkthroughReport: report,
+        });
+        return sendJson(res, 200, { ok: true, capture: upd.capture || existing }, CAPTURE_CORS);
       }
 
       const capDocMatch = pathname.match(/^\/api\/captures\/([A-Za-z0-9._-]+)\/doc$/);
