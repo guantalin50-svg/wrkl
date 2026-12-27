@@ -25,68 +25,210 @@
   shadow.innerHTML = `
     <style>
       * { box-sizing: border-box; font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; }
-      .hud { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); pointer-events: auto; display: none; align-items: center; gap: 10px; padding: 8px 14px; border-radius: 999px; background: rgba(17,24,39,0.95); color: #F9FAFB; border: 1px solid rgba(255,255,255,0.18); box-shadow: 0 14px 36px rgba(0,0,0,0.34); backdrop-filter: blur(10px); font-size: 12.5px; font-weight: 600; z-index: 20; }
-      .hud.visible { display: flex; }
-      .hud-dot { width: 8px; height: 8px; border-radius: 99px; background: #EF4444; box-shadow: 0 0 0 3px rgba(239,68,68,0.28); }
-      .hud kbd { font-family: ui-monospace, monospace; font-size: 11px; background: rgba(255,255,255,0.14); padding: 1px 6px; border-radius: 5px; }
-      .hud-btn { border: 0; border-radius: 99px; padding: 4px 10px; font-size: 11.5px; font-weight: 600; cursor: pointer; background: rgba(255,255,255,0.16); color: #fff; }
-      .hud-btn.stop { background: #EF4444; }
-      .hud-btn:hover { opacity: 0.9; }
-      .drag-grip { cursor: grab; user-select: none; opacity: 0.65; padding: 2px 4px 2px 2px; font-size: 13px; line-height: 1; letter-spacing: -1px; display: inline-flex; align-items: center; }
-      .drag-grip:hover { opacity: 1; }
-      .dragging, .dragging .drag-grip { cursor: grabbing !important; }
-      .pop-head { cursor: grab; user-select: none; }
+      :host { --ease-out: cubic-bezier(0.23, 1, 0.32, 1); }
 
-      /* Cross-Page Multi-Step Journey Bar */
-      .jbar { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); pointer-events: auto; display: none; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px; background: rgba(17,24,39,0.96); color: #F9FAFB; border: 1px solid rgba(255,255,255,0.18); box-shadow: 0 16px 40px rgba(0,0,0,0.38); backdrop-filter: blur(10px); font-size: 12px; font-weight: 600; z-index: 21; flex-wrap: wrap; max-width: calc(100vw - 24px); }
-      .jbar.visible { display: flex; }
-      .jdot { width: 8px; height: 8px; border-radius: 99px; background: #4450BE; box-shadow: 0 0 0 3px rgba(68,80,190,0.35); }
-      .jdot.wait { background: #F59E0B; box-shadow: 0 0 0 3px rgba(245,158,11,0.35); }
-      .jbtn { border: 0; border-radius: 99px; padding: 4px 9px; font-size: 11.5px; font-weight: 600; cursor: pointer; background: rgba(255,255,255,0.13); color: #fff; white-space: nowrap; }
-      .jbtn:hover { background: rgba(255,255,255,0.23); }
-      .jbtn.bug { background: #DC2626; }
-      .jbtn.blast { background: #7C3AED; }
-      .jbtn.vid { background: #E11D48; }
-      .jbtn.wait { background: #D97706; }
-      .jbtn.finish { background: #10B981; }
-      .jbar-peek { cursor: pointer; padding: 2px 6px; border-radius: 99px; }
-      .jbar-peek:hover { background: rgba(255,255,255,0.14); }
-      .j-drawer { position: fixed; top: 58px; left: 50%; transform: translateX(-50%); width: min(360px, calc(100vw - 24px)); pointer-events: auto; background: #fff; color: #111827; border: 1px solid rgba(17,24,39,0.16); border-radius: 11px; box-shadow: 0 20px 48px rgba(0,0,0,0.28); padding: 10px; display: none; flex-direction: column; gap: 6px; z-index: 22; }
+      /* ==================== UNIFIED MORPHING DYNAMIC ISLAND ==================== */
+      .island {
+        position: fixed;
+        right: 16px;
+        bottom: 16px;
+        pointer-events: auto;
+        display: none;
+        flex-direction: column;
+        align-items: stretch;
+        background: rgba(15, 18, 26, 0.90);
+        color: #F9FAFB;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-radius: 20px;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 14px 36px rgba(0, 0, 0, 0.34), 0 2px 6px rgba(0, 0, 0, 0.22);
+        backdrop-filter: blur(22px) saturate(185%);
+        -webkit-backdrop-filter: blur(22px) saturate(185%);
+        padding: 4px;
+        z-index: 24;
+        max-width: calc(100vw - 24px);
+        opacity: 0.84;
+        cursor: grab;
+        user-select: none;
+        will-change: transform, opacity;
+        transition:
+          opacity 160ms var(--ease-out),
+          border-radius 200ms var(--ease-out),
+          box-shadow 200ms var(--ease-out),
+          background-color 160ms var(--ease-out);
+      }
+      .island.visible { display: flex; }
+      .island:hover,
+      .island.expanded,
+      .island[data-state="walkthrough"],
+      .island[data-state="journey"],
+      .island[data-state="recording"],
+      .island[data-state="mode"] { opacity: 1; }
+      .island.expanded {
+        border-radius: 16px;
+        padding: 7px 8px;
+        background: rgba(15, 18, 26, 0.95);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.11), 0 22px 54px rgba(0, 0, 0, 0.44), 0 4px 12px rgba(0, 0, 0, 0.26);
+      }
+      .island.dragging { cursor: grabbing !important; transition: none !important; opacity: 1; }
+      .island.gliding { transition: left 240ms var(--ease-out), right 240ms var(--ease-out), top 240ms var(--ease-out), bottom 240ms var(--ease-out), opacity 160ms var(--ease-out), border-radius 200ms var(--ease-out) !important; }
+
+      .isl-head {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        min-height: 28px;
+        padding: 1px 6px 1px 4px;
+        white-space: nowrap;
+        font-size: 12px;
+        font-weight: 600;
+      }
+      .isl-mark {
+        width: 22px;
+        height: 22px;
+        border-radius: 99px;
+        background: linear-gradient(135deg, #353f93 0%, #4450BE 100%);
+        color: #fff;
+        display: inline-grid;
+        place-items: center;
+        font-size: 11.5px;
+        font-weight: 800;
+        position: relative;
+        flex-shrink: 0;
+        box-shadow: inset 0 1px 0 rgba(255,255,255,0.22);
+      }
+      .isl-mark.hover-on::after {
+        content: '';
+        position: absolute;
+        top: -1px;
+        right: -1px;
+        width: 7px;
+        height: 7px;
+        border-radius: 99px;
+        background: #F59E0B;
+        border: 1.5px solid #0F121A;
+      }
+      .isl-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 99px;
+        background: #4450BE;
+        box-shadow: 0 0 0 3px rgba(68, 80, 190, 0.34);
+        flex-shrink: 0;
+        display: none;
+      }
+      .isl-dot.show { display: inline-block; }
+      .isl-dot.red { background: #EF4444; box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.34); animation: wrklPulse 1.6s ease-in-out infinite; }
+      .isl-dot.amber { background: #F59E0B; box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.34); }
+      @keyframes wrklPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.42; } }
+
+      .isl-title { font-variant-numeric: tabular-nums; letter-spacing: -0.01em; color: #F9FAFB; }
+      .isl-tag {
+        font-family: ui-monospace, monospace;
+        font-size: 10px;
+        font-weight: 700;
+        padding: 1px 6px;
+        border-radius: 99px;
+        background: rgba(255, 255, 255, 0.14);
+        color: #E5E7EB;
+        letter-spacing: 0.03em;
+      }
+      .isl-tag.ref { background: rgba(68, 80, 190, 0.42); color: #E0E7FF; }
+      .isl-tag.bug { background: rgba(220, 38, 38, 0.38); color: #FEE2E2; }
+      .isl-quick {
+        border: 0;
+        border-radius: 99px;
+        padding: 3px 8px;
+        font-size: 11px;
+        font-weight: 700;
+        cursor: pointer;
+        background: rgba(255, 255, 255, 0.16);
+        color: #fff;
+        display: none;
+        transition: transform 90ms ease-out, background-color 120ms ease;
+      }
+      .isl-quick.show { display: inline-flex; align-items: center; gap: 4px; }
+      .isl-quick.stop { background: #DC2626; }
+      .isl-quick:hover { background: rgba(255, 255, 255, 0.26); }
+      .isl-quick.stop:hover { background: #B91C1C; }
+      .isl-quick:active { transform: scale(0.95); }
+
+      /* Smooth 2D 0fr -> 1fr morphing tray (shrinks BOTH width & height to tiny pill at rest!) */
+      .isl-tray-wrap {
+        display: grid;
+        grid-template-rows: 0fr;
+        grid-template-columns: 0fr;
+        opacity: 0;
+        transition: grid-template-rows 190ms var(--ease-out), grid-template-columns 190ms var(--ease-out), opacity 140ms var(--ease-out);
+      }
+      .island.expanded .isl-tray-wrap {
+        grid-template-rows: 1fr;
+        grid-template-columns: 1fr;
+        opacity: 1;
+      }
+      .isl-tray-inner { overflow: hidden; min-width: 0; min-height: 0; }
+      .isl-pane { display: none; flex-direction: column; gap: 5px; padding-top: 7px; margin-top: 5px; border-top: 1px solid rgba(255, 255, 255, 0.10); }
+      .island[data-state="idle"] .isl-pane[data-pane="idle"],
+      .island[data-state="walkthrough"] .isl-pane[data-pane="walkthrough"],
+      .island[data-state="journey"] .isl-pane[data-pane="journey"],
+      .island[data-state="recording"] .isl-pane[data-pane="recording"] { display: flex; }
+
+      .isl-row { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+      .isl-row.sub { padding-top: 4px; border-top: 1px solid rgba(255, 255, 255, 0.07); }
+
+      .btn, .jbtn, .wbtn {
+        border: 0;
+        border-radius: 9px;
+        padding: 5px 9px;
+        font-size: 11.5px;
+        font-weight: 600;
+        cursor: pointer;
+        background: rgba(255, 255, 255, 0.10);
+        color: #F9FAFB;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        white-space: nowrap;
+        transition: transform 90ms ease-out, background-color 120ms ease;
+      }
+      .btn:hover, .jbtn:hover, .wbtn:hover { background: rgba(255, 255, 255, 0.20); }
+      .btn:active, .jbtn:active, .wbtn:active { transform: scale(0.96); }
+      .btn.ghost, .jbtn.ghost, .wbtn.ghost { background: transparent; color: rgba(249, 250, 251, 0.78); padding: 4px 7px; font-size: 11px; }
+      .btn.ghost:hover, .jbtn.ghost:hover, .wbtn.ghost:hover { background: rgba(255, 255, 255, 0.12); color: #fff; }
+      .btn.primary { background: #4450BE; color: #fff; }
+      .btn.primary:hover { background: #3742A8; }
+      .btn.walk { background: linear-gradient(135deg, #2d357e 0%, #4450BE 100%); color: #fff; }
+      .btn.walk:hover { filter: brightness(1.1); }
+      .btn.active, .jbtn.bug { background: #DC2626; color: #fff; }
+      .btn.frozen, .jbtn.wait { background: #D97706; color: #fff; }
+      .jbtn.blast { background: #7C3AED; color: #fff; }
+      .jbtn.vid { background: #E11D48; color: #fff; }
+      .jbtn.finish, .wbtn.finish { background: #10B981; color: #fff; }
+      .jbtn.finish:hover, .wbtn.finish:hover { background: #059669; }
+      .wbtn.finish:disabled { opacity: 0.65; cursor: wait; }
+      .pill { font-family: ui-monospace, monospace; font-size: 10px; padding: 1px 5px; border-radius: 99px; background: rgba(255, 255, 255, 0.20); }
+
+      .wseg { display: inline-flex; background: rgba(255, 255, 255, 0.10); border-radius: 99px; padding: 2px; gap: 2px; }
+      .wseg-btn { border: 0; border-radius: 99px; padding: 3px 8px; font-size: 11px; font-weight: 600; cursor: pointer; background: transparent; color: rgba(255, 255, 255, 0.72); transition: background-color 140ms ease, color 140ms ease; }
+      .wseg-btn.on { background: #4450BE; color: #fff; }
+      .wseg-btn.on.bug { background: #DC2626; }
+      .w-flash { position: fixed; inset: 0; pointer-events: none; border: 3px solid rgba(68, 80, 190, 0.65); opacity: 0; transition: opacity 220ms ease; z-index: 19; }
+      .w-flash.on { opacity: 1; }
+
+      .pop-head { cursor: grab; user-select: none; }
+      .dragging .pop-head { cursor: grabbing !important; }
+
+      /* Nested Journey Step Preview inside Island */
+      .j-drawer { margin-top: 6px; width: min(350px, calc(100vw - 40px)); background: rgba(255, 255, 255, 0.98); color: #111827; border: 1px solid rgba(17, 24, 39, 0.14); border-radius: 10px; padding: 8px; display: none; flex-direction: column; gap: 6px; }
       .j-drawer.open { display: flex; }
       .j-del-btn { border: 0; background: transparent; color: #9CA3AF; cursor: pointer; font-weight: 700; padding: 2px 5px; border-radius: 4px; }
       .j-del-btn:hover { background: #FEF2F2; color: #B91C1C; }
       .j-role.video { background: #FFF1F2; color: #BE123C; }
-      .j-steps-list { display: flex; flex-direction: column; gap: 6px; max-height: 200px; overflow-y: auto; border: 1px solid rgba(17,24,39,0.10); border-radius: 8px; padding: 7px; background: #F9FAFB; }
-      .j-step-row { display: flex; align-items: center; gap: 7px; font-size: 11.5px; padding: 4px 6px; border-radius: 6px; background: #fff; border: 1px solid rgba(17,24,39,0.08); }
+      .j-steps-list { display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow-y: auto; border: 1px solid rgba(17, 24, 39, 0.10); border-radius: 8px; padding: 6px; background: #F9FAFB; }
+      .j-step-row { display: flex; align-items: center; gap: 7px; font-size: 11.5px; padding: 4px 6px; border-radius: 6px; background: #fff; border: 1px solid rgba(17, 24, 39, 0.08); }
       .j-role { font-family: ui-monospace, monospace; font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 4px; text-transform: uppercase; background: #EEF0FC; color: #3742A8; }
       .j-role.bug { background: #FEF2F2; color: #B91C1C; }
       .j-role.blast_radius { background: #F5F3FF; color: #6D28D9; }
       .j-role.wait { background: #FFFBEB; color: #B45309; }
-
-      /* AI Narrated Walkthrough Pill Bar */
-      .wbar { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); pointer-events: auto; display: none; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px; background: rgba(17,24,39,0.96); color: #F9FAFB; border: 1px solid rgba(255,255,255,0.20); box-shadow: 0 18px 44px rgba(0,0,0,0.40); backdrop-filter: blur(12px); font-size: 12px; font-weight: 600; z-index: 23; flex-wrap: wrap; max-width: calc(100vw - 24px); }
-      .wbar.visible { display: flex; }
-      .wdot { width: 8px; height: 8px; border-radius: 99px; background: #EF4444; box-shadow: 0 0 0 3px rgba(239,68,68,0.36); animation: wrklPulse 1.6s ease-in-out infinite; }
-      @keyframes wrklPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
-      .wseg { display: inline-flex; background: rgba(255,255,255,0.10); border-radius: 99px; padding: 2px; gap: 2px; }
-      .wseg-btn { border: 0; border-radius: 99px; padding: 3px 8px; font-size: 11px; font-weight: 600; cursor: pointer; background: transparent; color: rgba(255,255,255,0.72); }
-      .wseg-btn.on { background: #4450BE; color: #fff; }
-      .wseg-btn.on.bug { background: #DC2626; }
-      .wbtn { border: 0; border-radius: 99px; padding: 4px 9px; font-size: 11.5px; font-weight: 600; cursor: pointer; background: rgba(255,255,255,0.14); color: #fff; white-space: nowrap; }
-      .wbtn:hover { background: rgba(255,255,255,0.24); }
-      .wbtn.finish { background: #10B981; color: #fff; }
-      .wbtn.finish:disabled { opacity: 0.65; cursor: wait; }
-      .w-flash { position: fixed; inset: 0; pointer-events: none; border: 3px solid rgba(68,80,190,0.65); opacity: 0; transition: opacity 220ms ease; z-index: 19; }
-      .w-flash.on { opacity: 1; }
-
-      .dock { position: fixed; right: 16px; bottom: 16px; pointer-events: auto; display: none; align-items: center; gap: 5px; padding: 6px 8px; border-radius: 12px; background: rgba(17,24,39,0.94); color: #F9FAFB; border: 1px solid rgba(255,255,255,0.14); box-shadow: 0 18px 42px rgba(0,0,0,0.34); backdrop-filter: blur(10px); z-index: 15; }
-      .dock.visible { display: flex; }
-      .btn { border: 0; border-radius: 8px; padding: 6px 9px; font-size: 11.5px; font-weight: 600; cursor: pointer; background: rgba(255,255,255,0.10); color: #F9FAFB; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
-      .btn:hover { background: rgba(255,255,255,0.19); }
-      .btn.primary { background: #4450BE; color: #fff; }
-      .btn.active { background: #EF4444; color: #fff; }
-      .btn.frozen { background: #D97706; color: #fff; }
-      .pill { font-family: ui-monospace, monospace; font-size: 10.5px; padding: 1px 5px; border-radius: 99px; background: rgba(255,255,255,0.18); }
 
       .hb { position: fixed; pointer-events: none; border: 2px solid #4450BE; background: rgba(68,80,190,0.12); border-radius: 4px; display: none; z-index: 5; }
       .ht { position: fixed; pointer-events: none; background: #111827; color: #fff; font-size: 11px; font-family: ui-monospace, monospace; padding: 3px 7px; border-radius: 5px; display: none; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-shadow: 0 6px 18px rgba(0,0,0,0.28); z-index: 6; }
@@ -118,7 +260,7 @@
       .lbtn.primary:hover { background: #3742A8; }
       .lbtn.rec { background: #FEF2F2; color: #B91C1C; border-color: #FCA5A5; }
       .lbtn.danger { color: #B91C1C; border-color: #FECACA; }
-      .toast { position: fixed; right: 16px; bottom: 64px; pointer-events: auto; background: #111827; color: #fff; padding: 8px 12px; border-radius: 8px; font-size: 12px; display: none; box-shadow: 0 12px 28px rgba(0,0,0,0.28); max-width: 380px; z-index: 25; }
+      .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); pointer-events: none; background: rgba(15, 18, 26, 0.92); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); color: #F9FAFB; border: 1px solid rgba(255,255,255,0.14); padding: 8px 14px; border-radius: 999px; font-size: 12px; font-weight: 500; display: none; box-shadow: 0 12px 30px rgba(0,0,0,0.32); max-width: min(460px, calc(100vw - 32px)); text-align: center; z-index: 26; }
 
       /* Interactive Multi-Pin Markers & Thread Popover */
       .pin { position: fixed; pointer-events: auto; width: 24px; height: 24px; border-radius: 99px; background: #4450BE; color: #fff; font-size: 10.5px; font-weight: 700; display: grid; place-items: center; border: 2px solid #fff; box-shadow: 0 3px 10px rgba(0,0,0,0.28); cursor: pointer; transform: translate(-50%, -50%); z-index: 10; transition: transform 120ms ease; }
@@ -147,45 +289,6 @@
 
     <div id="pins-layer"></div>
     <div class="pin-card" id="pin-card"></div>
-
-    <div class="hud" id="hud">
-      <span class="drag-grip" id="hud-grip" title="Drag to move anywhere (double-click to reset)">⋮⋮</span>
-      <span class="hud-dot"></span>
-      <span id="hud-text">wrkl Pin Mode — Click any element to capture</span>
-      <kbd>Esc</kbd>
-      <button class="hud-btn" id="hud-action" type="button">Cancel</button>
-    </div>
-
-    <div class="jbar" id="jbar">
-      <span class="drag-grip" id="jbar-grip" title="Drag to move anywhere (double-click to reset)">⋮⋮</span>
-      <span class="jdot" id="jbar-dot"></span>
-      <span class="jbar-peek" id="jbar-label" title="Click to preview or delete captured steps">Journey · 0 steps ▾</span>
-      <button class="jbtn" id="j-add-pin" type="button" title="Pin a specific DOM/React element for this step">+ Pin</button>
-      <button class="jbtn" id="j-add-area" type="button" title="Drag a marquee region for this step">+ Area</button>
-      <button class="jbtn" id="j-add-step" type="button" title="Snap full screen as next step">+ Step</button>
-      <button class="jbtn" id="j-delay-3s" type="button" title="3-second countdown so you can hover a tooltip/menu before capture">⏱ 3s</button>
-      <button class="jbtn vid" id="j-add-video" type="button" title="Record a short Video + Mic clip inside this Journey">● Video</button>
-      <button class="jbtn bug" id="j-add-bug" type="button" title="Mark the exact bug moment (attaches last 90s Replay)">+ Bug</button>
-      <button class="jbtn blast" id="j-add-blast" type="button" title="Mark downstream blast radius on this page">+ Blast</button>
-      <button class="jbtn" id="j-pause" type="button" title="Pause while waiting 60-90s for an async job (keeps logging errors)">⏸ Wait</button>
-      <button class="jbtn finish" id="j-finish" type="button">■ Finish</button>
-      <button class="jbtn" id="j-cancel" type="button" title="Cancel journey">×</button>
-    </div>
-    <div class="j-drawer" id="j-drawer"></div>
-
-    <div class="wbar" id="wbar">
-      <span class="drag-grip" id="wbar-grip" title="Drag anywhere (double-click to reset)">⋮⋮</span>
-      <span class="wdot" id="wbar-dot"></span>
-      <span id="wbar-label" style="font-variant-numeric:tabular-nums">Walking 00:00 · 0 frames</span>
-      <span class="wseg" title="Auto-selected from domain — switch any time">
-        <button class="wseg-btn bug" id="w-mode-bug" type="button">Bug Audit</button>
-        <button class="wseg-btn" id="w-mode-ref" type="button">Competitor Ref</button>
-      </span>
-      <button class="wbtn" id="w-snap" type="button" title="Capture a keyframe right now">📸 Snap</button>
-      <button class="wbtn" id="w-hover" type="button" title="Lock hover popover & snap frame (Alt+H)">🔒 Hover</button>
-      <button class="wbtn finish" id="w-finish" type="button">■ Finish &amp; AI Report</button>
-      <button class="wbtn" id="w-cancel" type="button" title="Cancel walkthrough">×</button>
-    </div>
     <div class="w-flash" id="w-flash"></div>
 
     <div class="hb" id="hb"></div>
@@ -241,38 +344,96 @@
     </div>
 
     <div class="toast" id="toast"></div>
-    <div class="dock" id="dock">
-      <span class="drag-grip" id="dock-grip" title="Drag to move anywhere (double-click to reset)">⋮⋮</span>
-      <button class="btn primary" id="btn-walkthrough" type="button" style="background:#2d357e" title="AI Narrated Walkthrough — speak & browse, auto-frames & annotates (Alt+Shift+W)">🎙 Walk</button>
-      <button class="btn primary" id="btn-pin" type="button" title="Pin DOM element or highlighted text (Alt+Shift+B)">Pin</button>
-      <button class="btn" id="btn-area" type="button" title="Drag a marquee box over any region">▭ Area</button>
-      <button class="btn" id="btn-journey" type="button" title="Record a multi-step cross-page Journey with pause/wait & blast radius">▶ Journey</button>
-      <button class="btn" id="btn-replay" type="button" title="Capture last 90 seconds of DOM, clicks & errors retroactively">⏪ Replay</button>
-      <button class="btn" id="btn-video" type="button" title="Record up to 60s Video + Mic clip (MV3 native tab capture)">● Video</button>
-      <button class="btn" id="btn-delay" type="button" title="3s countdown capture for hover menus & tooltips (or press Alt+H to lock hover / Alt+Shift+S to snap under cursor)">⏱ 3s</button>
-      <button class="btn" id="btn-freeze" type="button" title="Lock hover popovers & freeze animations (Alt+H)">🔒 Hover</button>
-      <button class="btn" id="btn-send" type="button">Send <span class="pill" id="open-cnt">0</span></button>
-      <button class="btn" id="btn-hide" type="button" title="Hide bar (Alt+Shift+B to reopen)">×</button>
+
+    <div class="island" id="island" data-state="idle" title="Hover to expand · Drag to snap to any edge · Double-click to reset">
+      <div class="isl-head" id="isl-head">
+        <span class="isl-mark" id="isl-mark">w</span>
+        <span class="isl-dot" id="isl-dot"></span>
+        <span class="isl-title" id="isl-title">wrkl</span>
+        <span class="isl-tag" id="isl-tag">0</span>
+        <button class="isl-quick" id="isl-quick" type="button">Cancel</button>
+      </div>
+      <div class="isl-tray-wrap">
+        <div class="isl-tray-inner">
+          <div class="isl-pane" data-pane="idle">
+            <div class="isl-row">
+              <button class="btn walk" id="btn-walkthrough" type="button" title="AI Narrated Walkthrough — speak & browse, auto-frames & annotates (Alt+Shift+W)">🎙 Walk</button>
+              <button class="btn primary" id="btn-pin" type="button" title="Pin DOM element or highlighted text (Alt+Shift+B)">Pin</button>
+              <button class="btn" id="btn-journey" type="button" title="Multi-step cross-page Journey with pause/wait & blast radius">▶ Journey</button>
+              <button class="btn" id="btn-send" type="button" title="Dispatch open captures to Lead">Send <span class="pill" id="open-cnt">0</span></button>
+              <button class="btn ghost" id="btn-hide" type="button" title="Hide island (Alt+Shift+B to reopen)" style="margin-left:auto">×</button>
+            </div>
+            <div class="isl-row sub">
+              <button class="btn ghost" id="btn-area" type="button" title="Drag a marquee box over any region (Alt+Shift+A)">▭ Area</button>
+              <button class="btn ghost" id="btn-replay" type="button" title="Capture last 90s DOM, clicks & errors">⏪ Replay</button>
+              <button class="btn ghost" id="btn-video" type="button" title="Record up to 60s Video + Mic clip">● Video</button>
+              <button class="btn ghost" id="btn-delay" type="button" title="3s countdown capture for hover menus & tooltips">⏱ 3s</button>
+              <button class="btn ghost" id="btn-freeze" type="button" title="Lock hover popovers & freeze animations (Alt+H)">🔒 Hover</button>
+            </div>
+          </div>
+
+          <div class="isl-pane" data-pane="walkthrough">
+            <div class="isl-row">
+              <span class="wseg" title="Auto-selected from domain — switch any time">
+                <button class="wseg-btn bug" id="w-mode-bug" type="button">Bug Audit</button>
+                <button class="wseg-btn" id="w-mode-ref" type="button">Competitor Ref</button>
+              </span>
+              <button class="wbtn finish" id="w-finish" type="button">■ Finish &amp; AI Report</button>
+            </div>
+            <div class="isl-row sub">
+              <button class="wbtn ghost" id="w-snap" type="button" title="Capture a keyframe right now">📸 Snap</button>
+              <button class="wbtn ghost" id="w-hover" type="button" title="Lock hover popover & snap frame (Alt+H)">🔒 Hover</button>
+              <button class="wbtn ghost" id="w-cancel" type="button" title="Cancel walkthrough" style="margin-left:auto">× Cancel</button>
+            </div>
+          </div>
+
+          <div class="isl-pane" data-pane="journey">
+            <div class="isl-row">
+              <button class="jbtn" id="j-add-step" type="button" title="Snap full screen as next step">+ Step</button>
+              <button class="jbtn bug" id="j-add-bug" type="button" title="Mark the exact bug moment (+ 90s Replay)">+ Bug</button>
+              <button class="jbtn finish" id="j-finish" type="button">■ Finish</button>
+              <button class="jbtn ghost" id="jbar-label" type="button" title="Preview or delete captured steps" style="margin-left:auto">Steps ▾</button>
+            </div>
+            <div class="isl-row sub">
+              <button class="jbtn ghost" id="j-add-pin" type="button" title="Pin a specific DOM/React element">+ Pin</button>
+              <button class="jbtn ghost" id="j-add-area" type="button" title="Drag a marquee region">+ Area</button>
+              <button class="jbtn ghost" id="j-delay-3s" type="button" title="3s countdown for hover menus">⏱ 3s</button>
+              <button class="jbtn vid" id="j-add-video" type="button" title="Record Video + Mic inside this Journey">● Video</button>
+              <button class="jbtn blast" id="j-add-blast" type="button" title="Mark downstream blast radius">+ Blast</button>
+              <button class="jbtn ghost" id="j-pause" type="button" title="Pause while waiting 60-90s for async job">⏸ Wait</button>
+              <button class="jbtn ghost" id="j-cancel" type="button" title="Cancel journey">×</button>
+            </div>
+            <div class="j-drawer" id="j-drawer"></div>
+          </div>
+
+          <div class="isl-pane" data-pane="recording">
+            <div class="isl-row">
+              <span id="rec-sub-label" style="font-size:11.5px;color:#E5E7EB;padding:0 4px">Recording tab…</span>
+              <button class="jbtn bug" id="rec-stop-btn" type="button" style="margin-left:auto">■ Stop &amp; Attach</button>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   `;
   (document.documentElement || document.body).appendChild(host);
 
-  const hud = shadow.getElementById('hud');
-  const hudText = shadow.getElementById('hud-text');
-  const hudAction = shadow.getElementById('hud-action');
-  const jbar = shadow.getElementById('jbar');
-  const jbarDot = shadow.getElementById('jbar-dot');
+  const island = shadow.getElementById('island');
+  const islMark = shadow.getElementById('isl-mark');
+  const islDot = shadow.getElementById('isl-dot');
+  const islTitle = shadow.getElementById('isl-title');
+  const islTag = shadow.getElementById('isl-tag');
+  const islQuick = shadow.getElementById('isl-quick');
+  const recSubLabel = shadow.getElementById('rec-sub-label');
+  const recStopBtn = shadow.getElementById('rec-stop-btn');
   const jbarLabel = shadow.getElementById('jbar-label');
   const jDrawer = shadow.getElementById('j-drawer');
   const jPauseBtn = shadow.getElementById('j-pause');
   const jSummaryList = shadow.getElementById('j-summary-list');
-  const wbar = shadow.getElementById('wbar');
-  const wbarLabel = shadow.getElementById('wbar-label');
   const wModeBug = shadow.getElementById('w-mode-bug');
   const wModeRef = shadow.getElementById('w-mode-ref');
   const wFinishBtn = shadow.getElementById('w-finish');
   const wFlash = shadow.getElementById('w-flash');
-  const dock = shadow.getElementById('dock');
   const hb = shadow.getElementById('hb');
   const ht = shadow.getElementById('ht');
   const marqueeEl = shadow.getElementById('marquee');
@@ -293,6 +454,127 @@
   const btnFreeze = shadow.getElementById('btn-freeze');
   const pinsLayer = shadow.getElementById('pins-layer');
   const pinCard = shadow.getElementById('pin-card');
+
+  let islandUserVisible = false;
+  let islandCollapseTimer = null;
+  let islandModeLabel = '';
+  let islandRecLabel = '';
+  let islandRecSub = '';
+  let islandOpenCount = 0;
+
+  function collapseIslandNow() {
+    clearTimeout(islandCollapseTimer);
+    island.classList.remove('expanded');
+  }
+
+  function expandIslandNow() {
+    clearTimeout(islandCollapseTimer);
+    if (island.dataset.state === 'mode' || walkFinishing) return;
+    island.classList.add('expanded');
+  }
+
+  island.addEventListener('pointerenter', () => {
+    if (!island.classList.contains('dragging')) expandIslandNow();
+  });
+  island.addEventListener('pointerleave', () => {
+    clearTimeout(islandCollapseTimer);
+    if (jDrawer.classList.contains('open')) return;
+    islandCollapseTimer = setTimeout(() => {
+      if (!island.matches(':hover') && !jDrawer.classList.contains('open')) {
+        island.classList.remove('expanded');
+      }
+    }, 280);
+  });
+
+  function syncIslandUi() {
+    const show = Boolean(islandUserVisible || activeWalkthrough || activeJourney || mode !== 'idle' || delayTimer);
+    island.classList.toggle('visible', show);
+    if (!show) return;
+
+    islMark.classList.toggle('hover-on', Boolean(hoverLocked));
+    islDot.className = 'isl-dot';
+    islTag.className = 'isl-tag';
+    islTag.style.display = 'none';
+    islQuick.className = 'isl-quick';
+    islMark.style.display = 'none';
+
+    if (mode === 'recording') {
+      island.dataset.state = 'recording';
+      islDot.classList.add('show', 'red');
+      islTitle.textContent = islandRecLabel || 'REC 00:00';
+      recSubLabel.textContent = islandRecSub || 'Recording tab…';
+      islQuick.textContent = '■ Stop';
+      islQuick.classList.add('show', 'stop');
+      return;
+    }
+
+    if (delayTimer || mode === 'pin' || mode === 'area') {
+      island.dataset.state = 'mode';
+      collapseIslandNow();
+      islDot.classList.add('show', delayTimer ? 'amber' : 'red');
+      islTitle.textContent = islandModeLabel || (mode === 'area' ? 'Drag area · Esc' : 'Click element · Esc');
+      islQuick.textContent = 'Cancel';
+      islQuick.classList.add('show');
+      return;
+    }
+
+    if (activeWalkthrough) {
+      island.dataset.state = 'walkthrough';
+      const isRef = activeWalkthrough.mode === 'reference';
+      wModeBug.classList.toggle('on', !isRef);
+      wModeRef.classList.toggle('on', isRef);
+      islDot.classList.add('show', 'red');
+      if (walkFinishing) {
+        collapseIslandNow();
+        islTitle.textContent = 'Synthesizing AI Report…';
+        return;
+      }
+      const s = Math.max(0, Math.floor((Date.now() - Number(activeWalkthrough.startedAt || Date.now())) / 1000));
+      const mm = String(Math.floor(s / 60)).padStart(2, '0');
+      const ss = String(s % 60).padStart(2, '0');
+      const fc = (activeWalkthrough.keyframes || []).length;
+      const micTag = activeWalkthrough.micActive || walkSpeech ? '🎙' : '👁';
+      islTitle.textContent = `${micTag} ${mm}:${ss} · ${fc}`;
+      islTag.style.display = 'inline-block';
+      islTag.classList.add(isRef ? 'ref' : 'bug');
+      islTag.textContent = isRef ? 'REF' : 'BUG';
+      return;
+    }
+
+    if (activeJourney) {
+      island.dataset.state = 'journey';
+      const cnt = (activeJourney.steps || []).length;
+      if (activeJourney.paused && activeJourney.pauseStartedAt) {
+        const s = Math.max(0, Math.floor((Date.now() - activeJourney.pauseStartedAt) / 1000));
+        const mm = String(Math.floor(s / 60)).padStart(2, '0');
+        const ss = String(s % 60).padStart(2, '0');
+        islDot.classList.add('show', 'amber');
+        islTitle.textContent = `⏸ ${mm}:${ss}`;
+        islTag.style.display = 'inline-block';
+        islTag.textContent = `${cnt} step${cnt === 1 ? '' : 's'}`;
+        jPauseBtn.textContent = '▶ Resume';
+        jPauseBtn.classList.add('wait');
+      } else {
+        islDot.classList.add('show');
+        islTitle.textContent = 'Journey';
+        islTag.style.display = 'inline-block';
+        islTag.textContent = `${cnt}`;
+        jPauseBtn.textContent = '⏸ Wait';
+        jPauseBtn.classList.remove('wait');
+      }
+      jbarLabel.textContent = `Steps (${cnt}) ▾`;
+      return;
+    }
+
+    // Idle ultra-compact pill (< 0.2% of viewport)
+    island.dataset.state = 'idle';
+    islMark.style.display = 'inline-grid';
+    islTitle.textContent = hoverLocked ? 'Locked' : '';
+    if (islandOpenCount > 0) {
+      islTag.style.display = 'inline-block';
+      islTag.textContent = String(islandOpenCount);
+    }
+  }
 
   let alive = true;
   let mode = 'idle'; // 'idle' | 'pin' | 'area' | 'recording'
@@ -405,14 +687,16 @@
       });
       btnFreeze.classList.add('frozen');
       btnFreeze.textContent = '▶ Resume';
-      dock.classList.add('visible');
+      islandUserVisible = true;
+      syncIslandUi();
       showToast('Animations & videos frozen — pin or snap the exact frame!');
     } else {
       if (st) st.remove();
       for (const v of pausedVideos) { try { v.play(); } catch {} }
       pausedVideos = [];
       btnFreeze.classList.remove('frozen');
-      btnFreeze.textContent = '⏸ Freeze';
+      btnFreeze.textContent = '🔒 Hover';
+      syncIslandUi();
       showToast('Animations resumed');
     }
   }
@@ -515,29 +799,12 @@
   function renderJourneyBar() {
     clearInterval(journeyWaitInterval);
     if (!activeJourney) {
-      jbar.classList.remove('visible');
+      jDrawer.classList.remove('open');
+      syncIslandUi();
       return;
     }
-    jbar.classList.add('visible');
-    const cnt = (activeJourney.steps || []).length;
-    const updateLbl = () => {
-      if (activeJourney?.paused && activeJourney.pauseStartedAt) {
-        const s = Math.max(0, Math.floor((Date.now() - activeJourney.pauseStartedAt) / 1000));
-        const mm = String(Math.floor(s / 60)).padStart(2, '0');
-        const ss = String(s % 60).padStart(2, '0');
-        jbarDot.classList.add('wait');
-        jbarLabel.textContent = `⏸ Waiting ${mm}:${ss} · ${cnt} step${cnt === 1 ? '' : 's'} ▾`;
-        jPauseBtn.textContent = '▶ Resume';
-        jPauseBtn.classList.add('wait');
-      } else {
-        jbarDot.classList.remove('wait');
-        jbarLabel.textContent = `Journey · ${cnt} step${cnt === 1 ? '' : 's'} ▾`;
-        jPauseBtn.textContent = '⏸ Wait';
-        jPauseBtn.classList.remove('wait');
-      }
-    };
-    updateLbl();
-    if (activeJourney.paused) journeyWaitInterval = setInterval(updateLbl, 1000);
+    syncIslandUi();
+    if (activeJourney.paused) journeyWaitInterval = setInterval(syncIslandUi, 1000);
     if (jDrawer.classList.contains('open')) renderJourneyPeekDrawer();
   }
 
@@ -652,26 +919,12 @@
     clearInterval(walkTimerInterval);
     clearInterval(walkUrlInterval);
     if (!activeWalkthrough) {
-      wbar.classList.remove('visible');
       stopWalkFallbackSpeech();
+      syncIslandUi();
       return;
     }
-    wbar.classList.add('visible');
-    const isRef = activeWalkthrough.mode === 'reference';
-    wModeBug.classList.toggle('on', !isRef);
-    wModeRef.classList.toggle('on', isRef);
-
-    const updateLbl = () => {
-      if (!activeWalkthrough) return;
-      const s = Math.max(0, Math.floor((Date.now() - Number(activeWalkthrough.startedAt || Date.now())) / 1000));
-      const mm = String(Math.floor(s / 60)).padStart(2, '0');
-      const ss = String(s % 60).padStart(2, '0');
-      const fc = (activeWalkthrough.keyframes || []).length;
-      const micTag = activeWalkthrough.micActive || walkSpeech ? '🎙' : '👁';
-      wbarLabel.textContent = `${micTag} ${mm}:${ss} · ${fc} frame${fc === 1 ? '' : 's'}`;
-    };
-    updateLbl();
-    walkTimerInterval = setInterval(updateLbl, 1000);
+    syncIslandUi();
+    walkTimerInterval = setInterval(syncIslandUi, 1000);
     walkLastHref = location.href;
     walkUrlInterval = setInterval(() => {
       if (!alive || !activeWalkthrough || walkFinishing) return;
@@ -689,6 +942,7 @@
     const now = Date.now();
     if (reason === 'click' && now - walkLastSnapTs < 1100) return;
     if ((activeWalkthrough.keyframes || []).length >= 20) return;
+    const walkStartedAt = Number(activeWalkthrough.startedAt || now);
     walkLastSnapTs = now;
     walkSnapInFlight = true;
     try {
@@ -698,9 +952,10 @@
       const pt = clickPt || (target?.rect ? { x: target.rect.x + Math.round(target.rect.width / 2), y: target.rect.y + Math.round(target.rect.height / 2) } : { x: lastMouseX, y: lastMouseY });
 
       const [tel, rawShot] = await Promise.all([
-        requestPageTelemetry({ x: pt.x, y: pt.y, sinceTs: Number(activeWalkthrough.startedAt || 0) }),
+        requestPageTelemetry({ x: pt.x, y: pt.y, sinceTs: walkStartedAt }),
         captureNativeScreenshot(null), // Clean un-baked Retina PNG so Studio renders editable SVG boxes on top!
       ]);
+      if (!activeWalkthrough || walkFinishing) return;
       if (target && tel?.reactInfo) Object.assign(target, tel.reactInfo);
       const consoleErrors = (tel?.consoleLogs || []).filter((l) => l.level === 'error' || l.level === 'unhandledrejection').slice(-4).map((l) => l.message);
       const failedRequests = (tel?.networkLogs || []).filter((n) => !n.ok || n.status >= 400 || n.status === 0).slice(-4).map((n) => ({ status: n.status, method: n.method, url: n.url }));
@@ -708,7 +963,7 @@
       const res = await safeSendMessage({
         type: 'WALKTHROUGH_ADD_KEYFRAME',
         screenshotDataUrl: rawShot,
-        tOffsetMs: Math.max(0, Date.now() - Number(activeWalkthrough.startedAt || Date.now())),
+        tOffsetMs: Math.max(0, Date.now() - walkStartedAt),
         url: location.href,
         pathname: location.pathname,
         reason,
@@ -1019,9 +1274,11 @@
   async function syncCountAndPins() {
     const res = await safeSendMessage({ type: 'API_REQUEST', path: '/api/captures?limit=50' });
     if (!res?.ok || !res.data?.counts) return;
-    openCnt.textContent = String(res.data.counts.open || 0);
+    islandOpenCount = Number(res.data.counts.open || 0);
+    openCnt.textContent = String(islandOpenCount);
+    syncIslandUi();
     pinsLayer.innerHTML = '';
-    if (!dock.classList.contains('visible')) return;
+    if (!island.classList.contains('visible')) return;
     const onThisPath = (res.data.captures || []).filter((c) => c.pathname === location.pathname && c.elementRect && (c.status === 'open' || c.status === 'in_progress' || c.status === 'resolved')).slice(0, 16);
     activeCapturesOnPage = onThisPath;
     for (const c of onThisPath) {
@@ -1056,19 +1313,20 @@
     mode = 'idle';
     dragStart = null;
     dragRect = null;
+    islandModeLabel = '';
+    islandRecLabel = '';
+    islandRecSub = '';
     btnPin.classList.remove('active');
     btnPin.textContent = 'Pin';
     btnArea.classList.remove('active');
     btnArea.textContent = '▭ Area';
     btnVideo.classList.remove('active');
     btnVideo.textContent = '● Video';
-    hud.classList.remove('visible');
-    hudAction.classList.remove('stop');
-    hudAction.textContent = 'Cancel';
     hb.style.display = 'none';
     ht.style.display = 'none';
     marqueeEl.style.display = 'none';
     setCrosshairCursor(false);
+    syncIslandUi();
   }
 
   function startPicking() {
@@ -1094,14 +1352,13 @@
     resetModes();
     pop.classList.remove('open');
     closePinCard();
-    dock.classList.add('visible');
+    islandUserVisible = true;
     mode = 'pin';
     btnPin.classList.add('active');
     btnPin.textContent = 'Click El…';
-    hudText.textContent = 'wrkl Pin Mode — Click any element to capture (or select text first to quote)';
-    hudAction.textContent = 'Cancel';
-    hud.classList.add('visible');
+    islandModeLabel = 'Click element · Esc';
     setCrosshairCursor(true);
+    syncIslandUi();
     syncCountAndPins();
   }
 
@@ -1109,14 +1366,13 @@
     resetModes();
     pop.classList.remove('open');
     closePinCard();
-    dock.classList.add('visible');
+    islandUserVisible = true;
     mode = 'area';
     btnArea.classList.add('active');
     btnArea.textContent = 'Dragging…';
-    hudText.textContent = 'wrkl Area Select — Drag a box over any region or empty space';
-    hudAction.textContent = 'Cancel';
-    hud.classList.add('visible');
+    islandModeLabel = 'Drag area · Esc';
     setCrosshairCursor(true);
+    syncIslandUi();
     syncCountAndPins();
   }
 
@@ -1124,7 +1380,8 @@
     resetModes();
     pop.classList.remove('open');
     closePinCard();
-    dock.classList.add('visible');
+    islandUserVisible = true;
+    syncIslandUi();
     showToast('Capturing last 90s Instant Replay buffer…', 2000);
     await beginCapture({ kind: 'instant_replay', includeReplay: true });
   }
@@ -1153,6 +1410,7 @@
     else if (!hoverLocked && frozen) toggleAnimationFreeze(false);
     btnFreeze.classList.toggle('active', hoverLocked);
     btnFreeze.textContent = hoverLocked ? '🔓 Unlock' : '🔒 Hover';
+    syncIslandUi();
     showToast(hoverLocked ? 'Hover & popovers locked — move mouse freely to click Pin / Area / Step (Alt+H to release)' : 'Hover lock released', 3200);
     if (hoverLocked && activeWalkthrough && !walkFinishing) {
       const hovered = document.elementFromPoint(lastMouseX, lastMouseY);
@@ -1163,20 +1421,22 @@
   function startDelayedCapture(targetMode = 'step') {
     if (delayTimer) { clearInterval(delayTimer); delayTimer = null; }
     let left = 3;
-    hud.classList.add('visible');
-    hudAction.textContent = 'Cancel';
-    hudText.textContent = `Hover your target now — capturing in ${left}s…`;
+    islandUserVisible = true;
+    islandModeLabel = `Hover target · ${left}s…`;
     delayTimer = setInterval(() => {
       left--;
       if (left > 0) {
-        hudText.textContent = `Hover your target now — capturing in ${left}s…`;
+        islandModeLabel = `Hover target · ${left}s…`;
+        syncIslandUi();
         return;
       }
       clearInterval(delayTimer);
       delayTimer = null;
-      hud.classList.remove('visible');
+      islandModeLabel = '';
+      syncIslandUi();
       snapUnderCursorNow(targetMode === 'journey_step');
     }, 1000);
+    syncIslandUi();
   }
 
   function snapUnderCursorNow(asJourneyStep = false) {
@@ -1224,7 +1484,8 @@
     resetModes();
     pop.classList.remove('open');
     closePinCard();
-    dock.classList.add('visible');
+    islandUserVisible = true;
+    syncIslandUi();
 
     try {
       const sttCfg = await safeSendMessage({ type: 'GET_STT_CONFIG' });
@@ -1264,13 +1525,12 @@
         mode = 'recording';
         btnVideo.classList.add('active');
         btnVideo.textContent = '■ Stop';
-        hudAction.textContent = '■ Stop & Attach';
-        hudAction.classList.add('stop');
-        hud.classList.add('visible');
         const updateTimer = () => {
           const sec = Math.floor((Date.now() - recStartMs) / 1000);
-          const micLbl = micActive ? (recUseElevenLabs ? ' · Mic ON (ElevenLabs)' : ' · Mic ON (Browser)') : ' · Video only';
-          hudText.textContent = `REC 00:${String(sec).padStart(2, '0')} / 01:00${micLbl}`;
+          const micLbl = micActive ? (recUseElevenLabs ? 'Mic ON · ElevenLabs' : 'Mic ON · Browser') : 'Video only';
+          islandRecLabel = `REC 00:${String(sec).padStart(2, '0')}`;
+          islandRecSub = `${micLbl} · max 01:00`;
+          syncIslandUi();
           if (sec >= 60) stopVideoRecording();
         };
         updateTimer();
@@ -1362,15 +1622,14 @@
       mode = 'recording';
       btnVideo.classList.add('active');
       btnVideo.textContent = '■ Stop';
-      hudAction.textContent = '■ Stop & Attach';
-      hudAction.classList.add('stop');
-      hud.classList.add('visible');
       mediaRecorder.start(500);
 
       const updateTimer = () => {
         const sec = Math.floor((Date.now() - recStartMs) / 1000);
-        const micLbl = micActive ? (recUseElevenLabs ? ' · Mic ON (ElevenLabs)' : ' · Mic ON (Browser)') : ' · Video only';
-        hudText.textContent = `REC 00:${String(sec).padStart(2, '0')} / 01:00${micLbl}`;
+        const micLbl = micActive ? (recUseElevenLabs ? 'Mic ON · ElevenLabs' : 'Mic ON · Browser') : 'Video only';
+        islandRecLabel = `REC 00:${String(sec).padStart(2, '0')}`;
+        islandRecSub = `${micLbl} · max 01:00`;
+        syncIslandUi();
         if (sec >= 60) stopVideoRecording();
       };
       updateTimer();
@@ -1532,7 +1791,9 @@
 
     const spokenText = transcriptSegments.map((s) => s.text).join(' ').trim();
     noteEl.value = spokenText || (selectedText ? `Copy issue on "${selectedText.slice(0, 90)}": ` : '');
-    dock.classList.add('visible');
+    islandUserVisible = true;
+    collapseIslandNow();
+    syncIslandUi();
     pop.classList.add('open');
     noteEl.focus();
   }
@@ -1741,18 +2002,20 @@
 
   btnPin.onclick = () => (mode === 'pin' ? resetModes() : startPicking());
   btnArea.onclick = () => (mode === 'area' ? resetModes() : startAreaSelect());
-  shadow.getElementById('btn-journey').onclick = () => startJourneyMode();
-  shadow.getElementById('btn-replay').onclick = () => startInstantReplay();
-  btnVideo.onclick = () => startVideoRecording();
-  shadow.getElementById('btn-delay')?.addEventListener('click', () => startDelayedCapture('pin'));
-  btnFreeze.onclick = () => setHoverLock();
-  hudAction.onclick = () => {
-    if (delayTimer) { clearInterval(delayTimer); delayTimer = null; hud.classList.remove('visible'); return; }
+  shadow.getElementById('btn-journey').onclick = () => { collapseIslandNow(); startJourneyMode(); };
+  shadow.getElementById('btn-replay').onclick = () => { collapseIslandNow(); startInstantReplay(); };
+  btnVideo.onclick = () => { collapseIslandNow(); startVideoRecording(); };
+  shadow.getElementById('btn-delay')?.addEventListener('click', () => { collapseIslandNow(); startDelayedCapture('pin'); });
+  btnFreeze.onclick = () => { collapseIslandNow(); setHoverLock(); };
+  recStopBtn.onclick = () => stopVideoRecording();
+  islQuick.onclick = (ev) => {
+    ev.stopPropagation();
+    if (delayTimer) { clearInterval(delayTimer); delayTimer = null; islandModeLabel = ''; syncIslandUi(); return; }
     if (mode === 'recording') stopVideoRecording();
     else resetModes();
   };
 
-  // Journey top bar handlers
+  // Journey island handlers
   jbarLabel.onclick = (ev) => {
     ev.stopPropagation();
     jDrawer.classList.toggle('open');
@@ -1762,23 +2025,26 @@
     jDrawer.classList.remove('open');
     journeyPickRole = (activeJourney?.steps?.length || 0) === 0 ? 'trigger' : 'step';
     startPicking();
-    hudText.textContent = `Journey Step #${(activeJourney?.steps?.length || 0) + 1} — Click any element to pin`;
+    islandModeLabel = `Step #${(activeJourney?.steps?.length || 0) + 1} · Click element`;
+    syncIslandUi();
   };
   shadow.getElementById('j-add-area').onclick = () => {
     jDrawer.classList.remove('open');
     journeyPickRole = (activeJourney?.steps?.length || 0) === 0 ? 'trigger' : 'step';
     startAreaSelect();
-    hudText.textContent = `Journey Step #${(activeJourney?.steps?.length || 0) + 1} — Drag a box over the area`;
+    islandModeLabel = `Step #${(activeJourney?.steps?.length || 0) + 1} · Drag area`;
+    syncIslandUi();
   };
-  shadow.getElementById('j-add-step').onclick = () => captureJourneyStep('step');
-  shadow.getElementById('j-delay-3s')?.addEventListener('click', () => startDelayedCapture('journey_step'));
+  shadow.getElementById('j-add-step').onclick = () => { collapseIslandNow(); captureJourneyStep('step'); };
+  shadow.getElementById('j-delay-3s')?.addEventListener('click', () => { collapseIslandNow(); startDelayedCapture('journey_step'); });
   shadow.getElementById('j-add-video').onclick = () => {
     jDrawer.classList.remove('open');
+    collapseIslandNow();
     journeyPickRole = 'video';
     startVideoRecording();
   };
-  shadow.getElementById('j-add-bug').onclick = () => captureJourneyStep('bug', { includeReplay: true });
-  shadow.getElementById('j-add-blast').onclick = () => captureJourneyStep('blast_radius');
+  shadow.getElementById('j-add-bug').onclick = () => { collapseIslandNow(); captureJourneyStep('bug', { includeReplay: true }); };
+  shadow.getElementById('j-add-blast').onclick = () => { collapseIslandNow(); captureJourneyStep('blast_radius'); };
   jPauseBtn.onclick = async () => {
     const tel = activeJourney?.paused ? await requestPageTelemetry() : null;
     const r = await safeSendMessage({
@@ -1796,7 +2062,7 @@
       showToast(activeJourney.paused ? 'Wait timer running — background API/console errors still logging!' : 'Resumed Journey — wait duration logged.');
     }
   };
-  shadow.getElementById('j-finish').onclick = () => openFinishJourneyPopover();
+  shadow.getElementById('j-finish').onclick = () => { collapseIslandNow(); openFinishJourneyPopover(); };
   shadow.getElementById('j-cancel').onclick = async () => {
     await safeSendMessage({ type: 'JOURNEY_CANCEL' });
     activeJourney = null;
@@ -1809,7 +2075,9 @@
     resetModes();
     closePop();
     closePinCard();
-    dock.classList.remove('visible');
+    islandUserVisible = false;
+    collapseIslandNow();
+    syncIslandUi();
     pinsLayer.innerHTML = '';
   };
 
@@ -2055,10 +2323,11 @@
   };
 
   function toggleOverlay(forceShow = null) {
-    const next = forceShow != null ? forceShow : !dock.classList.contains('visible');
-    dock.classList.toggle('visible', next);
+    const next = forceShow != null ? forceShow : !island.classList.contains('visible');
+    islandUserVisible = next;
+    syncIslandUi();
     if (next) syncCountAndPins();
-    else { resetModes(); closePop(); closePinCard(); pinsLayer.innerHTML = ''; }
+    else { resetModes(); closePop(); closePinCard(); collapseIslandNow(); pinsLayer.innerHTML = ''; }
   }
 
   // ==================== DOCUMENT INTERACTION LISTENERS ====================
@@ -2214,7 +2483,7 @@
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (!alive) return;
     if (msg.type === 'PING') sendResponse({ ok: true, instance: INSTANCE_ID });
-    else if (msg.type === 'TOGGLE_OVERLAY') { toggleOverlay(msg.show ?? null); sendResponse({ ok: true, visible: dock.classList.contains('visible') }); }
+    else if (msg.type === 'TOGGLE_OVERLAY') { toggleOverlay(msg.show ?? null); sendResponse({ ok: true, visible: island.classList.contains('visible') }); }
     else if (msg.type === 'START_PIN') { startPicking(); sendResponse({ ok: true, mode }); }
     else if (msg.type === 'START_AREA') { startAreaSelect(); sendResponse({ ok: true, mode }); }
     else if (msg.type === 'START_REPLAY') { startInstantReplay(); sendResponse({ ok: true }); }
@@ -2318,13 +2587,175 @@
     });
   }
 
-  makeDraggable(hud, hud, 'wrklBarPos_hud');
-  makeDraggable(jbar, jbar, 'wrklBarPos_jbar');
-  makeDraggable(wbar, wbar, 'wrklBarPos_wbar');
-  makeDraggable(dock, dock, 'wrklBarPos_dock');
+  // Apple-style 1:1 Pointer Drag + Velocity-Projected Magnetic Edge Snap for Dynamic Island
+  // Anchors to right/left & bottom/top so hover-expansion ALWAYS grows inward and never clips!
+  function setupIslandDrag(el, storageKey) {
+    if (!el) return;
+    const MARGIN = 16;
+    let dragging = false;
+    let moved = false;
+    let startX = 0;
+    let startY = 0;
+    let origLeft = 0;
+    let origTop = 0;
+    let samples = [];
+
+    function applyAnchor(anchor) {
+      el.style.left = anchor.anchorX === 'left' ? `${Math.round(anchor.offsetX)}px` : 'auto';
+      el.style.right = anchor.anchorX === 'right' ? `${Math.round(anchor.offsetX)}px` : 'auto';
+      el.style.top = anchor.anchorY === 'top' ? `${Math.round(anchor.offsetY)}px` : 'auto';
+      el.style.bottom = anchor.anchorY === 'bottom' ? `${Math.round(anchor.offsetY)}px` : 'auto';
+      el.style.transform = 'none';
+    }
+
+    function clampRaw(left, top) {
+      const r = el.getBoundingClientRect();
+      const w = r.width || 72;
+      const h = r.height || 36;
+      const cl = Math.max(MARGIN, Math.min(window.innerWidth - w - MARGIN, left));
+      const ct = Math.max(MARGIN, Math.min(window.innerHeight - h - MARGIN, top));
+      el.style.left = `${Math.round(cl)}px`;
+      el.style.top = `${Math.round(ct)}px`;
+      el.style.right = 'auto';
+      el.style.bottom = 'auto';
+      return { left: cl, top: ct, w, h };
+    }
+
+    // Apple Designing Fluid Interfaces exponential deceleration projection
+    function projectVel(velPxPerSec, decel = 0.992) {
+      return (velPxPerSec / 1000) * decel / (1 - decel);
+    }
+
+    function snapToEdge(left, top, vx, vy) {
+      const r = el.getBoundingClientRect();
+      const w = r.width || 72;
+      const h = r.height || 36;
+      const projX = left + projectVel(vx);
+      const projY = top + projectVel(vy);
+      const centerX = projX + w / 2;
+      const centerY = projY + h / 2;
+
+      const anchorX = centerX < window.innerWidth / 2 ? 'left' : 'right';
+      const anchorY = centerY < window.innerHeight / 2 ? 'top' : 'bottom';
+      const clampedTop = Math.max(MARGIN, Math.min(window.innerHeight - h - MARGIN, projY));
+      const offsetY = anchorY === 'top'
+        ? Math.max(MARGIN, Math.min(window.innerHeight - h - MARGIN, clampedTop))
+        : Math.max(MARGIN, Math.min(window.innerHeight - h - MARGIN, window.innerHeight - (clampedTop + h)));
+
+      const offsetX = MARGIN;
+      const finalOffsetY = offsetY < 56 ? MARGIN : offsetY;
+      const anchor = { anchorX, anchorY, offsetX, offsetY: Math.round(finalOffsetY) };
+
+      const targetLeft = anchorX === 'left' ? offsetX : (window.innerWidth - w - offsetX);
+      const targetTop = anchorY === 'top' ? finalOffsetY : (window.innerHeight - h - finalOffsetY);
+      el.classList.add('gliding');
+      el.style.left = `${Math.round(targetLeft)}px`;
+      el.style.top = `${Math.round(targetTop)}px`;
+      el.style.right = 'auto';
+      el.style.bottom = 'auto';
+      setTimeout(() => {
+        el.classList.remove('gliding');
+        applyAnchor(anchor);
+      }, 245);
+      try { chrome?.storage?.local?.set?.({ [storageKey]: anchor }); } catch {}
+    }
+
+    function resetPos() {
+      const def = { anchorX: 'right', anchorY: 'bottom', offsetX: MARGIN, offsetY: MARGIN };
+      applyAnchor(def);
+      try { chrome?.storage?.local?.remove?.([storageKey]); } catch {}
+    }
+
+    try {
+      chrome?.storage?.local?.get?.([storageKey], (res) => {
+        const a = res?.[storageKey];
+        if (a && (a.anchorX === 'left' || a.anchorX === 'right') && (a.anchorY === 'top' || a.anchorY === 'bottom')) {
+          applyAnchor({
+            anchorX: a.anchorX,
+            anchorY: a.anchorY,
+            offsetX: Math.max(MARGIN, Math.min(window.innerWidth - 96, Number(a.offsetX || MARGIN))),
+            offsetY: Math.max(MARGIN, Math.min(window.innerHeight - 64, Number(a.offsetY || MARGIN))),
+          });
+        }
+      });
+    } catch {}
+
+    let grabOffsetX = 24;
+    let grabOffsetY = 18;
+
+    const onWinMove = (ev) => {
+      if (!dragging) return;
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!moved && Math.hypot(dx, dy) < 6) return;
+      if (!moved) {
+        moved = true;
+        el.classList.add('dragging');
+        collapseIslandNow();
+        const cr = el.getBoundingClientRect();
+        grabOffsetX = Math.max(8, Math.min((cr.width || 72) - 8, ev.clientX - cr.left));
+        grabOffsetY = Math.max(8, Math.min((cr.height || 36) - 8, ev.clientY - cr.top));
+      }
+      ev.preventDefault();
+      clampRaw(ev.clientX - grabOffsetX, ev.clientY - grabOffsetY);
+      const now = performance.now();
+      samples.push({ x: ev.clientX, y: ev.clientY, t: now });
+      if (samples.length > 6) samples.shift();
+    };
+
+    const endDrag = (ev) => {
+      if (!dragging) return;
+      dragging = false;
+      window.removeEventListener('pointermove', onWinMove, true);
+      window.removeEventListener('pointerup', endDrag, true);
+      window.removeEventListener('pointercancel', endDrag, true);
+      if (!moved) {
+        if (el.classList.contains('expanded')) collapseIslandNow();
+        else expandIslandNow();
+        return;
+      }
+      el.classList.remove('dragging');
+      let vx = 0;
+      let vy = 0;
+      if (samples.length >= 2) {
+        const first = samples[0];
+        const last = samples[samples.length - 1];
+        const dt = Math.max(16, last.t - first.t) / 1000;
+        vx = Math.max(-1800, Math.min(1800, (last.x - first.x) / dt));
+        vy = Math.max(-1800, Math.min(1800, (last.y - first.y) / dt));
+      }
+      const pos = clampRaw(ev.clientX - grabOffsetX, ev.clientY - grabOffsetY);
+      snapToEdge(pos.left, pos.top, vx, vy);
+    };
+
+    el.addEventListener('pointerdown', (ev) => {
+      if (ev.button !== 0) return;
+      if (ev.target && ev.target.closest && ev.target.closest('button, input, textarea, select, a')) return;
+      const r = el.getBoundingClientRect();
+      dragging = true;
+      moved = false;
+      startX = ev.clientX;
+      startY = ev.clientY;
+      origLeft = r.left;
+      origTop = r.top;
+      samples = [{ x: ev.clientX, y: ev.clientY, t: performance.now() }];
+      window.addEventListener('pointermove', onWinMove, true);
+      window.addEventListener('pointerup', endDrag, true);
+      window.addEventListener('pointercancel', endDrag, true);
+    });
+    el.addEventListener('dblclick', (ev) => {
+      if (ev.target && ev.target.closest && ev.target.closest('button')) return;
+      ev.stopPropagation();
+      resetPos();
+      showToast('Island snapped back to corner');
+    });
+  }
+
+  setupIslandDrag(island, 'wrklIslandPos');
   makeDraggable(pop, shadow.querySelector('.pop-head'), 'wrklBarPos_pop');
 
-  // Restore any active multi-page Journey or AI Walkthrough bar immediately on page load!
+  // Restore any active multi-page Journey or AI Walkthrough live pill immediately on page load!
   syncActiveJourney();
   syncActiveWalkthrough();
+  syncIslandUi();
 })();
