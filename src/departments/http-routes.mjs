@@ -21,6 +21,10 @@ import { createConsultancyEngine } from './consultancy.mjs';
 import { createMeetingOrchestrator } from './meet-orchestrator.mjs';
 import { createCaptureStore, formatCaptureMarkdown } from './captures.mjs';
 import { createTodoStore, formatTodoMarkdown } from './todos.mjs';
+import { listTerminalSessions, sendKeysToTmux } from './terminal-bridge.mjs';
+import { createVirtualKeyProxy } from '../studio/vkey-proxy.mjs';
+import { execFileSync } from 'node:child_process';
+import { freemem, loadavg, totalmem, cpus } from 'node:os';
 import { synthesizeWalkthroughReport, renderWalkthroughDocArtboard, formatWalkthroughForAgent } from './walkthrough-ai.mjs';
 
 const MEDIA_MIME = {
@@ -1224,6 +1228,128 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
         const body = await readJsonBody(req, 131072);
         const out = todoStore.setProjectPulse(body || {});
         return sendJson(res, out.ok ? 200 : 400, out, CAPTURE_CORS);
+      }
+
+      // ─── Visual PoW Before/After Gallery (all tasks with beforeAfter media) ───
+      if (req.method === 'GET' && pathname === '/api/pow-gallery') {
+        const pid = url.searchParams.get('projectId');
+        const state = mcpPlane.load();
+        const items = (state.tasks || [])
+          .filter((t) => t.pow?.beforeAfter && (!pid || pid === 'all' || (t.projectId || 'default') === pid))
+          .map((t) => {
+            const ba = t.pow.beforeAfter || {};
+            const normUrl = (u, kind) => {
+              if (!u) return null;
+              if (u.startsWith('/api/pow-media/') || u.startsWith('http') || u.startsWith('data:')) return u;
+              return `/api/pow-media/${encodeURIComponent(t.id)}/${kind}.png`;
+            };
+            return {
+              taskId: t.id,
+              storyId: t.storyId || null,
+              projectId: t.projectId || 'default',
+              wave: t.wave ?? null,
+              title: t.title,
+              status: t.status,
+              mergeStatus: t.mergeStatus || null,
+              owner: t.pow?.author || t.owner || '',
+              commitSha: t.pow?.commitSha || null,
+              route: ba.route || '',
+              beforeNote: ba.beforeNote || '',
+              afterNote: ba.afterNote || '',
+              beforeUrl: normUrl(ba.beforeUrl || ba.beforePath, 'before'),
+              afterUrl: normUrl(ba.afterUrl || ba.afterPath, 'after'),
+              updatedAt: t.mergedAt || t.updatedAt || null,
+            };
+          })
+          .sort((a, b) => Date.parse(b.updatedAt || 0) - Date.parse(a.updatedAt || 0))
+          .slice(0, 60);
+        return sendJson(res, 200, { ok: true, items }, CAPTURE_CORS);
+      }
+
+      // ─── Embedded Terminal REST Helpers ───
+      if (req.method === 'GET' && pathname === '/api/terminal/sessions') {
+        return sendJson(res, 200, listTerminalSessions(), CAPTURE_CORS);
+      }
+      if (req.method === 'POST' && pathname === '/api/terminal/send') {
+        const body = await readJsonBody(req, 65536);
+        const out = sendKeysToTmux(body || {});
+        return sendJson(res, out.ok ? 200 : 400, out, CAPTURE_CORS);
+      }
+
+      // ─── System Telemetry & Live Hard/Soft Virtual-Key Cap Management ───
+      const vkeyPort = Number(process.env.WRKL_VKEY_PORT || 4311);
+      const studioDataDir = dirname(mcpPlane.dataDir || join(process.env.HOME || '/tmp', '.wl', 'studio', 'mcp'));
+      const getLocalVkeyProxy = () => (mcpPlane._localVkeyProxy || (mcpPlane._localVkeyProxy = createVirtualKeyProxy({ dataDir: studioDataDir })));
+
+      if (req.method === 'GET' && pathname === '/api/system/telemetry') {
+        let proxyTelemetry = null;
+        try {
+          const r = await fetch(`http://127.0.0.1:${vkeyPort}/api/virtual-keys/telemetry`, { signal: AbortSignal.timeout(1500) });
+          if (r.ok) proxyTelemetry = await r.json();
+        } catch {}
+        if (!proxyTelemetry) {
+          try { proxyTelemetry = getLocalVkeyProxy().getTelemetrySummary(); } catch { proxyTelemetry = { ok: true, keys: [], byModel: [], byWorker: [], softCapAlerts: [], totals: {} }; }
+        }
+        let disk = null;
+        try {
+          const targetMount = existsSync('/mnt/wl-data') ? '/mnt/wl-data' : '/';
+          const df = execFileSync('df', ['-BG', targetMount], { encoding: 'utf8', timeout: 1500 }).trim().split(/\r?\n/).pop() || '';
+          const parts = df.trim().split(/\s+/);
+          if (parts.length >= 5) {
+            disk = { mount: targetMount, totalGb: parseInt(parts[1], 10) || 0, usedGb: parseInt(parts[2], 10) || 0, freeGb: parseInt(parts[3], 10) || 0, usedPct: parseInt(parts[4], 10) || 0 };
+          }
+        } catch {}
+        const totMemGb = Math.round((totalmem() / (1024 ** 3)) * 10) / 10;
+        const freeMemGb = Math.round((freemem() / (1024 ** 3)) * 10) / 10;
+        return sendJson(res, 200, {
+          ok: true,
+          host: {
+            cpus: cpus().length,
+            load1m: Math.round((loadavg()[0] || 0) * 100) / 100,
+            totalMemGb: totMemGb,
+            usedMemGb: Math.round((totMemGb - freeMemGb) * 10) / 10,
+            freeMemGb,
+            disk,
+          },
+          proxy: proxyTelemetry,
+        }, CAPTURE_CORS);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/virtual-keys') {
+        const body = await readJsonBody(req, 65536);
+        try {
+          const r = await fetch(`http://127.0.0.1:${vkeyPort}/api/virtual-keys`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body || {}),
+            signal: AbortSignal.timeout(2500),
+          });
+          const data = await r.json().catch(() => ({}));
+          return sendJson(res, r.status, data, CAPTURE_CORS);
+        } catch {
+          if (!body?.name) return sendJson(res, 400, { ok: false, error: 'name is required' }, CAPTURE_CORS);
+          const created = getLocalVkeyProxy().ensureKey(body);
+          return sendJson(res, 201, { ok: true, id: created.id, name: created.name, key: created.key, dailyBudgetUsd: created.dailyBudgetUsd, softBudgetUsd: created.softBudgetUsd }, CAPTURE_CORS);
+        }
+      }
+
+      const vkPatchMatch = pathname.match(/^\/api\/virtual-keys\/([A-Za-z0-9._-]+)$/);
+      if (req.method === 'PATCH' && vkPatchMatch) {
+        const id = decodeURIComponent(vkPatchMatch[1]);
+        const body = await readJsonBody(req, 65536);
+        try {
+          const r = await fetch(`http://127.0.0.1:${vkeyPort}/api/virtual-keys/${encodeURIComponent(id)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body || {}),
+            signal: AbortSignal.timeout(2500),
+          });
+          const data = await r.json().catch(() => ({}));
+          return sendJson(res, r.status, data, CAPTURE_CORS);
+        } catch {
+          const out = getLocalVkeyProxy().updateKey(id, body || {});
+          return sendJson(res, out.ok ? 200 : 404, out, CAPTURE_CORS);
+        }
       }
 
       return false;

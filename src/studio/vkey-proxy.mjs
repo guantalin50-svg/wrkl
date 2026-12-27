@@ -53,7 +53,7 @@ export function calcCostUsd(model, usage) {
   return (uncached * r.in + cached * r.cacheRead + outTok * r.out) / 1_000_000;
 }
 
-export function createVirtualKeyProxy({ dataDir, home, upstreamBaseUrl } = {}) {
+export function createVirtualKeyProxy({ dataDir, home, upstreamBaseUrl, onSoftCapAlert = null } = {}) {
   const dir = dataDir || (home ? join(home, '.wl', 'studio') : join(process.cwd(), '.wrkl', 'data'));
   const keysPath = join(dir, 'virtual-keys.json');
   mkdirSync(dir, { recursive: true });
@@ -109,9 +109,37 @@ export function createVirtualKeyProxy({ dataDir, home, upstreamBaseUrl } = {}) {
   function rollDailyIfNeeded(entry) {
     const utc = todayUtc();
     if (entry.utcDay !== utc) {
+      if (entry.utcDay && (Number(entry.spentTodayUsd || 0) > 0 || Number(entry.requestsToday || 0) > 0)) {
+        entry.dailyHistory = Array.isArray(entry.dailyHistory) ? entry.dailyHistory : [];
+        entry.dailyHistory.unshift({
+          day: entry.utcDay,
+          usd: Math.round(Number(entry.spentTodayUsd || 0) * 10000) / 10000,
+          requests: Number(entry.requestsToday || 0),
+        });
+        entry.dailyHistory = entry.dailyHistory.slice(0, 14);
+      }
       entry.utcDay = utc;
       entry.spentTodayUsd = 0;
       entry.requestsToday = 0;
+      entry.cachedSavingsTodayUsd = 0;
+      entry.inTokensToday = 0;
+      entry.cachedTokensToday = 0;
+      entry.outTokensToday = 0;
+      if (entry.byModel && typeof entry.byModel === 'object') {
+        for (const m of Object.values(entry.byModel)) {
+          m.usdToday = 0;
+          m.requestsToday = 0;
+          m.inTokensToday = 0;
+          m.cachedTokensToday = 0;
+          m.outTokensToday = 0;
+        }
+      }
+      if (entry.byWorker && typeof entry.byWorker === 'object') {
+        for (const w of Object.values(entry.byWorker)) {
+          w.usdToday = 0;
+          w.requestsToday = 0;
+        }
+      }
     }
   }
 
@@ -121,6 +149,7 @@ export function createVirtualKeyProxy({ dataDir, home, upstreamBaseUrl } = {}) {
     name,
     maxBudgetUsd = 0,
     dailyBudgetUsd = 0,
+    softBudgetUsd = 0,
     allowedModels = ['deepseek-v4.1-flash-1017'],
     rpmLimit = 60,
     defaultReasoningEffort = null,
@@ -132,6 +161,7 @@ export function createVirtualKeyProxy({ dataDir, home, upstreamBaseUrl } = {}) {
       if (updateExisting) {
         if (maxBudgetUsd > 0) existing.maxBudgetUsd = Number(maxBudgetUsd);
         if (dailyBudgetUsd > 0) existing.dailyBudgetUsd = Number(dailyBudgetUsd);
+        if (softBudgetUsd > 0) existing.softBudgetUsd = Number(softBudgetUsd);
         if (Array.isArray(allowedModels) && allowedModels.length) existing.allowedModels = allowedModels;
         if (rpmLimit > 0) existing.rpmLimit = Number(rpmLimit);
         if (defaultReasoningEffort !== null) existing.defaultReasoningEffort = defaultReasoningEffort;
@@ -141,17 +171,24 @@ export function createVirtualKeyProxy({ dataDir, home, upstreamBaseUrl } = {}) {
       return existing;
     }
     const key = 'sk-wl-' + name.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '-' + randomBytes(18).toString('hex');
+    const effDaily = Number(dailyBudgetUsd || 0);
+    const effSoft = Number(softBudgetUsd || 0) || (effDaily > 0 ? Math.round(effDaily * 0.75 * 100) / 100 : 0);
     const entry = {
       id: 'vk-' + randomBytes(4).toString('hex'),
       name,
       key,
       maxBudgetUsd: Number(maxBudgetUsd || 0),
-      dailyBudgetUsd: Number(dailyBudgetUsd || 0),
+      dailyBudgetUsd: effDaily,
+      softBudgetUsd: effSoft,
       utcDay: todayUtc(),
       spentTodayUsd: 0,
       requestsToday: 0,
+      cachedSavingsTodayUsd: 0,
       spentUsd: 0,
       requests: 0,
+      byModel: {},
+      byWorker: {},
+      dailyHistory: [],
       allowedModels: Array.isArray(allowedModels) && allowedModels.length ? allowedModels : ['deepseek-v4.1-flash-1017'],
       rpmLimit: Number(rpmLimit) || 60,
       defaultReasoningEffort: defaultReasoningEffort || null,
@@ -163,6 +200,29 @@ export function createVirtualKeyProxy({ dataDir, home, upstreamBaseUrl } = {}) {
     dirty = true;
     flushNow();
     return entry;
+  }
+
+  function updateKey(idOrName, patch = {}) {
+    syncFromDiskIfChanged();
+    const entry = (memState.keys || []).find((k) => k.id === idOrName || k.name === idOrName);
+    if (!entry) return { ok: false, error: `Virtual key not found: ${idOrName}` };
+    if (patch.dailyBudgetUsd !== undefined) {
+      const v = Math.max(0, Number(patch.dailyBudgetUsd) || 0);
+      entry.dailyBudgetUsd = v;
+      if (patch.softBudgetUsd === undefined && (Number(entry.softBudgetUsd || 0) > v || !entry.softBudgetUsd)) {
+        entry.softBudgetUsd = v > 0 ? Math.round(v * 0.75 * 100) / 100 : 0;
+      }
+    }
+    if (patch.softBudgetUsd !== undefined) entry.softBudgetUsd = Math.max(0, Number(patch.softBudgetUsd) || 0);
+    if (patch.maxBudgetUsd !== undefined) entry.maxBudgetUsd = Math.max(0, Number(patch.maxBudgetUsd) || 0);
+    if (patch.rpmLimit !== undefined) entry.rpmLimit = Math.max(1, Math.min(2000, Math.round(Number(patch.rpmLimit) || 60)));
+    if (patch.revoked !== undefined) entry.revoked = Boolean(patch.revoked);
+    if (Array.isArray(patch.allowedModels) && patch.allowedModels.length) {
+      entry.allowedModels = patch.allowedModels.map((m) => String(m || '').trim()).filter(Boolean);
+    }
+    dirty = true;
+    flushNow();
+    return { ok: true, key: formatSafeKey(entry) };
   }
 
   function resolveUpstreamBase() {
@@ -186,7 +246,7 @@ export function createVirtualKeyProxy({ dataDir, home, upstreamBaseUrl } = {}) {
     return cachedToken;
   }
 
-  function recordSpend(keyId, costUsd, usage = null) {
+  function recordSpend(keyId, costUsd, usage = null, meta = {}) {
     const k = (memState.keys || []).find((x) => x.id === keyId);
     if (!k) return;
     rollDailyIfNeeded(k);
@@ -195,14 +255,67 @@ export function createVirtualKeyProxy({ dataDir, home, upstreamBaseUrl } = {}) {
     k.spentTodayUsd = Math.round((Number(k.spentTodayUsd || 0) + add) * 1_000_000) / 1_000_000;
     k.requests = Number(k.requests || 0) + 1;
     k.requestsToday = Number(k.requestsToday || 0) + 1;
+
+    const modelName = String(meta.model || 'unknown').trim().slice(0, 80);
+    const workerName = String(meta.worker || '').trim().slice(0, 64);
+
+    let inTok = 0;
+    let cachedTok = 0;
+    let outTok = 0;
     if (usage) {
-      const inTok = Number(usage.input_tokens ?? usage.prompt_tokens ?? 0);
-      const cachedTok = Number(usage.input_tokens_details?.cached_tokens ?? usage.prompt_tokens_details?.cached_tokens ?? 0);
-      const outTok = Number(usage.output_tokens ?? usage.completion_tokens ?? 0);
+      inTok = Number(usage.input_tokens ?? usage.prompt_tokens ?? 0);
+      cachedTok = Number(usage.input_tokens_details?.cached_tokens ?? usage.prompt_tokens_details?.cached_tokens ?? 0);
+      outTok = Number(usage.output_tokens ?? usage.completion_tokens ?? 0);
       k.totalInTokens = Number(k.totalInTokens || 0) + inTok;
       k.totalCachedTokens = Number(k.totalCachedTokens || 0) + cachedTok;
       k.totalOutTokens = Number(k.totalOutTokens || 0) + outTok;
+      k.inTokensToday = Number(k.inTokensToday || 0) + inTok;
+      k.cachedTokensToday = Number(k.cachedTokensToday || 0) + cachedTok;
+      k.outTokensToday = Number(k.outTokensToday || 0) + outTok;
+      if (cachedTok > 0) {
+        const rate = VKEY_RATES[modelName] || { inPerM: 2.5, cachedInPerM: 0.25 };
+        const saved = (cachedTok / 1_000_000) * Math.max(0, (rate.inPerM || 0) - (rate.cachedInPerM ?? (rate.inPerM || 0) * 0.1));
+        k.cachedSavingsTodayUsd = Math.round((Number(k.cachedSavingsTodayUsd || 0) + saved) * 1_000_000) / 1_000_000;
+      }
     }
+
+    k.byModel = k.byModel && typeof k.byModel === 'object' ? k.byModel : {};
+    const m = k.byModel[modelName] || (k.byModel[modelName] = { usdToday: 0, usdTotal: 0, requestsToday: 0, requestsTotal: 0, inTokensToday: 0, cachedTokensToday: 0, outTokensToday: 0 });
+    m.usdToday = Math.round((Number(m.usdToday || 0) + add) * 1_000_000) / 1_000_000;
+    m.usdTotal = Math.round((Number(m.usdTotal || 0) + add) * 1_000_000) / 1_000_000;
+    m.requestsToday = Number(m.requestsToday || 0) + 1;
+    m.requestsTotal = Number(m.requestsTotal || 0) + 1;
+    m.inTokensToday = Number(m.inTokensToday || 0) + inTok;
+    m.cachedTokensToday = Number(m.cachedTokensToday || 0) + cachedTok;
+    m.outTokensToday = Number(m.outTokensToday || 0) + outTok;
+
+    if (workerName) {
+      k.byWorker = k.byWorker && typeof k.byWorker === 'object' ? k.byWorker : {};
+      const w = k.byWorker[workerName] || (k.byWorker[workerName] = { usdToday: 0, usdTotal: 0, requestsToday: 0, requestsTotal: 0 });
+      w.usdToday = Math.round((Number(w.usdToday || 0) + add) * 1_000_000) / 1_000_000;
+      w.usdTotal = Math.round((Number(w.usdTotal || 0) + add) * 1_000_000) / 1_000_000;
+      w.requestsToday = Number(w.requestsToday || 0) + 1;
+      w.requestsTotal = Number(w.requestsTotal || 0) + 1;
+    }
+
+    const dailyCap = Number(k.dailyBudgetUsd || 0);
+    const softCap = Number(k.softBudgetUsd || 0) || (dailyCap > 0 ? Math.round(dailyCap * 0.75 * 100) / 100 : 0);
+    if (softCap > 0 && k.spentTodayUsd >= softCap && k.softAlertSentDay !== k.utcDay) {
+      k.softAlertSentDay = k.utcDay;
+      if (typeof onSoftCapAlert === 'function') {
+        try {
+          onSoftCapAlert({
+            keyId: k.id,
+            keyName: k.name,
+            spentTodayUsd: k.spentTodayUsd,
+            softBudgetUsd: softCap,
+            dailyBudgetUsd: dailyCap,
+            utcDay: k.utcDay,
+          });
+        } catch {}
+      }
+    }
+
     k.lastUsedAt = new Date().toISOString();
     scheduleFlush();
   }
@@ -307,15 +420,16 @@ export function createVirtualKeyProxy({ dataDir, home, upstreamBaseUrl } = {}) {
         if (val) respHeaders[h] = val;
       }
 
+      const workerTag = String(req.headers['x-wrkl-worker'] || req.headers['x-worker-id'] || '').trim().slice(0, 64);
       if (!isStream || !upstream.ok) {
         const text = await upstream.text();
         if (upstream.ok) {
           try {
             const parsed = JSON.parse(text);
             const usage = extractUsageFromEvent(parsed);
-            if (usage) recordSpend(entry.id, calcCostUsd(reqModel, usage), usage);
-            else recordSpend(entry.id, 0.0005);
-          } catch { recordSpend(entry.id, 0.0005); }
+            if (usage) recordSpend(entry.id, calcCostUsd(reqModel, usage), usage, { model: reqModel, worker: workerTag });
+            else recordSpend(entry.id, 0.0005, null, { model: reqModel, worker: workerTag });
+          } catch { recordSpend(entry.id, 0.0005, null, { model: reqModel, worker: workerTag }); }
         }
         res.writeHead(upstream.status, respHeaders);
         res.end(text);
@@ -350,7 +464,7 @@ export function createVirtualKeyProxy({ dataDir, home, upstreamBaseUrl } = {}) {
               const obj = JSON.parse(line.slice(6));
               const usage = extractUsageFromEvent(obj);
               if (usage) {
-                recordSpend(entry.id, calcCostUsd(reqModel, usage), usage);
+                recordSpend(entry.id, calcCostUsd(reqModel, usage), usage, { model: reqModel, worker: workerTag });
                 usageCaptured = true;
               }
             } catch { /* partial/non-JSON SSE line */ }
@@ -360,11 +474,11 @@ export function createVirtualKeyProxy({ dataDir, home, upstreamBaseUrl } = {}) {
         if (!usageCaptured && lineBuf.trim().startsWith('data: {') && lineBuf.includes('"usage"')) {
           try {
             const usage = extractUsageFromEvent(JSON.parse(lineBuf.trim().slice(6)));
-            if (usage) { recordSpend(entry.id, calcCostUsd(reqModel, usage), usage); usageCaptured = true; }
+            if (usage) { recordSpend(entry.id, calcCostUsd(reqModel, usage), usage, { model: reqModel, worker: workerTag }); usageCaptured = true; }
           } catch {}
         }
       }
-      if (!usageCaptured && upstream.ok) recordSpend(entry.id, 0.0005);
+      if (!usageCaptured && upstream.ok) recordSpend(entry.id, 0.0005, null, { model: reqModel, worker: workerTag });
       res.end();
       return true;
     } catch (err) {
@@ -438,37 +552,127 @@ export function createVirtualKeyProxy({ dataDir, home, upstreamBaseUrl } = {}) {
     return false;
   }
 
+  function formatSafeKey(k) {
+    rollDailyIfNeeded(k);
+    const dailyCap = Number(k.dailyBudgetUsd || 0);
+    const softCap = Number(k.softBudgetUsd || 0) || (dailyCap > 0 ? Math.round(dailyCap * 0.75 * 100) / 100 : 0);
+    const lifeCap = Number(k.maxBudgetUsd || 0);
+    const spentToday = Number(k.spentTodayUsd || 0);
+    const softExceeded = softCap > 0 && spentToday >= softCap;
+    const hardExceeded = dailyCap > 0 && spentToday >= dailyCap;
+    return {
+      id: k.id,
+      name: k.name,
+      keyPrefix: String(k.key || '').slice(0, 18) + '…',
+      dailyBudgetUsd: dailyCap,
+      softBudgetUsd: softCap,
+      spentTodayUsd: spentToday,
+      remainingTodayUsd: dailyCap > 0 ? Math.max(0, Math.round((dailyCap - spentToday) * 10000) / 10000) : null,
+      softExceeded,
+      hardExceeded,
+      utcDay: k.utcDay || todayUtc(),
+      requestsToday: Number(k.requestsToday || 0),
+      cachedSavingsTodayUsd: Number(k.cachedSavingsTodayUsd || 0),
+      inTokensToday: Number(k.inTokensToday || 0),
+      cachedTokensToday: Number(k.cachedTokensToday || 0),
+      outTokensToday: Number(k.outTokensToday || 0),
+      totalInTokens: Number(k.totalInTokens || 0),
+      totalCachedTokens: Number(k.totalCachedTokens || 0),
+      totalOutTokens: Number(k.totalOutTokens || 0),
+      maxBudgetUsd: lifeCap,
+      spentUsd: Number(k.spentUsd || 0),
+      remainingUsd: lifeCap > 0 ? Math.max(0, Math.round((lifeCap - Number(k.spentUsd || 0)) * 10000) / 10000) : null,
+      requests: Number(k.requests || 0),
+      allowedModels: k.allowedModels,
+      rpmLimit: k.rpmLimit,
+      revoked: Boolean(k.revoked),
+      lastUsedAt: k.lastUsedAt || null,
+      byModel: k.byModel || {},
+      byWorker: k.byWorker || {},
+      dailyHistory: Array.isArray(k.dailyHistory) ? k.dailyHistory.slice(0, 7) : [],
+    };
+  }
+
   function listSafe() {
     syncFromDiskIfChanged();
-    return (memState.keys || []).map((k) => {
-      rollDailyIfNeeded(k);
-      const dailyCap = Number(k.dailyBudgetUsd || 0);
-      const lifeCap = Number(k.maxBudgetUsd || 0);
-      return {
-        id: k.id,
-        name: k.name,
-        keyPrefix: String(k.key || '').slice(0, 18) + '…',
-        dailyBudgetUsd: dailyCap,
-        spentTodayUsd: Number(k.spentTodayUsd || 0),
-        remainingTodayUsd: dailyCap > 0 ? Math.max(0, Math.round((dailyCap - Number(k.spentTodayUsd || 0)) * 10000) / 10000) : null,
-        utcDay: k.utcDay || todayUtc(),
-        requestsToday: Number(k.requestsToday || 0),
-        maxBudgetUsd: lifeCap,
-        spentUsd: Number(k.spentUsd || 0),
-        remainingUsd: lifeCap > 0 ? Math.max(0, Math.round((lifeCap - Number(k.spentUsd || 0)) * 10000) / 10000) : null,
-        requests: Number(k.requests || 0),
-        allowedModels: k.allowedModels,
-        rpmLimit: k.rpmLimit,
-        revoked: Boolean(k.revoked),
-        lastUsedAt: k.lastUsedAt || null,
-      };
-    });
+    return (memState.keys || []).map(formatSafeKey);
+  }
+
+  function getTelemetrySummary() {
+    const keys = listSafe();
+    const byModel = {};
+    const byWorker = {};
+    let spentTodayUsd = 0;
+    let spentTotalUsd = 0;
+    let requestsToday = 0;
+    let cachedSavingsTodayUsd = 0;
+    let inTokensToday = 0;
+    let cachedTokensToday = 0;
+    let outTokensToday = 0;
+    const softCapAlerts = [];
+
+    for (const k of keys) {
+      spentTodayUsd += k.spentTodayUsd;
+      spentTotalUsd += k.spentUsd;
+      requestsToday += k.requestsToday;
+      cachedSavingsTodayUsd += k.cachedSavingsTodayUsd;
+      inTokensToday += k.inTokensToday;
+      cachedTokensToday += k.cachedTokensToday;
+      outTokensToday += k.outTokensToday;
+      if (!k.revoked && (k.softExceeded || k.hardExceeded)) {
+        softCapAlerts.push({
+          keyId: k.id,
+          name: k.name,
+          level: k.hardExceeded ? 'hard' : 'soft',
+          spentTodayUsd: k.spentTodayUsd,
+          softBudgetUsd: k.softBudgetUsd,
+          dailyBudgetUsd: k.dailyBudgetUsd,
+        });
+      }
+      for (const [mName, mVal] of Object.entries(k.byModel || {})) {
+        const agg = byModel[mName] || (byModel[mName] = { model: mName, usdToday: 0, usdTotal: 0, requestsToday: 0, requestsTotal: 0, inTokensToday: 0, cachedTokensToday: 0, outTokensToday: 0 });
+        agg.usdToday += Number(mVal.usdToday || 0);
+        agg.usdTotal += Number(mVal.usdTotal || 0);
+        agg.requestsToday += Number(mVal.requestsToday || 0);
+        agg.requestsTotal += Number(mVal.requestsTotal || 0);
+        agg.inTokensToday += Number(mVal.inTokensToday || 0);
+        agg.cachedTokensToday += Number(mVal.cachedTokensToday || 0);
+        agg.outTokensToday += Number(mVal.outTokensToday || 0);
+      }
+      for (const [wName, wVal] of Object.entries(k.byWorker || {})) {
+        const agg = byWorker[wName] || (byWorker[wName] = { worker: wName, usdToday: 0, usdTotal: 0, requestsToday: 0, requestsTotal: 0 });
+        agg.usdToday += Number(wVal.usdToday || 0);
+        agg.usdTotal += Number(wVal.usdTotal || 0);
+        agg.requestsToday += Number(wVal.requestsToday || 0);
+        agg.requestsTotal += Number(wVal.requestsTotal || 0);
+      }
+    }
+    return {
+      ok: true,
+      utcDay: todayUtc(),
+      inFlightStreams,
+      totals: {
+        spentTodayUsd: Math.round(spentTodayUsd * 10000) / 10000,
+        spentTotalUsd: Math.round(spentTotalUsd * 10000) / 10000,
+        requestsToday,
+        cachedSavingsTodayUsd: Math.round(cachedSavingsTodayUsd * 10000) / 10000,
+        inTokensToday,
+        cachedTokensToday,
+        outTokensToday,
+      },
+      softCapAlerts,
+      keys,
+      byModel: Object.values(byModel).sort((a, b) => (b.usdToday - a.usdToday) || (b.usdTotal - a.usdTotal)),
+      byWorker: Object.values(byWorker).sort((a, b) => (b.usdToday - a.usdToday) || (b.usdTotal - a.usdTotal)),
+    };
   }
 
   return {
     ensureKey,
+    updateKey,
     handleRequest,
     listSafe,
+    getTelemetrySummary,
     flushNow,
     getInFlightCount: () => inFlightStreams,
   };

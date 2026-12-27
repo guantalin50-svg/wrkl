@@ -22,6 +22,7 @@
   const GROUP_FOR_VIEW = {
     home: 'home',
     todos: 'todos',
+    terminal: 'terminal',
     live: 'live',
     departments: 'departments',
     captures: 'captures',
@@ -36,6 +37,7 @@
   const VIEW_LABELS = {
     home: 'Overview',
     todos: 'To-Dos & Notes',
+    terminal: 'CXO Terminal',
     live: 'Builder Advisories',
     departments: 'Specs & Artboards',
     captures: 'Visual Captures',
@@ -331,17 +333,34 @@
     try { history.replaceState(null, '', `#${target}${keepQuery}`); } catch {}
     if (target === 'home') renderHomeView();
     if (target === 'todos' && typeof window.renderTodosView === 'function') window.renderTodosView();
+    if (target === 'terminal' && typeof window.renderTerminalView === 'function') window.renderTerminalView();
     if (target === 'org' && typeof window.renderOrgMapView === 'function') window.renderOrgMapView();
     if (target === 'departments' && typeof window.renderDepartmentsView === 'function') window.renderDepartmentsView();
     if (target === 'captures' && typeof window.renderCapturesView === 'function') window.renderCapturesView();
-    if (target === 'briefing' && typeof window.__refreshBrief === 'function') window.__refreshBrief();
-    if (target === 'inbox' && typeof window.__refreshInbox === 'function') window.__refreshInbox(true);
-    if ((target === 'stories' || target === 'health') && typeof window.__refreshStudioWorkers === 'function') window.__refreshStudioWorkers();
+    if (target === 'briefing') {
+      if (typeof window.renderRunnersV5 === 'function') window.renderRunnersV5('runners');
+      else if (typeof window.__refreshBrief === 'function') window.__refreshBrief();
+    }
+    if (target === 'inbox') {
+      if (typeof window.renderRunnersV5 === 'function') { switchView('briefing'); window.renderRunnersV5('messages'); return; }
+      if (typeof window.__refreshInbox === 'function') window.__refreshInbox(true);
+    }
+    if (target === 'stories') {
+      if (typeof window.renderRunnersV5 === 'function') { switchView('briefing'); window.renderRunnersV5('queue'); return; }
+      if (typeof window.__refreshStudioWorkers === 'function') window.__refreshStudioWorkers();
+    }
+    if (target === 'health') {
+      if (typeof window.renderSystemV5 === 'function') window.renderSystemV5();
+      else if (typeof window.__refreshStudioWorkers === 'function') window.__refreshStudioWorkers();
+    }
     if (target === 'live') {
       if (typeof window.renderConsultancyHub === 'function') window.renderConsultancyHub('cases');
       else if (typeof window.renderLiveRoom === 'function') window.renderLiveRoom();
     }
-    if (target === 'brain') renderBrainView();
+    if (target === 'brain') {
+      if (typeof window.renderKnowledgeV5 === 'function') window.renderKnowledgeV5();
+      else renderBrainView();
+    }
   }
 
   function statusTone(st) {
@@ -388,13 +407,15 @@
     const id = activeSec?.id || 'view-home';
     if (id === 'view-home') renderHomeView();
     else if (id === 'view-todos') window.renderTodosView?.();
+    else if (id === 'view-terminal') window.renderTerminalView?.();
     else if (id === 'view-live') window.renderConsultancyHub?.();
     else if (id === 'view-departments') window.renderDepartmentsView?.();
     else if (id === 'view-captures') window.renderCapturesView?.();
-    else if (id === 'view-briefing') window.__refreshBrief?.();
-    else if (id === 'view-stories' || id === 'view-health') window.__refreshStudioWorkers?.();
+    else if (id === 'view-briefing') window.renderRunnersV5 ? window.renderRunnersV5() : window.__refreshBrief?.();
+    else if (id === 'view-health') window.renderSystemV5 ? window.renderSystemV5() : window.__refreshStudioWorkers?.();
+    else if (id === 'view-stories') window.__refreshStudioWorkers?.();
     else if (id === 'view-inbox') window.__refreshInbox?.(true);
-    else if (id === 'view-brain') renderBrainView();
+    else if (id === 'view-brain') window.renderKnowledgeV5 ? window.renderKnowledgeV5() : renderBrainView();
     else if (id === 'view-org') window.renderOrgMapView?.();
   }
 
@@ -568,6 +589,7 @@
       </div>
 
       <div id="home-summons-slot"></div>
+      <div id="home-softcap-slot"></div>
       <div id="home-pulses-slot"></div>
 
       <div class="v4-hybrid-grid">
@@ -657,7 +679,8 @@
     document.getElementById('door-open-knowledge').onclick = () => switchView('brain');
     document.getElementById('home-open-caps-btn').onclick = () => switchView('captures');
 
-    // 0. Project Health Pulses Strip (On Track / At Risk / Off Track) + Live To-Do badge
+    // 0. Soft-Limit Budget Banner + Project Health Pulses Strip + Live To-Do badge
+    window.renderSoftLimitBanner?.('home-softcap-slot');
     window.renderProjectPulsesStrip?.('home-pulses-slot', selPid);
 
     // 1. Advisories (always includes GLOBAL + project scoped!)
@@ -947,6 +970,7 @@
     const quickItems = [
       { label: 'Overview', sub: 'Workspace status, project health pulses, reports & product specs', run: () => switchView('home') },
       { label: 'To-Dos & Notes', sub: 'Inbox triage, Now (AI-injected), Later parking lot & private notes (g t)', run: () => switchView('todos') },
+      { label: 'CXO Terminal', sub: 'Live embedded shell attached to wl-cxo tmux + tablet chat composer (g x)', run: () => switchView('terminal') },
       { label: '+ Quick Capture To-Do / Note', sub: 'Add a short-lived, long-lived, or private item (shortcut: C)', run: () => window.openQuickTodoModal?.() },
       { label: 'Reports & Audits', sub: 'Deep research, codebase audits, PDFs & slide decks', run: () => window.openConsultancyCases?.() },
       { label: 'Model Routing Matrix', sub: 'Inspect or configure model assignments per analysis stage', run: () => window.openConsultancyModels?.() },
@@ -1427,6 +1451,7 @@
 
     rail.querySelectorAll('.v2-nav-btn').forEach((btn) => { btn.onclick = () => switchView(btn.dataset.view); });
     document.querySelectorAll('.mobile-nav .m-tab').forEach((btn) => { btn.onclick = () => switchView(btn.dataset.view); });
+    document.getElementById('v5-cap-term-btn')?.addEventListener('click', () => switchView('terminal'));
 
     // 3. Global Keyboard Shortcuts & Vim/Linear Chords (g o / g a / g p / g c / g e / g k / g s / ` / ? / Alt+G / ⌘K)
     let chordPrefix = '';
@@ -1466,7 +1491,7 @@
       if (chordPrefix === 'g') {
         clearTimeout(chordTimer);
         chordPrefix = '';
-        const map = { o: 'home', t: 'todos', a: 'live', p: 'departments', c: 'captures', e: 'briefing', k: 'brain', s: 'health' };
+        const map = { o: 'home', t: 'todos', x: 'terminal', a: 'live', p: 'departments', c: 'captures', e: 'briefing', k: 'brain', s: 'health' };
         if (map[k]) { e.preventDefault(); switchView(map[k]); }
         return;
       }

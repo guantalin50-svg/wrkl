@@ -37,6 +37,38 @@ const server = http.createServer(async (req, res) => {
       res.end(JSON.stringify({ ok: true, keys: proxy.listSafe() }));
       return;
     }
+    if (req.method === 'GET' && pathname === '/api/virtual-keys/telemetry') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(proxy.getTelemetrySummary()));
+      return;
+    }
+    if (req.method === 'POST' && pathname === '/api/virtual-keys') {
+      const body = JSON.parse(await readRawBody(req, 65536) || '{}');
+      if (!body.name) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'name is required' }));
+        return;
+      }
+      const created = proxy.ensureKey({
+        name: String(body.name).trim(),
+        dailyBudgetUsd: Number(body.dailyBudgetUsd || 0),
+        softBudgetUsd: Number(body.softBudgetUsd || 0),
+        maxBudgetUsd: Number(body.maxBudgetUsd || 0),
+        allowedModels: Array.isArray(body.allowedModels) && body.allowedModels.length ? body.allowedModels : ['gpt-6.2-sol', 'gpt-6.3-astra'],
+        rpmLimit: Number(body.rpmLimit || 60),
+      });
+      res.writeHead(201, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, id: created.id, name: created.name, key: created.key, dailyBudgetUsd: created.dailyBudgetUsd, softBudgetUsd: created.softBudgetUsd }));
+      return;
+    }
+    const vkPatch = pathname.match(/^\/api\/virtual-keys\/([A-Za-z0-9._-]+)$/);
+    if (req.method === 'PATCH' && vkPatch) {
+      const body = JSON.parse(await readRawBody(req, 65536) || '{}');
+      const out = proxy.updateKey(decodeURIComponent(vkPatch[1]), body);
+      res.writeHead(out.ok ? 200 : 404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(out));
+      return;
+    }
     const handled = await proxy.handleRequest(req, res, pathname, readRawBody);
     if (!handled && !res.headersSent) {
       res.writeHead(404, { 'Content-Type': 'application/json' });

@@ -1587,3 +1587,59 @@ test('15. Linear-grade To-Dos, Triage, Notes, Anti-Rot Privacy & Project Health 
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('16. Studio v5: Embedded Terminal Sessions, Soft/Hard Budget Telemetry, Live Cap Edits & PoW Gallery', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wrkl-v5-'));
+  const regDir = path.join(tmp, '.wrkl', 'registry');
+  fs.mkdirSync(regDir, { recursive: true });
+  fs.writeFileSync(path.join(regDir, 'product.json'), JSON.stringify({ name: 'test-app', modules: {}, testingPolicy: {}, budgetPolicy: {} }));
+  fs.writeFileSync(path.join(regDir, 'decisions.json'), JSON.stringify({ decisions: [] }));
+  fs.writeFileSync(path.join(regDir, 'pitfalls.json'), JSON.stringify({ pitfalls: [] }));
+  const cfg = validateConfig({
+    ...buildDefaultConfig(tmp),
+    studio: { host: '127.0.0.1', port: 0, dataDir: '.wrkl/data', registryDir: '.wrkl/registry', artifactsDir: '.wrkl/artifacts' },
+  }, tmp);
+  const srv = await startStudioServer({ config: cfg, demoMode: true });
+  try {
+    // 1. Terminal sessions endpoint returns local shell fallback cleanly
+    const sess = await fetch(`${srv.url}/api/terminal/sessions`).then((r) => r.json());
+    assert.equal(sess.ok, true);
+    assert.ok(sess.sessions.some((s) => s.id === '__shell__'));
+
+    // 2. Virtual-key v3: soft limit alert + live PATCH update + model/worker telemetry
+    const { createVirtualKeyProxy } = await import('../src/studio/vkey-proxy.mjs');
+    let softAlertFired = null;
+    const vkDir = path.join(tmp, 'vk-v5');
+    const proxy = createVirtualKeyProxy({
+      dataDir: vkDir,
+      upstreamBaseUrl: 'http://127.0.0.1:1/v1',
+      onSoftCapAlert: (a) => { softAlertFired = a; },
+    });
+    const k = proxy.ensureKey({ name: 'v5-harness', dailyBudgetUsd: 100, softBudgetUsd: 70, allowedModels: ['gpt-6.2-sol', 'gpt-6.3-astra'] });
+    assert.equal(k.softBudgetUsd, 70);
+
+    const upd = proxy.updateKey(k.id, { dailyBudgetUsd: 120, softBudgetUsd: 80, rpmLimit: 90 });
+    assert.equal(upd.ok, true);
+    assert.equal(upd.key.dailyBudgetUsd, 120);
+    assert.equal(upd.key.softBudgetUsd, 80);
+
+    // 3. System telemetry endpoint returns host RAM/CPU + proxy summary
+    const tel = await fetch(`${srv.url}/api/system/telemetry`).then((r) => r.json());
+    assert.equal(tel.ok, true);
+    assert.ok(tel.host.totalMemGb > 0);
+    assert.ok(Array.isArray(tel.proxy.keys));
+
+    // 4. Visual PoW Gallery endpoint works cleanly
+    const pow = await fetch(`${srv.url}/api/pow-gallery`).then((r) => r.json());
+    assert.equal(pow.ok, true);
+    assert.ok(Array.isArray(pow.items));
+
+    // 5. Static vendor xterm bundle served cleanly
+    const xtermRes = await fetch(`${srv.url}/vendor/xterm/xterm.min.js`);
+    assert.equal(xtermRes.status, 200);
+    assert.equal(softAlertFired, null);
+  } finally {
+    await srv.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

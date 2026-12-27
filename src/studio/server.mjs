@@ -14,6 +14,7 @@ import { createVirtualKeyProxy } from './vkey-proxy.mjs';
 import { createCommentaryEngine } from './commentary.mjs';
 import { createCtoNotifier } from './cto-notifier.mjs';
 import { createDepartmentRoutes } from '../departments/http-routes.mjs';
+import { attachTerminalWebSocket } from '../departments/terminal-bridge.mjs';
 
 const PUBLIC_DIR = resolve(fileURLToPath(new URL('./public', import.meta.url)));
 
@@ -322,7 +323,7 @@ export function startStudioServer({ config, demoMode = false } = {}) {
         const lkHttps = lkOrigin.startsWith('wss://') ? lkOrigin.replace('wss://', 'https://') : '';
         res.writeHead(200, {
           'Content-Type': MIME[ext] || 'application/octet-stream',
-          'Content-Security-Policy': `default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src 'self'; connect-src 'self' https://api.openai.com https://generativelanguage.googleapis.com ${lkOrigin} ${lkHttps}`.trim(),
+          'Content-Security-Policy': `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob:; frame-src 'self'; connect-src 'self' ws: wss: https://api.openai.com https://generativelanguage.googleapis.com ${lkOrigin} ${lkHttps}`.trim(),
         });
         res.end(readFileSync(safePath));
         return;
@@ -333,6 +334,8 @@ export function startStudioServer({ config, demoMode = false } = {}) {
       return sendJson(res, 500, { error: err.message || 'Internal server error' });
     }
   });
+
+  attachTerminalWebSocket(server, { defaultCwd: config.repoDir || process.cwd() });
 
   return new Promise((resolveStart) => {
     server.listen(config.port, config.host, () => {
