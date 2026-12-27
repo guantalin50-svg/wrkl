@@ -1938,6 +1938,10 @@ html[data-theme="dark"] .td-pill.is-pilot { background: rgba(236, 72, 153, 0.16)
 .v5-bar-fill.is-sol { background: var(--v2-good); }
 
 /* Knowledge v5 Folder Tree Finder */
+header.v4-topbar { flex-wrap: nowrap !important; gap: 10px !important; }
+.v4-topbar .v2-topbar-crumb { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.v4-topbar .v4-capsule { flex-shrink: 0; gap: 7px; padding: 4px 9px; white-space: nowrap; }
+.v4-topbar .top-actions { flex-shrink: 0; flex-wrap: nowrap; }
 .v5-finder-grid {
   display: grid; grid-template-columns: 220px minmax(260px, 0.9fr) minmax(340px, 1.25fr);
   gap: 12px; align-items: start;

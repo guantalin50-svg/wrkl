@@ -268,7 +268,7 @@
 
   function ensureSectionBar(viewId) {
     const sec = document.getElementById(`view-${viewId}`);
-    if (!sec || viewId === 'home' || viewId === 'live' || viewId === 'health') return;
+    if (!sec || ['home', 'live', 'health', 'todos', 'terminal', 'briefing', 'brain'].includes(viewId)) return;
     if (sec.querySelector('.v2-auto-bar')) return;
 
     const bar = document.createElement('div');

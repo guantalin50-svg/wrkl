@@ -41,16 +41,25 @@
       markdown: `# ${d.title || d.id}\n\n**ID:** \`${d.id}\` · **Date:** ${d.date || ''}\n\n${d.rule || d.summary || d.decision || ''}\n\n${d.why ? `## Rationale\n\n${d.why}` : ''}`,
     }));
 
-    const orgFiles = (org.files || org.documents || []);
-    const contracts = orgFiles
-      .filter((f) => /BIBLE|DESIGN|AGENTS|MASTER_PLAN|NOW\.md|CONTRACT/i.test(f.path || f.name || ''))
-      .map((f) => ({
-        id: `org:${f.ref || f.path}`,
-        ref: f.ref || f.path,
-        title: f.name || String(f.path || '').split('/').pop(),
-        sub: f.path || f.ref,
-        badge: 'Contract',
-      }));
+    const orgFolders = Array.isArray(org.folders) ? org.folders : [];
+    const mapOrgItem = (f, defaultBadge) => ({
+      id: `org:${f.ref || f.id}`,
+      ref: f.ref,
+      title: f.title || f.name || f.id,
+      sub: f.subtitle || f.ref || '',
+      badge: f.kind ? String(f.kind).replace(/_/g, ' ') : defaultBadge,
+      previewUrl: f.htmlPreviewUrl || null,
+      docUrl: f.ref && String(f.ref).startsWith('artifact:') ? `/api/artifacts/${encodeURIComponent(String(f.ref).slice(9))}/doc` : null,
+    });
+    const biblesFolder = orgFolders.find((f) => f.id === 'bibles');
+    const skillsFolder = orgFolders.find((f) => f.id === 'skills');
+    const contracts = (biblesFolder?.files || biblesFolder?.items || []).map((f) => mapOrgItem(f, 'Contract'));
+    const skillsAndDocs = [
+      ...(skillsFolder?.files || skillsFolder?.items || []).map((f) => mapOrgItem(f, 'Skill')),
+      ...orgFolders
+        .filter((fl) => !['bibles', 'skills', 'product-artifacts', 'design-artifacts', 'engineering-memory'].includes(fl.id))
+        .flatMap((fl) => (fl.files || fl.items || []).map((f) => mapOrgItem(f, fl.label || 'Doc'))),
+    ];
 
     const specs = (arts.artifacts || []).map((a) => ({
       id: `art:${a.id}`,
@@ -80,17 +89,6 @@
       markdown: `# ${p.symptom || p.id || 'Pitfall'}\n\n**Scope:** \`${p.scope || 'global'}\`\n\n**Rule:** ${p.rule || ''}\n\n${p.rootCause ? `## Root Cause\n\n${p.rootCause}` : ''}`,
     }));
 
-    // Group remaining workspace docs by top-level directory
-    const otherDocs = orgFiles
-      .filter((f) => !/BIBLE|DESIGN|AGENTS|MASTER_PLAN|NOW\.md|CONTRACT/i.test(f.path || f.name || ''))
-      .map((f) => ({
-        id: `org:${f.ref || f.path}`,
-        ref: f.ref || f.path,
-        title: f.name || String(f.path || '').split('/').pop(),
-        sub: f.path || f.ref,
-        badge: 'Doc',
-      }));
-
     const brainNodes = (brain.nodes || [])
       .filter((n) => n.status !== 'superseded')
       .slice(0, 60)
@@ -108,7 +106,7 @@
       { id: 'specs', name: 'Specs & Artboards', icon: '❖', items: specs },
       { id: 'advisories', name: 'Builder Advisories', icon: '▤', items: advisories },
       { id: 'pitfalls', name: 'Anti-Pitfalls', icon: '⚠', items: pitfalls },
-      { id: 'docs', name: 'Workspace Docs & Skills', icon: '📁', items: otherDocs },
+      { id: 'docs', name: 'Skills & Release Docs', icon: '📁', items: skillsAndDocs },
     ];
 
     const curFolder = state.folders.find((f) => f.id === state.activeFolderId) || state.folders[0];
