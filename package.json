@@ -1,7 +1,7 @@
 {
   "name": "@useworkloom/wrkl",
   "version": "1.0.0",
-  "description": "The Anti-Slop Monorepo Software Factory — deterministic MCP control plane, merge train (Refinery), diff integrity audit, 3-layer memory, and Visual Polish Critic for multi-agent engineering.",
+  "description": "The Open-Source Multi-Agent Software Factory — deterministic MCP control plane, merge queue, watchdog, Linear-grade Studio, and browser QA for coding agents.",
   "type": "module",
   "license": "MIT",
   "homepage": "https://useworkloom.com",

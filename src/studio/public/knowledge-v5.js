@@ -104,7 +104,7 @@
       { id: 'decisions', name: 'Active Decisions', icon: '⚖', items: decisions.length ? decisions : brainNodes },
       { id: 'contracts', name: 'Contracts & Bible', icon: '📘', items: contracts },
       { id: 'specs', name: 'Specs & Artboards', icon: '❖', items: specs },
-      { id: 'advisories', name: 'Builder Advisories', icon: '▤', items: advisories },
+      { id: 'advisories', name: 'Deep Audits', icon: '▤', items: advisories },
       { id: 'pitfalls', name: 'Anti-Pitfalls', icon: '⚠', items: pitfalls },
       { id: 'docs', name: 'Skills & Release Docs', icon: '📁', items: skillsAndDocs },
     ];

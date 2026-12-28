@@ -164,10 +164,70 @@ export function startStudioServer({ config, demoMode = false } = {}) {
         return sendJson(res, 200, workerSupervisor.snapshot());
       }
 
-      const workerAct = pathname.match(/^\/api\/workers\/([a-z0-9-]+)\/(start|stop)$/);
+      const workerLog = pathname.match(/^\/api\/workers\/([a-z0-9._-]+)\/log$/i);
+      if (req.method === 'GET' && workerLog) {
+        const lines = Number(url.searchParams.get('lines') || 220);
+        const out = workerSupervisor.readLog(workerLog[1], lines);
+        return sendJson(res, out.ok ? 200 : 404, out);
+      }
+
+      const workerAct = pathname.match(/^\/api\/workers\/([a-z0-9._-]+)\/(start|stop)$/i);
       if (req.method === 'POST' && workerAct) {
         const snap = workerAct[2] === 'start' ? workerSupervisor.start(workerAct[1]) : workerSupervisor.stop(workerAct[1]);
         return sendJson(res, 200, snap);
+      }
+
+      const taskDetailMatch = pathname.match(/^\/api\/mcp\/tasks\/([^/]+)\/detail$/);
+      if (req.method === 'GET' && taskDetailMatch) {
+        const tid = decodeURIComponent(taskDetailMatch[1]);
+        const st = mcpPlane.load();
+        const task = (st.tasks || []).find((t) => t.id === tid);
+        if (!task) return sendJson(res, 404, { error: `Unknown task: ${tid}` });
+        const story = (st.stories || []).find((s) => s.id === task.storyId) || null;
+        const mail = (st.mail || []).filter((m) => m.taskId === tid).slice(-30);
+        return sendJson(res, 200, {
+          ok: true,
+          task,
+          story,
+          reviews: task.reviews || [],
+          mail,
+          pow: task.pow || null,
+          events: task.history || [],
+        });
+      }
+
+      const taskActionMatch = pathname.match(/^\/api\/mcp\/tasks\/([^/]+)\/(coach|hand-cto)$/);
+      if (req.method === 'POST' && taskActionMatch) {
+        const tid = decodeURIComponent(taskActionMatch[1]);
+        const action = taskActionMatch[2];
+        const body = await readJsonBody(req, 32768);
+        const notes = String(body?.notes || '').trim();
+        const st = mcpPlane.load();
+        const task = (st.tasks || []).find((t) => t.id === tid);
+        if (!task) return sendJson(res, 404, { error: `Unknown task: ${tid}` });
+        const to = action === 'hand-cto' ? (st.fleet?.roles?.ctoAgentId || 'cto') : (task.claimedBy || 'cto');
+        mcpPlane.mutate((fresh) => {
+          const ft = (fresh.tasks || []).find((x) => x.id === tid);
+          if (ft && action === 'hand-cto') {
+            ft.status = 'needs_lead';
+            ft.needsLeadReason = notes || 'Escalated to Lead from Studio';
+          }
+          fresh.mail = fresh.mail || [];
+          fresh.mail.push({
+            id: 'msg-' + randomBytes(4).toString('hex'),
+            projectId: task.projectId || config.project?.id || 'main',
+            threadId: `task-${tid}`,
+            subject: action === 'hand-cto' ? `Escalated ${tid} to Lead` : `Coaching note on ${tid}`,
+            type: action === 'hand-cto' ? 'ESCALATION' : 'COACH_NOTE',
+            from: 'owner',
+            to,
+            taskId: tid,
+            body: notes || (action === 'hand-cto' ? 'Escalated from Studio Agents & Queue.' : 'Please review and continue.'),
+            at: new Date().toISOString(),
+            acked: false,
+          });
+        });
+        return sendJson(res, 200, { ok: true, taskId: tid, action });
       }
 
       if (req.method === 'GET' && pathname === '/api/projects') {

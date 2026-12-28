@@ -286,5 +286,27 @@ export function createWorkerSupervisor({ mcpPlane, config }) {
     }
   }
 
-  return { start, stop, stopAll, syncProjectVps, snapshot };
+  function readLog(id, maxLines = 220) {
+    const w = workers.get(id);
+    if (!w) return { ok: false, id, lines: [], error: `Unknown worker: ${id}` };
+    const limit = Math.max(10, Math.min(2000, Number(maxLines) || 220));
+    if (!existsSync(w.logPath)) {
+      return {
+        ok: true,
+        id: w.id,
+        label: w.label,
+        state: w.state,
+        lines: [`[${w.label}] ${w.lastLine || 'No runs logged yet. Turn on this agent to start claiming tasks.'}`],
+      };
+    }
+    try {
+      const raw = readFileSync(w.logPath, 'utf8');
+      const all = raw.split(/\r?\n/);
+      return { ok: true, id: w.id, label: w.label, state: w.state, lines: all.slice(-limit) };
+    } catch (e) {
+      return { ok: true, id: w.id, label: w.label, state: w.state, lines: [`Log read failed: ${e.message}`] };
+    }
+  }
+
+  return { start, stop, stopAll, syncProjectVps, snapshot, readLog };
 }

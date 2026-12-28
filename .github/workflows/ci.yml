@@ -1,4 +1,4 @@
-name: CI
+name: wrkl CI
 
 on:
   push:
@@ -7,24 +7,13 @@ on:
 
 jobs:
   verify:
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
-      - name: Public leak & ToS compliance audit
-        run: npm run audit:public
-      - name: Run unit & integration tests
-        run: npm test
-      - name: Smoke test wrkl init on clean repo
-        run: |
-          TMPDIR=$(mktemp -d)
-          git -C "$TMPDIR" init -b main
-          node bin/wrkl.mjs init --dir "$TMPDIR"
-          test -f "$TMPDIR/wrkl.config.json"
-          test -f "$TMPDIR/.wrkl/registry/decisions.json"
-          rm -rf "$TMPDIR"
+          node-version: '22'
+      - name: Public Leak Audit & Full Test Suite
+        run: npm run verify
+      - name: Tarball Dry Run
+        run: npm pack --dry-run

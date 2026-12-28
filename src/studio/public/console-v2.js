@@ -631,7 +631,7 @@
             <div class="eyebrow" style="margin-bottom:8px">Navigation Chords</div>
             <div class="mono" style="display:grid;gap:6px">
               <div style="display:flex;justify-content:space-between"><span>Overview</span><kbd class="v2-kbd">g o</kbd></div>
-              <div style="display:flex;justify-content:space-between"><span>Builder Advisories</span><kbd class="v2-kbd">g a</kbd></div>
+              <div style="display:flex;justify-content:space-between"><span>Deep Audits</span><kbd class="v2-kbd">g a</kbd></div>
               <div style="display:flex;justify-content:space-between"><span>Specs &amp; Artboards</span><kbd class="v2-kbd">g p</kbd></div>
               <div style="display:flex;justify-content:space-between"><span>Visual Captures</span><kbd class="v2-kbd">g c</kbd></div>
               <div style="display:flex;justify-content:space-between"><span>Runners &amp; Queue</span><kbd class="v2-kbd">g e</kbd></div>
@@ -671,7 +671,7 @@
         <div class="v2-head-actions">
           <button class="btn-secondary" id="home-open-wb" type="button">Live Stream &amp; REPL <span class="v2-kbd" style="margin-left:5px">\`</span></button>
           <button class="btn-secondary" id="home-cmd-btn" type="button">Quick Search <span class="v2-kbd" style="margin-left:5px">⌘K</span></button>
-          <button class="btn-primary v2-write-only" id="home-primary-case" type="button">+ New Advisory</button>
+          <button class="btn-primary v2-write-only" id="home-primary-case" type="button">+ New Audit</button>
         </div>
       </div>
 
@@ -743,7 +743,7 @@
         <div style="min-width:0">
           <div class="v4-rail-card">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px">
-              <strong style="font-size:13.5px">Builder Advisories</strong>
+              <strong style="font-size:13.5px">Deep Audits</strong>
               <span class="mono muted" style="font-size:11px" id="home-adv-count">Global + Project</span>
             </div>
             <div id="home-reports-list"><div class="muted" style="font-size:12.5px">Loading advisories…</div></div>

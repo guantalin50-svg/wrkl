@@ -1699,6 +1699,43 @@ test('17. wrkl v1.0 OSS Readiness: Polyglot detection, Harness Config, Project-K
     const zipBuf = Buffer.from(await zipRes.arrayBuffer());
     assert.equal(zipBuf.subarray(0, 2).toString('utf8'), 'PK', 'Extension zip must be a valid PK archive');
     assert.ok(zipBuf.includes(Buffer.from('manifest.firefox.json')), 'Extension zip must include Firefox manifest');
+
+    // 7. Agents & Queue worker log + task detail/coach/escalate endpoints return 200 (never 404)
+    const workersSnap = await fetch(`${srv.url}/api/workers`).then((r) => r.json());
+    assert.ok(Array.isArray(workersSnap.workers) && workersSnap.workers.length > 0);
+    const firstWorkerId = workersSnap.workers[0].id;
+    const logRes = await fetch(`${srv.url}/api/workers/${encodeURIComponent(firstWorkerId)}/log?lines=50`);
+    assert.equal(logRes.status, 200);
+    const logData = await logRes.json();
+    assert.equal(logData.ok, true);
+    assert.ok(Array.isArray(logData.lines) && logData.lines.length >= 1);
+
+    const story = srv.mcpPlane.callTool('wl_story_create', {
+      title: 'Test Agents & Queue detail route',
+      tasks: [{ title: 'T1 inspect detail', allowedPaths: ['src/**'] }],
+    });
+    const tid = story.tasks[0].id;
+    const detRes = await fetch(`${srv.url}/api/mcp/tasks/${encodeURIComponent(tid)}/detail`);
+    assert.equal(detRes.status, 200);
+    const detData = await detRes.json();
+    assert.equal(detData.ok, true);
+    assert.equal(detData.task.id, tid);
+
+    const coachRes = await fetch(`${srv.url}/api/mcp/tasks/${encodeURIComponent(tid)}/coach`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ notes: 'Focus on edge cases' }),
+    });
+    assert.equal(coachRes.status, 200);
+    const escRes = await fetch(`${srv.url}/api/mcp/tasks/${encodeURIComponent(tid)}/hand-cto`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ notes: 'Need lead review' }),
+    });
+    assert.equal(escRes.status, 200);
+    const detAfter = await fetch(`${srv.url}/api/mcp/tasks/${encodeURIComponent(tid)}/detail`).then((r) => r.json());
+    assert.equal(detAfter.task.status, 'needs_lead');
+    assert.ok(detAfter.mail.length >= 2);
   } finally {
     await srv.close();
     fs.rmSync(tmp, { recursive: true, force: true });

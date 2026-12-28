@@ -61,7 +61,7 @@ function runGit(cwd, args, timeout = 45_000) {
 }
 
 export function createRefinery({ mcpPlane, home = process.env.HOME || '$HOME', verifyCommand = null, repoDir: customRepoDir = null, worktreeDir: customWorktreeDir = null, branchName: customBranchName = null } = {}) {
-  const repoDir = customRepoDir || join(home, 'workloom-foundry');
+  const repoDir = customRepoDir || process.cwd();
   const worktreeDir = customWorktreeDir || join(home, 'wl-tasks', 'refinery');
   const stateDir = join(home, '.wl', 'studio');
   const stateFile = join(stateDir, 'refinery-state.json');

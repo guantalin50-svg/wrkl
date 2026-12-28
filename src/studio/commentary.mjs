@@ -219,7 +219,7 @@ export function createCommentaryEngine({ mcpPlane, workerSupervisor, refinery, d
           ? `Handed ${ctoAssigned.id} (“${ctoAssigned.title}”) after VP interventions — woken via Push-on-Mail to resolve.`
           : (unreadCount
             ? `Has ${unreadCount} unread update(s) in inbox (Push-on-Mail active — 0 tokens when idle).`
-            : 'Interactive CTO session on foundry-dev (Push-on-Mail active). Sets direction, resolves Tier-3 escalations, and prepares prod cutover.');
+            : 'Interactive Orchestrator session (Push-on-Mail active). Sets direction, resolves Tier-3 escalations, and prepares release cutover.');
       } else if (meta.key === 'refinery') {
         status = ref.verifyStatus === 'running' || ref.running ? 'working' : ref.verifyStatus === 'passed' && ref.verifiedHead === ref.head ? 'ready' : ref.conflicts > 0 ? 'attention' : 'active';
         statusLabel = ref.verifyStatus === 'running'

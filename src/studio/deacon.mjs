@@ -332,7 +332,7 @@ export function createDeacon({ mcpPlane, workerSupervisor, home = process.env.HO
             recordEvent({
               severity: 'alert',
               workerId: 'host',
-              summary: `Disk usage on foundry-dev reached ${persisted.diskPct}%. Please review /tmp and build caches.`,
+              summary: `Disk usage on host reached ${persisted.diskPct}%. Please review /tmp and build caches.`,
             });
           }
         }

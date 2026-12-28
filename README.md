@@ -15,6 +15,19 @@ Built to ship Workloom CRM — in **11.7 days** with **1 founder + 1 Linux VM**:
 
 ---
 
+## Studio v1.0 Preview
+
+### Overview · Live Delivery Wave & Project Health Pulses
+![wrkl Studio v1.0 Overview](docs/assets/studio-overview.png)
+
+### Anti-Rot To-Dos, Notes & AI Context Injection
+![wrkl Studio v1.0 To-Dos & Notes](docs/assets/studio-todos.png)
+
+### System · Telemetry, Watchdog, Budgets & Polyglot Config
+![wrkl Studio v1.0 System Telemetry](docs/assets/studio-system.png)
+
+---
+
 ## Quickstart (60 Seconds)
 
 ### 1. Try Studio v1.0 Instantly (Zero API Keys Required)
