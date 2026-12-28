@@ -1,0 +1,35 @@
+# wrkl — The Open-Source Multi-Agent Software Factory
+
+> Zero-dependency MCP control plane, bounded memory, mandatory non-author code review, zero-token tmux Push-on-Mail, and a serialized Refinery merge queue that rolls back on red. Built by Workloom (https://useworkloom.com). MIT License. Node.js 22+.
+
+## Primary Links
+
+- [Home](https://wrkl.dev/): Overview, engineering origin story, 3-step production workflow, interactive Refinery simulator, local Studio preview, 109-hour audited production metrics, and latest-gen Cost-Per-PR routing.
+- [Full Documentation](https://wrkl.dev/docs): Searchable engineering handbook covering CLI quickstart, 3-step Audit -> Artboard -> Wave workflow, zero-token tmux Push-on-Mail, Diff Integrity Audit, mandatory non-author review, complete MCP tool reference, Refinery rollback, VM cgroup/cache pro tips, model routing, polyglot config, and security.
+- [GitHub Repository](https://github.com/useworkloom/wrkl): Source code, MIT license, issues, and v1.0.0 release.
+- [Workloom](https://useworkloom.com): Creator of wrkl.
+
+## Quickstart
+
+```bash
+# Preview local Studio with zero API keys
+npx github:useworkloom/wrkl demo
+
+# Initialize wrkl inside any existing Git repository (TypeScript, Rust, Go, Python, Java, Swift, Ruby)
+npx github:useworkloom/wrkl init
+
+# Start Studio + HTTP MCP (/mcp) + Refinery + POSIX Watchdog on 127.0.0.1:4310
+npx github:useworkloom/wrkl up
+
+# Connect Claude Code over HTTP MCP
+claude mcp add --transport http wrkl http://127.0.0.1:4310/mcp
+```
+
+## Core Architecture
+
+- **MCP Control Plane (`wl_*` tools):** Project & story decomposition (`wl_story_create`), path-scoped task claiming (`wl_task_claim`), bounded context packs (`wl_context_get`), proof-of-work submission (`wl_task_submit_pow`), Diff Integrity Audit, non-author review (`wl_task_review`), persistent architectural decisions (`wl_decision_add`), pitfalls (`wl_pitfall_add`), Anti-Rot To-Dos (`wl_todo_*`), interactive Artboards (`wl_artifact_upsert`), Deep Audits (`wl_consult_start`), and agent mail (`wl_mail_send`, `wl_mail_inbox`).
+- **3-Step Production Workflow:** (1) Talk + read-only codebase Deep Audit -> (2) Interactive Artboards with 2-3 review passes -> (3) Path-scoped parallel waves + independent non-author review + serialized Refinery merge queue.
+- **Zero-Token Push-on-Mail:** Export `WL_CTO_TMUX_TARGET="wrkl-lead:0.0"` so the lead agent sleeps at 0 tokens in tmux while idle and wakes automatically on `SPRINT_READY`, `WAVE_COMPLETE`, or worker escalations.
+- **Refinery Merge Queue:** Every accepted task runs Diff Integrity Audit (rejecting `.skip`, `.only`, `@ts-ignore`, and out-of-scope edits), merges `--no-ff` inside an isolated worktree, runs the repo's native `verifyCommand`, and performs `git reset --hard <preMergeSha>` on red.
+- **Audited Production Snapshot (109 active coding hours):** 332 merged PRs (374/374 tasks closed), 225,285 pure-code lines added (179,534 prod + 45,751 tests across 644 test files), 97.4% prompt cache hit rate across 8,505 proxied requests.
+- **Model Routing & Cost Per PR:** Flagship Mix (`GPT-6.3 Astra`, `Claude Opus 5.5`, `Gemini 4 Neon`) averaged $6.12/PR across 63 API-metered PRs; Balanced Workhorse (`GPT-6.2 Sol`, `Claude Sonnet 5.5`, `Gemini 4 Helium`) targets ~$2.40/PR; Fast Audit + Economy (`DeepSeek v4.1 Flash`, `Kimi K3.1 Pro`) targets ~$0.65/PR.

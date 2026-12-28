@@ -9,3 +9,4 @@ dist/
 python/dist/
 python/*.egg-info/
 __pycache__/
+.taste-skill/

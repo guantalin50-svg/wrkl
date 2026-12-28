@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0B0E18" />
+  <title>wrkl Documentation: Workflow, Push-on-Mail, Complete MCP &amp; Production Playbook</title>
+  <meta name="description" content="Complete engineering handbook for wrkl v1.0: 3-step Audit-Artboard-Wave workflow, zero-token tmux Push-on-Mail, independent code review, complete MCP tool reference, VM pro tips, and model economics." />
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
+  <link rel="canonical" href="https://wrkl.dev/docs" />
+  <link rel="manifest" href="./site.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="icon" type="image/png" sizes="32x32" href="./assets/favicon-32.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png" />
+
+  <meta property="og:type" content="article" />
+  <meta property="og:site_name" content="wrkl" />
+  <meta property="og:url" content="https://wrkl.dev/docs" />
+  <meta property="og:title" content="wrkl Documentation: Complete MCP &amp; Multi-Agent Factory Playbook" />
+  <meta property="og:description" content="3-step Audit -> Artboard -> Wave workflow, zero-token tmux Push-on-Mail, Diff Integrity Audit, non-author code review, every MCP tool, and VM pro tips." />
+  <meta property="og:image" content="https://wrkl.dev/assets/og.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="wrkl Documentation: Complete MCP &amp; Multi-Agent Factory Playbook" />
+  <meta name="twitter:description" content="Complete guide to wrkl v1.0: 3-step workflow, zero-token tmux Push-on-Mail, non-author review, every MCP tool, and model routing." />
+  <meta name="twitter:image" content="https://wrkl.dev/assets/og.png" />
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "TechArticle",
+        "headline": "wrkl Documentation: Workflow, Push-on-Mail, Complete MCP & Production Playbook",
+        "url": "https://wrkl.dev/docs",
+        "image": "https://wrkl.dev/assets/og.png",
+        "author": { "@type": "Organization", "name": "Workloom", "url": "https://useworkloom.com" },
+        "publisher": { "@type": "Organization", "name": "Workloom", "url": "https://useworkloom.com" },
+        "proficiencyLevel": "Expert",
+        "dependencies": "Node.js 22+, Git"
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          { "@type": "ListItem", "position": 1, "name": "wrkl", "item": "https://wrkl.dev/" },
+          { "@type": "ListItem", "position": 2, "name": "Documentation", "item": "https://wrkl.dev/docs" }
+        ]
+      }
+    ]
+  }
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@500;600;700;800&family=Source+Serif+4:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #0B0E18;
+      --surface: #131829;
+      --surface-2: #1A2138;
+      --ink: #F4F6FB;
+      --ink-soft: #DCE2F2;
+      --muted: #9AA3BC;
+      --fold-a: #4450BE;
+      --fold-b: #6E77CC;
+      --fold-text: #9AA4F4;
+      --ok: #5AD696;
+      --err: #F07A7A;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; background: var(--bg); color: var(--ink); }
+    body { margin: 0; font-family: 'Libre Franklin', -apple-system, sans-serif; font-size: 16px; line-height: 1.6; -webkit-font-smoothing: antialiased; }
+    a { color: inherit; text-decoration: none; }
+    .wrap { max-width: 1320px; margin: 0 auto; padding: 0 32px; }
+
+    header { padding: 22px 0; display: flex; justify-content: space-between; align-items: center; gap: 20px; }
+    .brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 800; font-size: 19px; letter-spacing: -0.02em; }
+    nav { display: flex; gap: 24px; font-size: 15px; color: var(--muted); font-weight: 500; }
+    nav a:hover, nav a.active { color: var(--ink); }
+    .fold-btn { display: inline-flex; align-items: center; padding: 10px 20px; background: var(--fold-a); color: #fff; font-weight: 700; font-size: 14px; clip-path: polygon(8px 0%, 100% 0%, calc(100% - 8px) 100%, 0% 100%); }
+
+    .docs-layout { display: grid; grid-template-columns: 268px 1fr; gap: 56px; padding: 36px 0 112px; align-items: start; }
+    .docs-rail { position: sticky; top: 28px; display: flex; flex-direction: column; gap: 16px; }
+    .docs-search { width: 100%; background: var(--surface); color: var(--ink); border: 0; padding: 11px 14px; font-family: inherit; font-size: 14px; outline: none; }
+    .docs-toc { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+    .docs-toc a { display: block; padding: 8px 12px; font-size: 14px; font-weight: 600; color: var(--muted); transition: background 150ms ease, color 150ms ease; }
+    .docs-toc a:hover { background: var(--surface); color: var(--ink); }
+
+    .docs-main { min-width: 0; max-width: 880px; }
+    .docs-main h1 { margin: 0 0 14px; font-size: clamp(36px, 4.2vw, 56px); font-weight: 800; line-height: 0.98; letter-spacing: -0.03em; }
+    .docs-main .lede { margin: 0 0 40px; font-family: 'Source Serif 4', Georgia, serif; font-size: 20px; line-height: 1.5; color: var(--ink-soft); }
+    .doc-sec { padding-top: 44px; margin-bottom: 44px; }
+    .doc-sec h2 { margin: 0 0 14px; font-size: 28px; font-weight: 800; letter-spacing: -0.025em; }
+    .doc-sec h3 { margin: 26px 0 10px; font-size: 18px; font-weight: 700; color: var(--fold-text); }
+    .doc-sec p { margin: 0 0 16px; font-family: 'Source Serif 4', Georgia, serif; font-size: 18px; color: var(--ink-soft); }
+    .doc-sec ul, .doc-sec ol { margin: 0 0 20px; padding-left: 22px; color: var(--ink-soft); font-family: 'Source Serif 4', Georgia, serif; font-size: 17.5px; line-height: 1.65; }
+    .doc-sec li { margin-bottom: 8px; }
+    pre { margin: 0 0 20px; background: var(--surface); padding: 18px 20px; overflow-x: auto; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13.5px; line-height: 1.65; color: #DDE4F6; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; color: var(--fold-text); }
+    pre code { color: inherit; font-size: inherit; }
+
+    .callout { background: var(--surface); padding: 20px 22px; margin: 0 0 22px; border-left: 4px solid var(--fold-a); }
+    .callout strong { display: block; margin-bottom: 6px; font-size: 15px; color: var(--ink); }
+    .callout p { margin: 0; font-size: 16px; }
+
+    table { width: 100%; border-collapse: collapse; margin: 0 0 24px; background: var(--surface); font-size: 14.5px; }
+    th, td { text-align: left; padding: 12px 16px; vertical-align: top; }
+    th { color: var(--fold-text); font-weight: 700; background: var(--surface-2); }
+    tr + tr td { border-top: 1px solid #1E2742; }
+    td strong { color: var(--ink); }
+
+    .docs-footer { padding: 32px 0 48px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; color: var(--muted); font-size: 14px; }
+    .docs-footer a { color: var(--ink); font-weight: 600; }
+
+    @media (max-width: 900px) {
+      .docs-layout { grid-template-columns: 1fr; gap: 32px; }
+      .docs-rail { position: static; }
+      nav { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <a class="brand" href="/">
+        <svg viewBox="1.75 8 60.5 48" width="26" height="21" role="img" aria-label="Workloom"><path d="M51.75 8 L62.25 8 L49.75 56 L39.25 56 Z" fill="#6E77CC"/><path d="M26.75 8 L37.25 8 L49.75 56 L39.25 56 Z" fill="#4450BE"/><path d="M26.75 8 L37.25 8 L24.75 56 L14.25 56 Z" fill="#6E77CC"/><path d="M1.75 8 L12.25 8 L24.75 56 L14.25 56 Z" fill="#4450BE"/></svg>
+        <span>wrkl</span>
+      </a>
+      <nav>
+        <a href="/">Home</a>
+        <a href="/docs.html" class="active">Docs</a>
+        <a href="https://github.com/useworkloom/wrkl" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://useworkloom.com" target="_blank" rel="noopener">Workloom</a>
+      </nav>
+      <a class="fold-btn" href="https://github.com/useworkloom/wrkl" target="_blank" rel="noopener">GitHub v1.0</a>
+    </header>
+
+    <div class="docs-layout">
+      <aside class="docs-rail">
+        <input class="docs-search" id="docs-filter" type="search" placeholder="Filter docs (mcp, push, review, vm)..." />
+        <ul class="docs-toc">
+          <li><a href="#quickstart">Quickstart &amp; CLI</a></li>
+          <li><a href="#workflow">The 3-Step Production Workflow</a></li>
+          <li><a href="#push-on-mail">Zero-Token Push-on-Mail</a></li>
+          <li><a href="#code-review">Independent Code Review &amp; Diff Audit</a></li>
+          <li><a href="#mcp-reference">Complete MCP Tool Reference</a></li>
+          <li><a href="#refinery">Refinery Merge Queue &amp; Rollback</a></li>
+          <li><a href="#vm-tips">VM &amp; Parallel Fleet Pro Tips</a></li>
+          <li><a href="#economics">Model Routing &amp; Cost Per PR</a></li>
+          <li><a href="#config">Polyglot Configuration</a></li>
+          <li><a href="#extension">Browser QA Extension &amp; Security</a></li>
+        </ul>
+      </aside>
+
+      <main class="docs-main">
+        <h1>wrkl Documentation</h1>
+        <p class="lede">The complete guide to running a zero-dependency multi-agent software factory: workflow, zero-token Push-on-Mail, mandatory code review, every MCP tool, and production VM setup.</p>
+
+        <section class="doc-sec" id="quickstart">
+          <h2>Quickstart &amp; CLI Reference</h2>
+          <p>Requires Node.js 22+ and Git. Zero runtime npm dependencies.</p>
+          <pre><code># 1. Preview Studio locally with zero API keys
+npx github:useworkloom/wrkl demo
+
+# 2. Initialize wrkl inside any existing Git repository
+npx github:useworkloom/wrkl init
+
+# 3. Start Studio + HTTP MCP (/mcp) + Refinery + POSIX Watchdog
+npx github:useworkloom/wrkl up
+
+# 4. Standalone stdio MCP sharing the exact same .wrkl/data/mcp store
+npx github:useworkloom/wrkl mcp --dir .</code></pre>
+
+          <table>
+            <thead><tr><th>Command</th><th>Behavior</th></tr></thead>
+            <tbody>
+              <tr><td><code>wrkl init [--dir]</code></td><td>Auto-detects stack (TypeScript/Turbo, Rust, Go, Python, Java, Swift, Ruby), writes <code>wrkl.config.json</code>, <code>.env.example</code>, <code>.wrkl/registry/</code>, and ignores runtime state in <code>.gitignore</code>.</td></tr>
+              <tr><td><code>wrkl up [--port 4310]</code></td><td>Starts loopback Studio UI (<code>127.0.0.1:4310</code>), HTTP MCP at <code>/mcp</code>, serialized Refinery merge queue, and Deacon Watchdog.</td></tr>
+              <tr><td><code>wrkl demo [--port]</code></td><td>Boots an ephemeral sandbox with seeded waves, To-Dos, and Project Health Pulses.</td></tr>
+              <tr><td><code>wrkl mcp [--dir]</code></td><td>Runs stdio JSON-RPC MCP bound to <code>&lt;repo&gt;/.wrkl/data/mcp</code> so CLI agents and Studio always share one state store.</td></tr>
+              <tr><td><code>wrkl share [--port]</code></td><td>Prints exact Tailscale Serve or Cloudflare Tunnel commands for private phone/tablet access.</td></tr>
+              <tr><td><code>wrkl status [--port]</code></td><td>Prints live health, decision count, Push-on-Mail status, and timing baseline buckets.</td></tr>
+            </tbody>
+          </table>
+        </section>
+
+        <section class="doc-sec" id="workflow">
+          <h2>The 3-Step Production Workflow</h2>
+          <p>Frontier models degrade when given a vague prompt and an open-ended 200k-token session. This is the exact three-stage loop we run in production to keep every wave crisp, small, and verifiable:</p>
+
+          <h3>Step 1: Talk &amp; Run a Codebase-Grounded Deep Audit</h3>
+          <p>Start in your lead terminal (Claude Code, Codex, Cursor, or Antigravity) connected to <code>wrkl</code> MCP. Discuss the problem in plain engineering terms, then trigger a read-only <strong>Deep Audit</strong> (<code>wl_consult_start</code>). The audit inspects actual files in your repository plus live web documentation and produces a structured brief rendered in Docs &amp; PDF Artboard — zero guesswork, zero hallucinated APIs.</p>
+
+          <h3>Step 2: Generate Interactive Artboards &amp; Run 2–3 Review Passes</h3>
+          <p>Before a single line of production feature code is written for UI work, generate multi-screen interactive <strong>Artboards</strong> (<code>wl_artifact_upsert</code> with <code>artboardDoc</code>). Inspect desktop and mobile states live in Studio, run 2–3 tight critique passes on edge cases (empty states, loading, double-click, keyboard shortcuts), and lock the approved direction.</p>
+
+          <h3>Step 3: Decompose Into Scoped Waves, Build, Review &amp; Merge</h3>
+          <p>Promote the locked plan into non-overlapping, path-scoped tasks via <code>wl_story_create</code>. Parallel builder agents claim tasks in isolated git worktrees, run ONLY targeted tests for touched packages, and submit Proof-of-Work. Independent non-author reviewers verify diffs and tests; Refinery merges accepted commits one by one onto <code>wrkl/integration</code> and rolls back automatically on failure.</p>
+        </section>
+
+        <section class="doc-sec" id="push-on-mail">
+          <h2>Zero-Token Push-on-Mail (Wake Lead Agents Without Polling)</h2>
+          <p>Most orchestrators waste huge token budgets keeping a manager agent polling in a loop every 60 seconds. <code>wrkl</code> uses <strong>event-driven Push-on-Mail</strong> so your persisted lead agent sleeps at <strong>0 tokens</strong> and wakes up the instant a wave finishes, a merge fails, or a worker escalates.</p>
+
+          <pre><code># 1. Start your persisted lead agent inside a named tmux session
+tmux new-session -d -s wrkl-lead
+
+# 2. Point wrkl's cto-notifier at that tmux pane before starting wrkl up
+export WL_CTO_TMUX_TARGET="wrkl-lead:0.0"
+npx github:useworkloom/wrkl up
+
+# 3. Verify Push-on-Mail is armed
+curl -s http://127.0.0.1:4310/api/health | jq .pushNotifier</code></pre>
+
+          <div class="callout">
+            <strong>How Push-on-Mail works under the hood</strong>
+            <p>Whenever any worker sends mail to the lead via <code>wl_mail_send</code>, or Refinery emits <code>SPRINT_READY</code> / <code>WAVE_COMPLETE</code> / <code>INTEGRATION_FAIL</code>, <code>src/studio/cto-notifier.mjs</code> batches unread events and delivers a single clean wake prompt into <code>WL_CTO_TMUX_TARGET</code> via <code>tmux send-keys</code>. While nothing needs attention, zero tokens are consumed.</p>
+          </div>
+        </section>
+
+        <section class="doc-sec" id="code-review">
+          <h2>Independent Code Review &amp; Diff Integrity Audit</h2>
+          <p>Self-review fails because the same model context that cut a corner will rationalize it. <code>wrkl</code> enforces three mechanical gates before any commit reaches your integration branch:</p>
+          <ol>
+            <li><strong>Deterministic Diff Integrity Audit (at PoW submit):</strong> When a builder calls <code>wl_task_submit_pow(commitSha, baseSha, checksSummary)</code>, <code>wrkl</code> inspects the exact git diff <code>baseSha..commitSha</code>. Any newly added <code>.skip</code>, <code>.only</code>, <code>@ts-ignore</code>, <code>@ts-nocheck</code>, or suppressed lint rule is rejected immediately before review even begins.</li>
+            <li><strong>Mandatory Non-Author Review:</strong> <code>wl_task_review</code> rejects self-approval (<code>reviewerAgentId === author</code>). A separate reviewer agent (often a different model family or fast audit model like DeepSeek v4.1 Flash / Sonnet 5.5) inspects the diff, checks test coverage, and returns <code>ACCEPT</code> or <code>CHANGES_REQUESTED</code> with line-level feedback.</li>
+            <li><strong>Bounded Rework &amp; Lead Escalation:</strong> Tasks cap review rounds automatically. If a task fails review twice or stalls with zero commits, Watchdog or MCP escalates it to <code>needs_lead</code> for surgical triage (<code>coach_retry</code>, <code>split</code>, or <code>takeover</code>) — breaking infinite agent doom loops.</li>
+          </ol>
+        </section>
+
+        <section class="doc-sec" id="mcp-reference">
+          <h2>Complete MCP Tool Reference</h2>
+          <p>Connect any MCP client via HTTP (<code>http://127.0.0.1:4310/mcp</code>) or stdio (<code>wrkl mcp --dir .</code>). On <code>initialize</code>, the server returns structured instructions teaching cold agents the 5-step loop automatically.</p>
+
+          <h3>1. Bounded Context &amp; 3-Layer Memory</h3>
+          <table>
+            <thead><tr><th>Tool</th><th>Purpose</th></tr></thead>
+            <tbody>
+              <tr><td><code>wl_context_get</code></td><td>Returns a &lt;=4k token Context Pack: product invariants, locked decisions, recurring pitfalls matching scope, and top 10 non-private Now To-Dos. Prevents context bloat and auto-compact amnesia.</td></tr>
+              <tr><td><code>wl_decision_add</code> / <code>wl_decisions_list</code></td><td>Locks permanent architectural decisions in <code>.wrkl/registry/decisions.json</code> so future agents never reverse them.</td></tr>
+              <tr><td><code>wl_pitfall_add</code></td><td>Records hard-won bug symptoms, root causes, and guardrail rules into <code>pitfalls.json</code>; injected automatically on matching file scopes.</td></tr>
+              <tr><td><code>wl_registry_update</code> / <code>wl_project_charter_update</code></td><td>Maintains module maps, testing policies, and project goals/non-goals.</td></tr>
+              <tr><td><code>wl_baselines_get</code></td><td>Returns P50/P90 build, review, and merge timing baselines by scope so anomalies are flagged automatically.</td></tr>
+            </tbody>
+          </table>
+
+          <h3>2. Stories, Tasks, Proof-of-Work &amp; Review</h3>
+          <table>
+            <thead><tr><th>Tool</th><th>Purpose</th></tr></thead>
+            <tbody>
+              <tr><td><code>wl_project_create</code></td><td>Registers a project workspace with allowed path boundaries and integration branch.</td></tr>
+              <tr><td><code>wl_story_create</code></td><td>Creates a Story + dependency-ordered tasks with <code>projectId</code>, <code>wave</code>, <code>paths</code>, <code>acceptanceCriteria</code>, and <code>dependsOn</code>.</td></tr>
+              <tr><td><code>wl_task_next</code> / <code>wl_task_claim</code></td><td>Returns prioritized <code>reviewCandidates</code> first, then next unblocked task; claims ownership and records branch metadata.</td></tr>
+              <tr><td><code>wl_task_submit_pow</code></td><td>Runs Diff Integrity Audit on <code>baseSha..commitSha</code>, attaches optional Before/After Visual PoW screenshots, and queues for review.</td></tr>
+              <tr><td><code>wl_task_review</code></td><td>Independent non-author verdict (<code>ACCEPT</code> or <code>CHANGES_REQUESTED</code>). Accepted tasks queue for Refinery automatically.</td></tr>
+              <tr><td><code>wl_task_handoff</code> / <code>wl_task_lead_decide</code></td><td>Clean mid-task handoff across providers, or lead triage (<code>coach_retry</code>, <code>split</code>, <code>takeover</code>, <code>skip_duplicate</code>).</td></tr>
+              <tr><td><code>wl_verify_plan</code> / <code>wl_task_expand_paths</code></td><td>Computes targeted verification commands for touched packages and safely expands path scopes when needed.</td></tr>
+            </tbody>
+          </table>
+
+          <h3>3. Refinery, Fleet, Async Mail &amp; Anti-Rot To-Dos</h3>
+          <table>
+            <thead><tr><th>Tool</th><th>Purpose</th></tr></thead>
+            <tbody>
+              <tr><td><code>wl_refinery_status</code> / <code>wl_refinery_fast_merge</code></td><td>Inspects live merge queue state or marks a lead pre-verified commit for fast-merge.</td></tr>
+              <tr><td><code>wl_fleet_mode</code> / <code>wl_fleet_status</code> / <code>wl_worker_control</code></td><td>Controls focus vs parallel multi-project modes, concurrency caps, and starting/stopping runners.</td></tr>
+              <tr><td><code>wl_mail_send</code> / <code>wl_mail_inbox</code> / <code>wl_owner_alert</code></td><td>Cross-agent async threads (triggers Push-on-Mail for lead wakeup) and high-priority owner alerts.</td></tr>
+              <tr><td><code>wl_todo_add</code> / <code>wl_todo_list</code> / <code>wl_todo_update</code></td><td>Anti-rot To-Do &amp; scratchpad memory across 4 horizons; linked items auto-close on Refinery merge, private notes stay invisible to AI.</td></tr>
+              <tr><td><code>wl_project_pulse_set</code> / <code>wl_project_pulse_list</code></td><td>Structured On Track / At Risk / Blocked health updates per project.</td></tr>
+              <tr><td><code>wl_consult_start</code> / <code>wl_artifact_upsert</code></td><td>Launches read-only codebase Deep Audits and saves interactive multi-screen Artboards or specs.</td></tr>
+            </tbody>
+          </table>
+        </section>
+
+        <section class="doc-sec" id="refinery">
+          <h2>Refinery Merge Queue &amp; Atomic Rollback</h2>
+          <p>Refinery owns a dedicated git worktree at <code>.wrkl/worktrees/refinery</code> checked out to <code>wrkl/integration</code> (always cut from your repo's default <code>main</code>/<code>master</code> branch, never from a developer's active feature branch).</p>
+          <p>Each accepted commit merges sequentially via <code>git merge --no-ff</code>, then immediately executes your repo's configured <code>refinery.verifyCommand</code>. If verification exits non-zero, Refinery runs <code>git reset --hard preMergeSha</code>, distills the error tail into <code>pitfalls.json</code>, and routes the task back with exact stderr output. When the queue drains green, Refinery runs the Sprint-Complete Gate and emits <code>SPRINT_READY</code>.</p>
+        </section>
+
+        <section class="doc-sec" id="vm-tips">
+          <h2>VM &amp; Parallel Fleet Pro Tips</h2>
+          <p>You can run <code>wrkl</code> on any MacBook or Linux laptop for 1–3 agents. When you want 6–12 parallel agents running overnight without heating up your laptop, move the factory onto one dedicated Linux VM (for example 16 vCPU / 64–128 GiB RAM):</p>
+          <ul>
+            <li><strong>Isolate memory per worker with systemd cgroups:</strong> Give each builder worker its own dynamic memory ceiling (e.g. 16–24 GiB) so a runaway test suite can never OOM-kill your host or sibling workers.</li>
+            <li><strong>Share one build cache across all worktrees:</strong> Point every worktree at a single shared <code>TURBO_CACHE_DIR</code> (or Cargo target cache / Go build cache) so workers never pay cold-build penalties twice.</li>
+            <li><strong>Targeted tests during dev, full verify only in Refinery:</strong> Instruct builders to run tests ONLY for the package they edited (10–30 seconds). Let Refinery own the trunk-level verification gate.</li>
+            <li><strong>Keep lead sessions fresh with <code>/compact</code> + <code>wl_context_get</code>:</strong> Because architectural decisions, pitfalls, and Now To-Dos live in <code>wrkl</code>'s registry instead of chat history, resetting or compacting a lead session loses zero project memory.</li>
+            <li><strong>Access Studio &amp; Lead Terminal privately from anywhere:</strong> Run <code>wrkl share</code> to expose loopback <code>127.0.0.1:4310</code> over your private Tailscale tailnet so you can inspect diffs, approve artboards, or type into the embedded Lead Terminal from a laptop or tablet.</li>
+          </ul>
+        </section>
+
+        <section class="doc-sec" id="economics">
+          <h2>Model Routing &amp; Cost Per PR</h2>
+          <p>Every paid API path runs through <code>wrkl</code>'s built-in virtual-key proxy with hard daily UTC USD limits and per-project spend caps. Because our bounded context packs keep prompt prefixes stable, our production fleet achieves a <strong>97.4% prompt cache hit rate</strong>.</p>
+          <table>
+            <thead><tr><th>Tier</th><th>Latest-Gen Models</th><th>Measured / Typical Rate</th><th>Best Role</th></tr></thead>
+            <tbody>
+              <tr><td><strong>Flagship Reasoning</strong></td><td><code>GPT-6.3 Astra</code> · <code>Claude Opus 5.5</code> · <code>Gemini 4 Neon</code></td><td>$0.16 / req (~$6–$12 / PR)</td><td>Lead architects, deep audits, complex cross-package debugging</td></tr>
+              <tr><td><strong>Balanced Workhorse</strong></td><td><code>GPT-6.2 Sol</code> · <code>Claude Sonnet 5.5</code> · <code>Gemini 4 Helium</code></td><td>$0.03 / req (~$2.40 / PR at 98% cache)</td><td>80–90% of daily feature, API, UI, and test PRs (5.3× cheaper than flagship)</td></tr>
+              <tr><td><strong>Fast Audit &amp; L1 Review</strong></td><td><code>DeepSeek v4.1 Flash</code> · <code>Kimi K3.1 Pro</code></td><td>$0.005 / req (~$0.05 / review)</td><td>L1 diff reviews, static checks, fast scoped fixes</td></tr>
+            </tbody>
+          </table>
+        </section>
+
+        <section class="doc-sec" id="config">
+          <h2>Polyglot Configuration (wrkl.config.json)</h2>
+          <p><code>wrkl init</code> detects your repository language automatically and sets <code>refinery.verifyCommand</code>. Toggle any module or update caps live from Studio → System → Harness Config.</p>
+          <pre><code>{
+  "project": { "id": "my-service", "integrationBranch": "wrkl/integration" },
+  "refinery": { "verifyCommand": "cargo test", "timeoutMinutes": 15 },
+  "budget": { "softAlertUsd": 50, "hardCapUsd": 100 }
+}</code></pre>
+        </section>
+
+        <section class="doc-sec" id="extension">
+          <h2>Browser QA Extension &amp; Security</h2>
+          <p>Download <code>wrkl-capture.zip</code> (Chrome, Edge, Brave, Firefox) directly from Studio → System → Integrations. Pin DOM elements, record 90-second rolling DOM replays, capture redacted HAR/WebSocket traces, and send visual bug bundles directly into MCP.</p>
+          <p>All runtime services bind strictly to <code>127.0.0.1</code> by default, personal notes stay invisible to AI tools, and bearer tokens/JWTs/passwords are scrubbed automatically before storage.</p>
+        </section>
+      </main>
+    </div>
+
+    <div class="docs-footer">
+      <span>wrkl v1.0.0 · MIT License · Built by <a href="https://useworkloom.com" target="_blank" rel="noopener">Workloom</a></span>
+      <a href="/">← Back to wrkl home</a>
+    </div>
+  </div>
+<script>
+const f = document.getElementById('docs-filter');
+f?.addEventListener('input', () => {
+  const q = f.value.trim().toLowerCase();
+  document.querySelectorAll('.doc-sec').forEach((sec) => {
+    sec.style.display = !q || sec.textContent.toLowerCase().includes(q) ? '' : 'none';
+  });
+});
+</script>
+</body>
+</html>

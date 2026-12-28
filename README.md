@@ -1,17 +1,19 @@
 # `wrkl` v1.0 — The Open-Source Multi-Agent Software Factory
 
-Built by **[Workloom](https://useworkloom.com)** · MIT Licensed · Zero Runtime Dependencies (Node 22+) · Polyglot (JS/TS, Rust, Python, Go, Java, Swift, Ruby)
+**[wrkl.dev](https://wrkl.dev)** · **[Documentation](https://wrkl.dev/docs)** · Built by **[Workloom](https://useworkloom.com)** · MIT Licensed · Zero Runtime Dependencies (Node 22+) · Polyglot (JS/TS, Rust, Python, Go, Java, Swift, Ruby)
 
-`wrkl` is a deterministic, provider-agnostic **MCP control plane + Linear-grade Studio** that turns coding agents (**Claude Code, Codex CLI, Cursor, Antigravity, Gemini CLI, OpenCode**) into a coordinated, self-verifying engineering team — running 100% locally on your laptop or scaled out on your own Linux VM.
+`wrkl` is a deterministic, provider-agnostic **MCP control plane + local Studio** that turns coding agents (**Claude Code, Codex CLI, Cursor, Antigravity, Gemini CLI, OpenCode**) into a coordinated, self-verifying engineering team — running 100% locally on your laptop or scaled out on your own Linux VM.
 
 ---
 
-## Real Production Proof (Audited Git & Ledger Data)
-Built to ship Workloom CRM — in **11.7 days** with **1 founder + 1 Linux VM**:
-- **311 merged PRs** (`foundry/integration`, peaking at **56 merged PRs/day**)
-- **216,501 pure-code LOC** shipped (**+174k prod + 41.5k tests** across 574 test files; lockfiles & generated files excluded)
-- **300 LOC median / 617 LOC mean per PR** across ~10 files — **97.8% task completion**
-- **15.9m median build**, **3.8m median peer review**, **2.7m median merge queue**, **97% prompt cache hit rate** through the built-in virtual-key budget proxy
+## Real Production Proof (Audited 109-Hour Snapshot)
+Measured directly from git history and virtual-key proxy logs (lockfiles & generated files excluded):
+- **332 merged PRs** (`374/374` tasks closed across 82 stories, peaking at **56 merged PRs/day**)
+- **109 active coding hours** (`144.2` agent-hours · **3.0 merged PRs/active hour**)
+- **225,285 pure-code lines added** (**+179,534 prod + 45,751 tests** across 644 test files)
+- **16.0m P50 build**, **3.9m P50 non-author review**, **2.7m P50 merge queue**, **97.4% prompt cache hit rate** across 8,505 proxied requests
+
+See the full **[3-Step Workflow, Zero-Token Push-on-Mail, Complete MCP Reference & Cost-Per-PR Playbook](https://wrkl.dev/docs)**.
 
 ---
 

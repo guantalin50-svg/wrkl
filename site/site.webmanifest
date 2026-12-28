@@ -1,0 +1,21 @@
+{
+  "name": "wrkl",
+  "short_name": "wrkl",
+  "description": "The Open-Source Multi-Agent Software Factory. Built by Workloom.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0B0E18",
+  "theme_color": "#0B0E18",
+  "icons": [
+    {
+      "src": "/assets/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    },
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
