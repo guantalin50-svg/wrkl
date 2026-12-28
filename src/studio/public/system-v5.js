@@ -314,15 +314,15 @@
           </div>
         </div>
         <form id="sys-map-form" style="padding:12px 14px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-          <select id="sys-map-proj" class="v2-input" style="min-width:210px">
+          <select id="sys-map-proj" class="v2-input" style="width:auto;flex:1 1 220px">
             ${projects.map((pr) => `<option value="${esc(pr.id)}">${esc(pr.name || pr.id)} (${esc(pr.id)})</option>`).join('')}
           </select>
           <span class="muted">→</span>
-          <select id="sys-map-key" class="v2-input" style="min-width:210px">
+          <select id="sys-map-key" class="v2-input" style="width:auto;flex:1 1 220px">
             <option value="">(Default / Unmapped)</option>
             ${keys.map((k) => `<option value="${esc(k.name)}">${esc(k.name)} ($${k.dailyBudgetUsd || '∞'}/day)</option>`).join('')}
           </select>
-          <button type="submit" class="btn-primary" style="font-size:12px;padding:6px 12px">Attach Project to Key</button>
+          <button type="submit" class="btn-primary" style="font-size:12px;padding:7px 13px;flex-shrink:0">Attach Project to Key</button>
         </form>
         ${Object.keys(mapping).length ? `
           <div style="padding:0 14px 12px;display:flex;gap:6px;flex-wrap:wrap">
