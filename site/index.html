@@ -4,11 +4,11 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#0B0E18" />
-  <title>wrkl — The Open-Source Multi-Agent Software Factory</title>
-  <meta name="description" content="Zero-dependency MCP control plane, bounded memory, mandatory non-author code review, zero-token tmux Push-on-Mail, and a serialized Refinery merge queue that rolls back on red. Built by Workloom." />
+  <title>wrkl: Run Coding Agents in Parallel Without Breaking Main</title>
+  <meta name="description" content="Open-source workspace and merge queue for Claude Code, Codex, Cursor, and Antigravity. Plan against real code, review every diff with a second agent, and merge only what passes your tests." />
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
   <meta name="author" content="Workloom" />
-  <meta name="keywords" content="wrkl, multi-agent coding, MCP server, Model Context Protocol, Claude Code, Codex CLI, Cursor MCP, Antigravity, merge queue, AI software factory, Workloom, open source" />
+  <meta name="keywords" content="wrkl, parallel coding agents, MCP server, Claude Code, Codex CLI, Cursor MCP, Antigravity, merge queue, AI code review, open source" />
   <link rel="canonical" href="https://wrkl.dev/" />
   <link rel="manifest" href="./site.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
@@ -20,19 +20,19 @@
   <meta property="og:site_name" content="wrkl" />
   <meta property="og:locale" content="en_US" />
   <meta property="og:url" content="https://wrkl.dev/" />
-  <meta property="og:title" content="wrkl — Parallel Agents. One Green Trunk." />
-  <meta property="og:description" content="Zero-dependency MCP control plane, mandatory non-author review, zero-token Push-on-Mail, and a deterministic Refinery merge queue for Claude Code, Codex, Cursor, and Antigravity." />
+  <meta property="og:title" content="wrkl: Parallel Agents. One Green Main." />
+  <meta property="og:description" content="Coordinate Claude Code, Codex, Cursor, and Antigravity locally. Separate reviewer per task, shared memory across auto-compact, and a merge queue that rolls back on red tests." />
   <meta property="og:image" content="https://wrkl.dev/assets/og.png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
-  <meta property="og:image:alt" content="wrkl: Parallel Agents. One Green Trunk. 332 merged PRs across 109 active coding hours." />
+  <meta property="og:image:alt" content="wrkl: Parallel Agents. One Green Main." />
 
   <!-- Twitter / X Card -->
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="wrkl — Parallel Agents. One Green Trunk." />
-  <meta name="twitter:description" content="Zero-dependency MCP control plane, non-author code review, zero-token tmux Push-on-Mail, and a serialized merge queue that rolls back on red. MIT licensed." />
+  <meta name="twitter:title" content="wrkl: Parallel Agents. One Green Main." />
+  <meta name="twitter:description" content="Run Claude Code, Codex, Cursor, and Antigravity in parallel without breaking main. Open source, local-first, zero dependencies." />
   <meta name="twitter:image" content="https://wrkl.dev/assets/og.png" />
-  <meta name="twitter:image:alt" content="wrkl: Parallel Agents. One Green Trunk." />
+  <meta name="twitter:image:alt" content="wrkl: Parallel Agents. One Green Main." />
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -131,11 +131,11 @@
           <span>wrkl</span>
         </a>
         <nav class="site-nav" aria-label="Primary">
-          <a href="#story">Why wrkl</a>
-          <a href="#workflow">Workflow</a>
-          <a href="#refinery">Refinery</a>
-          <a href="#studio">Studio</a>
-          <a href="#economics">Cost</a>
+          <a href="#story">Problems</a>
+          <a href="#workflow">How it works</a>
+          <a href="#refinery">Merge queue</a>
+          <a href="#studio">Workspace</a>
+          <a href="#benchmarks">Benchmark</a>
           <a href="./docs.html">Docs</a>
         </nav>
         <div class="header-actions">
@@ -148,9 +148,9 @@
         <div>
           <h1 class="hero-title">
             <span class="line-mask"><span class="line-inner will-rise">Parallel agents.</span></span>
-            <span class="line-mask"><span class="line-inner will-rise" style="transition-delay:90ms">One green trunk.</span></span>
+            <span class="line-mask"><span class="line-inner will-rise" style="transition-delay:90ms">One green main.</span></span>
           </h1>
-          <p class="hero-lede">wrkl coordinates Claude Code, Codex, Cursor, and Antigravity through a deterministic MCP control plane, bounded memory, mandatory non-author review, and a serialized merge queue that rolls back on red.</p>
+          <p class="hero-lede">Coding agents are great on one task and messy on five. wrkl keeps Claude Code, Codex, Cursor, and Antigravity organized: planning cleanly, checking each other's code, and merging only what passes your tests.</p>
           <div class="hero-actions">
             <button class="cli-pill" id="hero-copy-cli" type="button" data-copy="npx github:useworkloom/wrkl demo">
               <code>$ npx github:useworkloom/wrkl demo</code>
@@ -159,13 +159,13 @@
             <a class="fold-btn" href="./docs.html">Read Docs</a>
           </div>
           <div class="hero-meta">
-            <span>MIT · Node 22+ · Zero runtime dependencies</span>
-            <span>Built by <a href="https://useworkloom.com" target="_blank" rel="noopener">Workloom</a></span>
+            <span>Open source (MIT) · Node 22+ · Zero dependencies</span>
+            <span>By <a href="https://useworkloom.com" target="_blank" rel="noopener">Workloom</a></span>
           </div>
         </div>
 
         <div class="hero-canvas-stage" id="hero-canvas-stage">
-          <canvas id="hero-fold-canvas" aria-label="Workloom Fold topology animating parallel agent branches converging into one green trunk"></canvas>
+          <canvas id="hero-fold-canvas" aria-label="Parallel agent branches merging cleanly into one green main branch"></canvas>
           <div class="canvas-hud">
             <span>wrkl/integration</span>
             <strong id="hero-merge-count">332 merged green</strong>
@@ -175,127 +175,127 @@
     </div>
   </div>
 
-  <!-- SECTION 2: AUDITED SNAPSHOT BAND -->
-  <div class="cobalt-band" aria-label="Recent 109-hour production snapshot">
+  <!-- SECTION 2: CORE CAPABILITIES BAND -->
+  <div class="cobalt-band" aria-label="Core capabilities">
     <div class="wrap cobalt-row">
-      <span>332 MERGED PRS</span>
-      <span>109 ACTIVE CODING HOURS</span>
-      <span>225,285 PURE-CODE LOC</span>
-      <span>97.4% PROMPT CACHE HIT</span>
-      <span>0 RUNTIME DEPS · MIT</span>
+      <span>CLAUDE · CODEX · CURSOR · AGY</span>
+      <span>SEPARATE REVIEWER PER TASK</span>
+      <span>AUTO-ROLLBACK ON RED TESTS</span>
+      <span>RUNS 100% LOCALLY</span>
+      <span>OPEN SOURCE · MIT</span>
     </div>
   </div>
 
-  <!-- SECTION 3: WHY WE BUILT WRKL (THE ACTUAL ENGINEERING PAIN POINTS) -->
+  <!-- SECTION 3: THE PROBLEMS IN PLAIN ENGLISH -->
   <section class="wrap band" id="story">
     <div class="section-head reveal">
-      <h2>Why frontier agents break on real repos.</h2>
-      <p class="section-sub">Even with the strongest models and sub-agents, unstructured agent sessions degrade as context grows and quietly drop requirements.</p>
+      <h2>Why AI coding gets messy at scale.</h2>
+      <p class="section-sub">One agent on a quick task is easy. Run agents on a real codebase for a week and the same four problems show up every time.</p>
     </div>
 
     <div class="story-grid reveal">
       <div class="story-prose">
-        <p>You can write a solid plan, hand it to a frontier model, and let it spawn sub-agents to build and self-review. On a real multi-package codebase it still gets messy: agents slack off on edge cases, silence failing assertions with <code>.skip</code>, and miss requirements across files.</p>
-        <p>Worse, every turn bloats the context window. Costs climb, output quality drops as context fills up, and the moment auto-compact triggers, architectural decisions and half-finished invariants vanish. After five internal iterations fixing those exact failure modes in production on Workloom, we open-sourced the control plane as <strong>wrkl v1.0</strong>.</p>
+        <p>You write a clear plan and hand it to your coding agent. Even when it spawns sub-agents, things slip as the work grows: edge cases get missed, a failing test gets quietly skipped, and the same agent that wrote the bug signs off on its own work.</p>
+        <p>Meanwhile, the chat keeps getting longer. Costs climb, answers get worse, and the moment auto-compact triggers, the agent forgets decisions you agreed on an hour ago. Run multiple agents at once and they start colliding on the same files.</p>
         <div>
-          <a class="fold-btn fold-btn-surface" href="./docs.html#mcp-reference">Explore all MCP tools</a>
+          <a class="fold-btn fold-btn-surface" href="./docs.html">Read the handbook</a>
         </div>
       </div>
 
       <ol class="version-timeline">
         <li class="ver-row">
-          <span class="ver-tag">Pain 1</span>
+          <span class="ver-tag">Review</span>
           <div>
-            <div class="ver-title">Agents slack off &amp; self-review misses bugs</div>
-            <div class="ver-desc">Fixed by deterministic Diff Integrity Audits (rejecting <code>.skip</code>, <code>.only</code>, <code>@ts-ignore</code>) and mandatory non-author code review before any commit can merge.</div>
+            <div class="ver-title">Agents cut corners and grade their own work</div>
+            <div class="ver-desc">wrkl checks every diff for skipped tests or silenced errors, then hands the change to a different agent to review before anything can merge.</div>
           </div>
         </li>
         <li class="ver-row">
-          <span class="ver-tag">Pain 2</span>
+          <span class="ver-tag">Context</span>
           <div>
-            <div class="ver-title">Context bloat degrades quality &amp; spikes cost</div>
-            <div class="ver-desc">Fixed by bounded ~250-token <code>wl_context_get</code> packs (invariants, locked decisions, scoped pitfalls) plus stable prompt prefixes delivering 97.4% cache hits.</div>
+            <div class="ver-title">Long chats get expensive and unfocused</div>
+            <div class="ver-desc">Instead of stuffing full chat history into every prompt, wrkl gives each agent only the short brief, rules, and files needed for its exact task.</div>
           </div>
         </li>
         <li class="ver-row">
-          <span class="ver-tag">Pain 3</span>
+          <span class="ver-tag">Memory</span>
           <div>
-            <div class="ver-title">Auto-compact wipes out decisions &amp; plans</div>
-            <div class="ver-desc">Fixed by externalizing memory into git-tracked <code>.wrkl/registry/</code> ledgers and Anti-Rot To-Dos that auto-inject active priorities across fresh sessions.</div>
+            <div class="ver-title">Auto-compact wipes out your decisions</div>
+            <div class="ver-desc">Decisions, known gotchas, and open to-dos are saved in your repository outside the chat, so every new session starts with the full context.</div>
           </div>
         </li>
         <li class="ver-row ver-now">
-          <span class="ver-tag">Pain 4</span>
+          <span class="ver-tag">Merges</span>
           <div>
-            <div class="ver-title">Parallel branches collide &amp; break trunk</div>
-            <div class="ver-desc">Fixed by Refinery: serialized <code>git merge --no-ff</code> in an isolated worktree running your repo's native test suite with atomic <code>preMergeSha</code> rollback on red.</div>
+            <div class="ver-title">Parallel branches break your main branch</div>
+            <div class="ver-desc">Each agent codes in its own isolated branch. wrkl merges them one at a time, runs your real test suite, and rolls back automatically if anything fails.</div>
           </div>
         </li>
       </ol>
     </div>
   </section>
 
-  <!-- SECTION 4: HOW WE RUN WRKL IN PRODUCTION (3-STEP LOOP + PUSH-ON-MAIL) -->
+  <!-- SECTION 4: THE SOLUTION IN 3 SIMPLE STEPS -->
   <section class="wrap band" id="workflow">
     <div class="section-head reveal">
-      <h2>How we run it in production.</h2>
-      <p class="section-sub">Three structured phases from raw idea to merged PRs, backed by zero-token event wakeups on a dedicated Linux VM or local laptop.</p>
+      <h2>Plan clearly. Build in parallel. Merge safely.</h2>
+      <p class="section-sub">A simple three-step loop that keeps coding agents aligned on your laptop or a dedicated Linux machine.</p>
     </div>
 
     <div class="workflow-grid reveal">
       <div class="wf-col">
-        <h3>Talk &amp; Deep Audit</h3>
-        <p>Start in your lead terminal and run a read-only codebase Deep Audit (<code>wl_consult_start</code>). Every plan is grounded in actual repo files before a single edit happens.</p>
+        <h3>Audit the repo first</h3>
+        <p>Talk through the feature with your lead agent and run a read-only check of the codebase first. Every plan starts from your real files, not assumptions.</p>
       </div>
       <div class="wf-col">
-        <h3>Artboards &amp; 2–3 Reviews</h3>
-        <p>Generate interactive multi-screen Artboards (<code>wl_artifact_upsert</code>), tighten edge cases across two or three focused review passes, and lock the approved spec.</p>
+        <h3>Preview screens before coding</h3>
+        <p>For UI changes, generate clickable mockups inside your local workspace. Review them two or three times, lock the exact layout, and then start building.</p>
       </div>
       <div class="wf-col">
-        <h3>Parallel Waves &amp; Refinery</h3>
-        <p>Decompose into path-scoped tasks (<code>wl_story_create</code>). Workers build in isolated worktrees, non-author reviewers verify diffs, and Refinery merges cleanly onto trunk.</p>
+        <h3>Build in parallel, merge one by one</h3>
+        <p>Split the approved plan into separate tasks that do not overlap. Agents build in parallel branches, another agent reviews every diff, and wrkl merges only green builds.</p>
       </div>
     </div>
 
     <div class="push-strip reveal">
       <div>
-        <h3>Zero-token Push-on-Mail</h3>
-        <p>Never burn tokens polling in a loop. Run your lead agent in <code>tmux</code>, set <code>WL_CTO_TMUX_TARGET</code>, and let <code>wrkl</code> sleep at 0 tokens until Refinery emits <code>SPRINT_READY</code>, <code>WAVE_COMPLETE</code>, or a worker escalates.</p>
+        <h3>Stop paying agents to wait around</h3>
+        <p>Normally, a lead agent burns tokens checking in a loop while workers finish. With wrkl, your lead session sleeps at zero cost in <code>tmux</code> and wakes up only when a batch is ready or an agent needs help.</p>
       </div>
       <div class="switch-code-wrap" data-ui="true">
-        <pre class="code-out"><code># Arm event-driven wakeup for your persisted lead tmux session
+        <pre class="code-out"><code># Point wrkl at your lead tmux session
 export WL_CTO_TMUX_TARGET="wrkl-lead:0.0"
 npx github:useworkloom/wrkl up
 
-# Lead sleeps at 0 tokens; wakes instantly on SPRINT_READY / escalations</code></pre>
+# Lead sleeps at 0 tokens; wakes up only when work finishes or blocks</code></pre>
       </div>
     </div>
   </section>
 
-  <!-- SECTION 5: INTERACTIVE REFINERY & DIFF INTEGRITY PLAYGROUND -->
+  <!-- SECTION 5: INTERACTIVE MERGE QUEUE DEMO -->
   <section class="wrap band" id="refinery">
     <div class="section-head reveal">
-      <h2>A merge queue that refuses shortcuts.</h2>
-      <p class="section-sub">Every accepted task passes Diff Integrity Audit, independent review, and your native test suite inside an isolated worktree.</p>
+      <h2>Nothing reaches main without passing checks.</h2>
+      <p class="section-sub">Try the merge queue below to see how wrkl handles a clean change, a skipped test, or a failing build.</p>
     </div>
 
     <div class="refinery-stage reveal">
       <div class="refinery-bar">
         <div class="refinery-status">
           <span class="status-dot" id="ref-dot"></span>
-          <span id="ref-title">Refinery · wrkl/integration @ 9c86f1c · 2-parent --no-ff merge</span>
+          <span id="ref-title">Merge Queue · wrkl/integration @ 9c86f1c · clean merge</span>
         </div>
-        <div class="scenario-tabs" role="tablist" aria-label="Refinery scenarios">
-          <button class="sc-tab active" data-sc="clean" type="button" role="tab" aria-selected="true">Clean PR (--no-ff)</button>
-          <button class="sc-tab" data-sc="skip" type="button" role="tab" aria-selected="false">Blocked .skip</button>
-          <button class="sc-tab" data-sc="fail" type="button" role="tab" aria-selected="false">Failing cargo test</button>
+        <div class="scenario-tabs" role="tablist" aria-label="Merge queue scenarios">
+          <button class="sc-tab active" data-sc="clean" type="button" role="tab" aria-selected="true">Clean change</button>
+          <button class="sc-tab" data-sc="skip" type="button" role="tab" aria-selected="false">Skipped test blocked</button>
+          <button class="sc-tab" data-sc="fail" type="button" role="tab" aria-selected="false">Failing test rolled back</button>
         </div>
       </div>
 
       <div class="refinery-grid">
         <div class="refinery-pane">
           <div class="pane-top">
-            <span>Git topology &amp; gates</span>
+            <span>Branch checks &amp; gates</span>
             <span id="ref-verdict" class="verdict-pill verdict-ok">MERGED GREEN</span>
           </div>
           <div class="dag-box" id="ref-dag" aria-label="Git merge commit graph"></div>
@@ -304,8 +304,8 @@ npx github:useworkloom/wrkl up
 
         <div class="refinery-pane">
           <div class="pane-top">
-            <span>MCP JSON-RPC + Refinery output</span>
-            <span>HTTP /mcp · stdio wrkl mcp</span>
+            <span>Live queue log</span>
+            <span>Local MCP + Git</span>
           </div>
           <pre class="code-out" id="ref-log"></pre>
         </div>
@@ -313,61 +313,61 @@ npx github:useworkloom/wrkl up
     </div>
   </section>
 
-  <!-- SECTION 6: REAL STUDIO V1.0 VISUAL SHOWCASE -->
+  <!-- SECTION 6: LOCAL WORKSPACE -->
   <section class="wrap band" id="studio">
     <div class="section-head reveal">
-      <h2>Local Studio on loopback.</h2>
-      <p class="section-sub">Runs on 127.0.0.1:4310 with zero external accounts. Inspect live agents, review visual diffs, manage anti-rot To-Dos, and cap daily spend.</p>
+      <h2>One local workspace to follow everything.</h2>
+      <p class="section-sub">Runs on your own machine at 127.0.0.1:4310 with no account required. Watch active tasks, read live logs, track to-dos, and cap daily spend.</p>
     </div>
 
     <div class="studio-stage reveal">
       <div class="studio-feature">
         <div class="studio-frame shutter-reveal" data-ui="true">
-          <img id="studio-main-img" src="./assets/studio-overview.png" alt="wrkl Studio Overview showing delivery wave and Project Health Pulses" width="1440" height="900" />
+          <img id="studio-main-img" src="./assets/studio-overview.png" alt="wrkl local workspace Overview showing active tasks and progress" width="1440" height="900" />
         </div>
         <div class="studio-caption-box">
-          <h3 id="studio-cap-title">Overview &amp; Project Health Pulses</h3>
-          <p id="studio-cap-desc">Track wave completion, median build speed, daily spend, and Project Health Pulses across every repository.</p>
+          <h3 id="studio-cap-title">Project Overview</h3>
+          <p id="studio-cap-desc">See every active batch, how fast tasks are finishing, and how much you have spent today across all your repositories.</p>
           <ul class="studio-points" id="studio-cap-points"></ul>
-          <a class="fold-btn" href="./docs.html#quickstart">Run wrkl demo</a>
+          <a class="fold-btn" href="./docs.html#quickstart">Try the local demo</a>
         </div>
       </div>
 
-      <div class="studio-thumbs" role="tablist" aria-label="Studio views">
+      <div class="studio-thumbs" role="tablist" aria-label="Workspace views">
         <button class="thumb-btn active" data-shot="overview" type="button">
-          <img src="./assets/studio-overview.png" alt="wrkl Studio Overview screen" loading="lazy" />
+          <img src="./assets/studio-overview.png" alt="wrkl Overview screen" loading="lazy" />
           <div class="thumb-meta"><span>Overview</span><span>Active</span></div>
         </button>
         <button class="thumb-btn" data-shot="agents" type="button">
-          <img src="./assets/studio-agents.png" alt="wrkl Studio Agents and Merge Queue screen" loading="lazy" />
+          <img src="./assets/studio-agents.png" alt="wrkl Live Agents and Merge Queue screen" loading="lazy" />
           <div class="thumb-meta"><span>Agents &amp; Queue</span><span>View</span></div>
         </button>
         <button class="thumb-btn" data-shot="todos" type="button">
-          <img src="./assets/studio-todos.png" alt="wrkl Studio To-Dos and Private Notes screen" loading="lazy" />
+          <img src="./assets/studio-todos.png" alt="wrkl Shared To-Dos and Private Notes screen" loading="lazy" />
           <div class="thumb-meta"><span>To-Dos &amp; Notes</span><span>View</span></div>
         </button>
         <button class="thumb-btn" data-shot="system" type="button">
-          <img src="./assets/studio-system.png" alt="wrkl Studio System Telemetry and Budget Caps screen" loading="lazy" />
+          <img src="./assets/studio-system.png" alt="wrkl Usage, Recovery and Budget Caps screen" loading="lazy" />
           <div class="thumb-meta"><span>System &amp; Budgets</span><span>View</span></div>
         </button>
       </div>
     </div>
   </section>
 
-  <!-- SECTION 7: AUDITED 109-HOUR PRODUCTION SNAPSHOT -->
+  <!-- SECTION 7: REAL-WORLD EXAMPLE (11-DAY BENCHMARK) -->
   <section class="wrap band" id="benchmarks">
     <div class="section-head reveal">
-      <h2>109 active hours in production.</h2>
-      <p class="section-sub">A recent audited snapshot from our own Workloom CRM monorepo (Dec 17–28), measured directly from git history and proxy logs with lockfiles excluded.</p>
+      <h2>Example: 11 days on a real codebase.</h2>
+      <p class="section-sub">Before open-sourcing wrkl, we ran it on a multi-package production repository over 11 days (109 active coding hours). Every number below comes directly from git history and proxy logs, excluding lockfiles.</p>
     </div>
 
     <div class="audit-layout reveal">
       <div class="velocity-panel" data-ui="true">
         <div class="velocity-head">
-          <strong>Merged PRs across 10 active days</strong>
+          <strong>Merged PRs across active days</strong>
           <span class="velocity-readout" id="vel-readout">Peak Day 5 · 56 merged PRs</span>
         </div>
-        <div class="bar-chart" id="vel-chart" aria-label="Merged PR count across 10 active production days"></div>
+        <div class="bar-chart" id="vel-chart" aria-label="Merged PR count across active days"></div>
       </div>
 
       <div class="stepped-stats">
@@ -378,36 +378,36 @@ npx github:useworkloom/wrkl up
         </div>
         <div class="figure-tile">
           <div class="fig-num">225,285</div>
-          <div class="fig-label">Pure-code lines added</div>
-          <div class="fig-note">179,534 prod + 45,751 tests across 644 test files</div>
+          <div class="fig-label">Lines of code added</div>
+          <div class="fig-note">179,534 product code + 45,751 tests across 644 test files</div>
         </div>
         <div class="figure-tile">
           <div class="fig-num">109 hrs</div>
           <div class="fig-label">Active coding hours</div>
-          <div class="fig-note">144.2 agent-hours · 16.0m P50 build · 3.9m review</div>
+          <div class="fig-note">16m median build · 3.9m review · 2.7m merge queue</div>
         </div>
         <div class="figure-tile">
           <div class="fig-num">97.4%</div>
           <div class="fig-label">Prompt cache hit rate</div>
-          <div class="fig-note">8,505 proxied requests · hard daily USD caps</div>
+          <div class="fig-note">8,505 API requests · hard daily spending caps</div>
         </div>
       </div>
     </div>
   </section>
 
-  <!-- SECTION 8: UNIT ECONOMICS & LATEST-GEN MODEL ROUTING -->
+  <!-- SECTION 8: COST CONTROL & MODEL ROUTING -->
   <section class="wrap band" id="economics">
     <div class="section-head reveal">
-      <h2>What a merged PR actually costs.</h2>
-      <p class="section-sub">Our flagship-heavy mix averaged $6.12 per PR. Route builders to GPT-6.2 Sol, Sonnet 5.5, or Gemini 4 Helium and L1 reviewers to DeepSeek v4.1 Flash to cut spend 3× to 8× behind hard USD caps.</p>
+      <h2>Control what every merged PR costs.</h2>
+      <p class="section-sub">Use flagship models where architecture matters, and route routine coding and first-pass reviews to faster models behind hard daily dollar caps.</p>
     </div>
 
     <div class="econ-stage reveal">
       <div class="econ-top">
         <div class="scenario-tabs" role="tablist" aria-label="Model cost profiles">
-          <button class="sc-tab active" data-econ="flagship" type="button">Flagship Mix (Audited)</button>
-          <button class="sc-tab" data-econ="balanced" type="button">Balanced Workhorse</button>
-          <button class="sc-tab" data-econ="economy" type="button">Fast Audit + Economy</button>
+          <button class="sc-tab active" data-econ="flagship" type="button">Flagship Mix (Measured)</button>
+          <button class="sc-tab" data-econ="balanced" type="button">Balanced Mix</button>
+          <button class="sc-tab" data-econ="economy" type="button">Fast Economy</button>
         </div>
       </div>
 
@@ -415,15 +415,15 @@ npx github:useworkloom/wrkl up
         <div class="econ-hero">
           <div>
             <div class="econ-price" id="econ-price">$6.12 / PR</div>
-            <div style="font-size:16px;font-weight:700;opacity:0.92;margin-top:10px" id="econ-profile-name">GPT-6.3 Astra / Opus 5.5 / Gemini 4 Neon</div>
+            <div style="font-size:16px;font-weight:700;opacity:0.92;margin-top:10px" id="econ-profile-name">GPT-6.3 Astra · Claude Opus 5.5 · Gemini 4 Neon</div>
           </div>
-          <p id="econ-summary">Measured across 63 API-metered PRs ($385.87 total, 8,505 requests, 97.4% prompt cache hit). Built for heavy architectural refactors and multi-package migrations.</p>
+          <p id="econ-summary">Measured across 63 API-metered PRs ($385.87 total across 8,505 requests at 97.4% cache hit). Best for hard architecture changes and multi-package migrations.</p>
         </div>
 
         <div style="overflow-x:auto;min-width:0">
           <table class="econ-table" id="econ-table">
             <thead>
-              <tr><th>Role</th><th>Latest-Gen Models</th><th>Rate / Req</th><th>Est. Share</th></tr>
+              <tr><th>Role</th><th>Models</th><th>Rate / Req</th><th>Est. Share</th></tr>
             </thead>
             <tbody id="econ-tbody"></tbody>
           </table>
@@ -432,16 +432,16 @@ npx github:useworkloom/wrkl up
     </div>
   </section>
 
-  <!-- SECTION 9: POLYGLOT & MULTI-AGENT MCP CONFIGURATOR -->
+  <!-- SECTION 9: SETUP IN 60 SECONDS -->
   <section class="wrap band" id="setup">
     <div class="section-head reveal">
-      <h2>Polyglot repos. Any MCP client.</h2>
-      <p class="section-sub">Auto-detects your language, configures your test gate, updates .gitignore, and connects over HTTP /mcp or shared stdio.</p>
+      <h2>Works with your stack and your agent.</h2>
+      <p class="section-sub">One command detects your language and test runner, sets up git ignores, and connects to your preferred coding agent.</p>
     </div>
 
     <div class="switchboard-grid reveal">
       <div class="switch-card">
-        <h3>Stack auto-detection</h3>
+        <h3>Initialize your repo</h3>
         <div class="chip-row" id="lang-chips">
           <button class="chip-btn active" data-lang="ts" type="button">TypeScript</button>
           <button class="chip-btn" data-lang="rust" type="button">Rust</button>
@@ -458,7 +458,7 @@ npx github:useworkloom/wrkl up
       </div>
 
       <div class="switch-card">
-        <h3>MCP client connection</h3>
+        <h3>Connect your agent</h3>
         <div class="chip-row" id="client-chips">
           <button class="chip-btn active" data-client="claude" type="button">Claude Code</button>
           <button class="chip-btn" data-client="codex" type="button">Codex CLI</button>
@@ -474,13 +474,13 @@ npx github:useworkloom/wrkl up
     </div>
   </section>
 
-  <!-- SECTION 10: INTERACTIVE MECHANICAL SPLIT-FLAP DEPARTURE FOOTER (OPTION 1 UPGRADED) -->
+  <!-- SECTION 10: INTERACTIVE MECHANICAL SPLIT-FLAP DEPARTURE FOOTER -->
   <footer class="solari-footer" id="terminal-footer">
     <div class="wrap">
       <div class="solari-top">
-        <h2>Every branch arrives on one green trunk.</h2>
+        <h2>Run agents in parallel without the mess.</h2>
         <div class="solari-controls" role="tablist" aria-label="Departure board views">
-          <button class="sc-tab active" data-board="factory" type="button">Factory</button>
+          <button class="sc-tab active" data-board="factory" type="button">Overview</button>
           <button class="sc-tab" data-board="models" type="button">Models</button>
           <button class="sc-tab" data-board="workflow" type="button">Workflow</button>
           <button class="sc-tab" data-board="cli" type="button">Quickstart</button>
