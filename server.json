@@ -1,0 +1,38 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-07-09/server.schema.json",
+  "name": "dev.wrkl/wrkl",
+  "description": "Local MCP workspace, non-author code review gate, shared memory across /compact, and auto-rollback merge queue for parallel coding agents (Claude Code, Codex, Cursor, Antigravity, OpenCode).",
+  "status": "active",
+  "repository": {
+    "url": "https://github.com/useworkloom/wrkl",
+    "source": "github"
+  },
+  "version": "1.0.0",
+  "websiteUrl": "https://wrkl.dev",
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "@useworkloom/wrkl",
+      "version": "1.0.0",
+      "runtimeHint": "npx",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "WL_CTO_TMUX_TARGET",
+          "description": "Optional tmux target pane (e.g. wrkl-lead:0.0) for zero-token event wakeups on SPRINT_READY and escalations.",
+          "isRequired": false,
+          "isSecret": false
+        }
+      ]
+    }
+  ]
+}

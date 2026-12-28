@@ -1,10 +1,11 @@
 {
   "name": "@useworkloom/wrkl",
+  "mcpName": "dev.wrkl/wrkl",
   "version": "1.0.0",
-  "description": "The Open-Source Multi-Agent Software Factory — deterministic MCP control plane, merge queue, watchdog, Linear-grade Studio, and browser QA for coding agents.",
+  "description": "Run Claude Code, Codex, Cursor & Antigravity in parallel without breaking main — local MCP workspace, non-author code review & auto-rollback merge queue.",
   "type": "module",
   "license": "MIT",
-  "homepage": "https://useworkloom.com",
+  "homepage": "https://wrkl.dev",
   "repository": {
     "type": "git",
     "url": "https://github.com/useworkloom/wrkl.git"
@@ -35,6 +36,7 @@
     "scripts/public-audit.sh",
     "README.md",
     "LICENSE",
+    "server.json",
     ".env.example",
     "skills/"
   ],

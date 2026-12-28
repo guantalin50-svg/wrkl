@@ -1,0 +1,5 @@
+# Keep GitHub Linguist focused on core wrkl runtime code (JavaScript)
+site/** linguist-documentation
+docs/** linguist-documentation
+wrkl-extension/** linguist-vendored
+*.md linguist-documentation
