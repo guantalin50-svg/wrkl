@@ -223,7 +223,7 @@
                 </div>
                 <div style="display:flex;gap:6px;flex-wrap:wrap">
                   ${sel.previewUrl ? `<a href="${esc(sel.previewUrl)}" target="_blank" rel="noopener" class="btn-secondary" style="text-decoration:none;font-size:11.5px;padding:4px 9px">Artboard ↗</a>` : ''}
-                  ${sel.docUrl ? `<button type="button" class="btn-primary" id="kn-open-doc" style="font-size:11.5px;padding:4px 10px">Docs &amp; PDF ↗</button>` : ''}
+                  <button type="button" class="btn-primary" id="kn-open-doc" style="font-size:11.5px;padding:4px 10px">Docs &amp; PDF Engine ↗</button>
                   <button type="button" class="btn-secondary" id="kn-park-todo" style="font-size:11.5px;padding:4px 9px">Park in To-Dos</button>
                 </div>
               </div>
@@ -263,7 +263,26 @@
       });
     });
     root.querySelector('#kn-open-doc')?.addEventListener('click', () => {
-      if (sel?.docUrl) window.wrklUI?.openDocArtboard?.({ title: sel.title, url: sel.docUrl });
+      if (!sel) return;
+      if (sel.docUrl) {
+        window.wrklUI?.openDocArtboard?.({ title: sel.title, url: sel.docUrl });
+      } else if (sel.ref) {
+        window.wrklUI?.openDocArtboard?.({ title: sel.title, url: `/api/org/file-doc?ref=${encodeURIComponent(sel.ref)}` });
+      } else {
+        window.wrklUI?.openDocArtboard?.({
+          title: sel.title,
+          doc: {
+            id: sel.id,
+            title: sel.title,
+            subtitle: sel.sub || 'Knowledge Record',
+            kind: 'knowledge',
+            badge: String(sel.badge || 'KNOWLEDGE').toUpperCase(),
+            scope: 'GLOBAL',
+            author: 'Workloom Knowledge',
+            markdown: state.selectedContent || '_Empty document._',
+          },
+        });
+      }
     });
     root.querySelector('#kn-park-todo')?.addEventListener('click', () => {
       if (!sel) return;

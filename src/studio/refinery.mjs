@@ -60,12 +60,13 @@ function runGit(cwd, args, timeout = 45_000) {
   return runCmd('git', args, cwd, timeout);
 }
 
-export function createRefinery({ mcpPlane, home = process.env.HOME || '$HOME' }) {
-  const repoDir = join(home, 'workloom-foundry');
-  const worktreeDir = join(home, 'wl-tasks', 'refinery');
+export function createRefinery({ mcpPlane, home = process.env.HOME || '$HOME', verifyCommand = null, repoDir: customRepoDir = null, worktreeDir: customWorktreeDir = null, branchName: customBranchName = null } = {}) {
+  const repoDir = customRepoDir || join(home, 'workloom-foundry');
+  const worktreeDir = customWorktreeDir || join(home, 'wl-tasks', 'refinery');
   const stateDir = join(home, '.wl', 'studio');
   const stateFile = join(stateDir, 'refinery-state.json');
-  const branchName = 'wrkl/integration';
+  const branchName = customBranchName || 'wrkl/integration';
+  const configuredVerifyCmd = verifyCommand || process.env.WRKL_VERIFY_COMMAND || null;
 
   mkdirSync(stateDir, { recursive: true });
 

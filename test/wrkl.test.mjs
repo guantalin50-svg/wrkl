@@ -620,7 +620,7 @@ test('Build 1 & 2 & 3: Bi-Temporal AI Brain, Workloom Meet LiveKit Bridge, Dual-
     };
     const tList = await mcpCall('tools/list');
     const tNames = (tList.result?.tools || []).map((t) => t.name);
-    for (const reqTool of ['wl_projects_summary', 'wl_consult_start', 'wl_consult_list', 'wl_consult_get', 'wl_consult_ask', 'wl_consult_promote', 'wl_consult_rebake', 'wl_consult_approve', 'wl_cpo_start', 'wl_cpo_status', 'wl_cpo_reconcile', 'wl_call_create', 'wl_docs_sync']) {
+    for (const reqTool of ['wl_projects_summary', 'wl_consult_start', 'wl_consult_list', 'wl_consult_get', 'wl_consult_ask', 'wl_consult_promote', 'wl_consult_rebake', 'wl_consult_approve', 'wl_call_create', 'wl_docs_sync']) {
       assert.ok(tNames.includes(reqTool), `Missing CXO MCP tool: ${reqTool}`);
     }
     // Live voice toolbelt includes deep_web_research, inspect_codebase & consult_case_context
@@ -656,23 +656,6 @@ test('Build 1 & 2 & 3: Bi-Temporal AI Brain, Workloom Meet LiveKit Bridge, Dual-
     });
     const callData = JSON.parse(callCreateRes.result.content[0].text);
     assert.equal(callData.ok, true);
-
-    // Regression: wl_cpo_start & wl_cpo_status work cleanly via MCP (cpoRunner.startFullFlow)
-    const cpoStartRes = await mcpCall('tools/call', {
-      name: 'wl_cpo_start',
-      arguments: { goal: 'Track 2B: Narrow MCP tool onboarding & 1-tap Undo', contextHint: 'Linear precision UX', projectId: 'default' },
-    });
-    assert.ok(!cpoStartRes.result?.isError, `wl_cpo_start failed: ${JSON.stringify(cpoStartRes)}`);
-    const cpoStartData = JSON.parse(cpoStartRes.result.content[0].text);
-    assert.equal(cpoStartData.ok, true);
-    assert.ok(cpoStartData.runId && cpoStartData.runId.startsWith('CPO-'));
-    const cpoStatusRes = await mcpCall('tools/call', {
-      name: 'wl_cpo_status',
-      arguments: { runId: cpoStartData.runId },
-    });
-    const cpoStatusData = JSON.parse(cpoStatusRes.result.content[0].text);
-    assert.equal(cpoStatusData.ok, true);
-    assert.equal(cpoStatusData.run.id, cpoStartData.runId);
     assert.equal(callData.roundtable, true);
     assert.match(callData.studioCallUrl, /#live$/);
 
@@ -1638,6 +1621,84 @@ test('16. Studio v5: Embedded Terminal Sessions, Soft/Hard Budget Telemetry, Liv
     const xtermRes = await fetch(`${srv.url}/vendor/xterm/xterm.min.js`);
     assert.equal(xtermRes.status, 200);
     assert.equal(softAlertFired, null);
+  } finally {
+    await srv.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('17. wrkl v1.0 OSS Readiness: Polyglot detection, Harness Config, Project-Key Mapping, Watchdog Telemetry, Extension Zip & CPO Removal', async () => {
+  // 1. Polyglot verification auto-detection (Rust, Swift, Java, Ruby)
+  const rustTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wrkl-rust-'));
+  fs.writeFileSync(path.join(rustTmp, 'Cargo.toml'), '[package]\nname="demo"\n');
+  assert.equal(detectVerifyCommand(rustTmp), 'cargo test');
+  fs.rmSync(rustTmp, { recursive: true, force: true });
+
+  const swiftTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wrkl-swift-'));
+  fs.writeFileSync(path.join(swiftTmp, 'Package.swift'), '// swift-tools-version:6.0\n');
+  assert.equal(detectVerifyCommand(swiftTmp), 'swift test');
+  fs.rmSync(swiftTmp, { recursive: true, force: true });
+
+  const javaTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wrkl-java-'));
+  fs.writeFileSync(path.join(javaTmp, 'pom.xml'), '<project/>');
+  assert.equal(detectVerifyCommand(javaTmp), 'mvn test');
+  fs.rmSync(javaTmp, { recursive: true, force: true });
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wrkl-v1oss-'));
+  const regDir = path.join(tmp, '.wrkl', 'registry');
+  fs.mkdirSync(regDir, { recursive: true });
+  fs.writeFileSync(path.join(regDir, 'product.json'), JSON.stringify({ name: 'v1-oss', modules: {}, testingPolicy: {}, budgetPolicy: {} }));
+  fs.writeFileSync(path.join(regDir, 'decisions.json'), JSON.stringify({ decisions: [] }));
+  fs.writeFileSync(path.join(regDir, 'pitfalls.json'), JSON.stringify({ pitfalls: [] }));
+  const cfg = validateConfig({
+    ...buildDefaultConfig(tmp),
+    studio: { host: '127.0.0.1', port: 0, dataDir: '.wrkl/data', registryDir: '.wrkl/registry', artifactsDir: '.wrkl/artifacts' },
+  }, tmp);
+  const srv = await startStudioServer({ config: cfg, demoMode: true });
+  try {
+    // 2. Dead CPO tools removed from MCP tools/list
+    const toolsRes = await fetch(`${srv.url}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    }).then((r) => r.json());
+    const toolNames = new Set((toolsRes.result?.tools || []).map((t) => t.name));
+    assert.equal(toolNames.has('wl_cpo_start'), false, 'Dead CPO waterfall tool should be removed');
+    assert.equal(toolNames.has('wl_todo_list'), true, 'To-Do MCP tools must be exposed');
+
+    // 3. Harness Config GET/PATCH persists module toggles & polyglot verifyCommand
+    const patchCfg = await fetch(`${srv.url}/api/config`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ modules: { artboards: false, e2eGate: false }, refinery: { verifyCommand: 'cargo test' }, execution: { maxConcurrentAgents: 8 } }),
+    }).then((r) => r.json());
+    assert.equal(patchCfg.ok, true);
+    assert.equal(patchCfg.config.modules.artboards, false);
+    assert.equal(patchCfg.config.refinery.verifyCommand, 'cargo test');
+    const getCfg = await fetch(`${srv.url}/api/config`).then((r) => r.json());
+    assert.equal(getCfg.config.execution.maxConcurrentAgents, 8);
+
+    // 4. Project -> Virtual Key mapping persists cleanly
+    const mapRes = await fetch(`${srv.url}/api/system/project-vkeys`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectId: 'demo-app', keyName: 'harness-project-1' }),
+    }).then((r) => r.json());
+    assert.equal(mapRes.ok, true);
+    assert.equal(mapRes.mapping['demo-app'], 'harness-project-1');
+
+    // 5. Enriched System Telemetry includes baselines, delivery, watchdog & projectVkeys
+    const tel = await fetch(`${srv.url}/api/system/telemetry`).then((r) => r.json());
+    assert.equal(tel.ok, true);
+    assert.ok(tel.baselines && tel.delivery && tel.watchdog);
+    assert.equal(tel.projectVkeys['demo-app'], 'harness-project-1');
+
+    // 6. Browser extension .zip download serves valid PK archive
+    const zipRes = await fetch(`${srv.url}/api/extensions/wrkl-capture.zip`);
+    assert.equal(zipRes.status, 200);
+    const zipBuf = Buffer.from(await zipRes.arrayBuffer());
+    assert.equal(zipBuf.subarray(0, 2).toString('utf8'), 'PK', 'Extension zip must be a valid PK archive');
+    assert.ok(zipBuf.includes(Buffer.from('manifest.firefox.json')), 'Extension zip must include Firefox manifest');
   } finally {
     await srv.close();
     fs.rmSync(tmp, { recursive: true, force: true });

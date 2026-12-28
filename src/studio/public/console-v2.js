@@ -37,15 +37,15 @@
   const VIEW_LABELS = {
     home: 'Overview',
     todos: 'To-Dos & Notes',
-    terminal: 'CXO Terminal',
-    live: 'Builder Advisories',
-    departments: 'Specs & Artboards',
-    captures: 'Visual Captures',
-    briefing: 'Runners & Queue',
-    stories: 'Runners & Queue · Tasks',
-    inbox: 'Runners & Queue · Messages',
-    brain: 'Knowledge · Active Decisions',
-    org: 'Knowledge · Workspace Files',
+    terminal: 'Lead Terminal',
+    live: 'Deep Audits',
+    departments: 'Artboards & Specs',
+    captures: 'Captures & QA',
+    briefing: 'Agents & Queue',
+    stories: 'Agents & Queue · Tasks',
+    inbox: 'Agents & Queue · Messages',
+    brain: 'Knowledge',
+    org: 'Knowledge · Files',
     health: 'System',
   };
 
@@ -387,19 +387,57 @@
   function renderProjectPills() {
     const host = document.getElementById('v4-project-pills');
     const cur = getActiveProjectId();
+    const curObj = cachedProjects.find((p) => p.id === cur);
+    const curLabel = cur === 'all' ? `All Projects (${cachedProjects.length})` : (curObj?.name || cur);
     if (host) {
-      const items = [{ id: 'all', name: 'All Projects' }, ...cachedProjects.filter((p) => p.id !== 'all')];
-      host.innerHTML = items.map((p) => `
-        <button type="button" class="v4-proj-pill ${cur === p.id ? 'active' : ''}" data-proj="${esc(p.id)}">
-          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.name || p.id)}</span>
+      host.innerHTML = `
+        <button type="button" class="v5-proj-trigger" id="v5-proj-trigger" title="Switch workspace scope">
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(curLabel)}</span>
+          <span class="muted" style="flex-shrink:0">▾</span>
         </button>
-      `).join('');
-      host.querySelectorAll('.v4-proj-pill').forEach((btn) => {
-        btn.onclick = () => setProject(btn.dataset.proj);
-      });
+        <div class="v5-proj-popover" id="v5-proj-popover" style="display:none">
+          <input id="v5-proj-search" class="v2-input" placeholder="Search ${cachedProjects.length} projects…" autocomplete="off" />
+          <div id="v5-proj-list" class="v5-proj-list"></div>
+        </div>
+      `;
+      const trig = host.querySelector('#v5-proj-trigger');
+      const pop = host.querySelector('#v5-proj-popover');
+      const srch = host.querySelector('#v5-proj-search');
+      const listEl = host.querySelector('#v5-proj-list');
+      const items = [{ id: 'all', name: 'All Projects', sub: 'Workspace-wide view' }, ...[...cachedProjects].reverse().filter((p) => p.id !== 'all')];
+      const paintOpts = (q = '') => {
+        const ql = q.trim().toLowerCase();
+        const hits = items.filter((p) => !ql || `${p.id} ${p.name || ''}`.toLowerCase().includes(ql));
+        listEl.innerHTML = hits.map((p) => `
+          <button type="button" class="v5-proj-opt ${cur === p.id ? 'active' : ''}" data-proj="${esc(p.id)}">
+            <strong>${esc(p.name || p.id)}</strong>
+            <span class="mono muted">${esc(p.id)}</span>
+          </button>
+        `).join('') || '<div class="muted" style="padding:10px;font-size:12px">No matching projects.</div>';
+        listEl.querySelectorAll('.v5-proj-opt').forEach((b) => {
+          b.onclick = () => { pop.style.display = 'none'; setProject(b.dataset.proj); };
+        });
+      };
+      paintOpts();
+      trig.onclick = (e) => {
+        e.stopPropagation();
+        const open = pop.style.display !== 'block';
+        pop.style.display = open ? 'block' : 'none';
+        if (open) { paintOpts(); setTimeout(() => srch?.focus(), 20); }
+      };
+      srch.oninput = () => paintOpts(srch.value);
+      if (!window.__wrklProjDocClick) {
+        window.__wrklProjDocClick = true;
+        document.addEventListener('click', (e) => {
+          const p = document.getElementById('v5-proj-popover');
+          if (p && p.style.display === 'block' && !e.target.closest('#v4-project-pills')) p.style.display = 'none';
+        });
+      }
     }
     const crumbProj = document.getElementById('v2-crumb-proj');
     if (crumbProj) crumbProj.textContent = cur === 'all' ? 'all' : cur;
+    const capScope = document.getElementById('v4-cap-scope-chip');
+    if (capScope) capScope.textContent = cur === 'all' ? 'all' : cur;
   }
 
   function refreshActiveViewNow() {
@@ -456,22 +494,56 @@
     if (!body) return;
     if (wbActiveWorker !== 'summary') {
       if (label) label.textContent = `LIVE STREAM · ${wbActiveWorker.toUpperCase()}`;
-      body.innerHTML = '<div class="v4-wb-entry">Streaming worker log…</div>';
+      body.innerHTML = '<div class="v4-wb-entry">Streaming agent log…</div>';
       try {
-        const res = await apiJson(`/api/workers/${encodeURIComponent(wbActiveWorker)}/log?lines=120`);
-        const raw = res.log || res.output || '(no log lines yet)';
-        body.innerHTML = `<div class="v4-wb-entry is-ok"><div class="v4-wb-entry-tag"><span>${esc(wbActiveWorker)} · LIVE TAIL</span><span>${esc(res.status || 'live')}</span></div>${esc(raw)}</div>`;
+        const res = await apiJson(`/api/workers/${encodeURIComponent(wbActiveWorker)}/log?lines=140`);
+        const raw = Array.isArray(res.lines) ? res.lines.join('\n') : (res.log || res.output || '(no log lines yet)');
+        body.innerHTML = `<div class="v4-wb-entry is-ok"><div class="v4-wb-entry-tag"><span>${esc(res.label || wbActiveWorker)} · LIVE TAIL</span><span>${esc(res.state || 'live')}${res.pid ? ` · PID ${res.pid}` : ''}</span></div>${esc(raw)}</div>`;
         body.scrollTop = body.scrollHeight;
       } catch (err) {
         body.innerHTML = `<div class="v4-wb-entry is-warn">${esc(err.message)}</div>`;
       }
       return;
     }
-    if (label) label.textContent = `LIVE STREAM · ${getActiveProjectId().toUpperCase()}`;
-    const workerCards = cachedWorkers.filter((w) => w.running || w.enabled || w.state === 'working').slice(0, 6).map((w) => `
-      <div class="v4-wb-entry ${w.running ? 'is-ok' : ''}" style="cursor:pointer" data-wb-open="${esc(w.key || w.id)}">
-        <div class="v4-wb-entry-tag"><span>${esc(w.label || w.key || w.id)}</span><span>${esc(w.state || (w.running ? 'working' : 'watching'))}</span></div>
-        <div>${esc(w.currentTaskTitle || w.detail || w.statusText || 'Standing by on wl-mcp queue')}</div>
+    if (label) label.textContent = `LIVE TELEMETRY · ${getActiveProjectId().toUpperCase()}`;
+    const [tel, brief] = await Promise.all([
+      apiJson('/api/system/telemetry').catch(() => null),
+      apiJson(`/api/brief${getActiveProjectId() !== 'all' ? `?projectId=${encodeURIComponent(getActiveProjectId())}` : ''}`).catch(() => null),
+    ]);
+    const h = tel?.host || {};
+    const t = tel?.proxy?.totals || {};
+    const d = tel?.delivery || {};
+    const b = tel?.baselines || {};
+    const wd = tel?.watchdog?.events || [];
+    const cachePct = t.inTokensToday > 0 ? Math.round((t.cachedTokensToday / t.inTokensToday) * 100) : 0;
+
+    const metricsHtml = `
+      <div class="v4-wb-entry is-ok">
+        <div class="v4-wb-entry-tag"><span>HOST &amp; BUDGET PULSE</span><span>${esc(tel?.proxy?.utcDay || 'LIVE')}</span></div>
+        <div>RAM: <strong>${esc(h.usedMemGb ?? '--')}/${esc(h.totalMemGb ?? '--')} GiB</strong> · Load: <strong>${esc(h.load1m ?? '--')}</strong> · Disk free: <strong>${esc(h.disk?.freeGb ?? '--')} GiB</strong></div>
+        <div>Spend Today: <strong>$${Number(t.spentTodayUsd || 0).toFixed(2)}</strong> · Cache Hit: <strong>${cachePct}%</strong> (saved $${Number(t.cachedSavingsTodayUsd || 0).toFixed(2)})</div>
+        <div>Delivery: <strong>${d.mergedToday ?? 0}</strong> merged today · <strong>${d.mergedAll ?? 0}</strong> all-time · Build P50: <strong>${b.build?.p50Min ?? 0}m</strong> · Review P50: <strong>${b.review?.p50Min ?? 0}m</strong></div>
+      </div>
+    `;
+
+    const refHtml = brief?.refinery ? `
+      <div class="v4-wb-entry">
+        <div class="v4-wb-entry-tag"><span>MERGE QUEUE</span><span>${esc(brief.refinery.branch || 'integration')} @ ${esc(brief.refinery.head || 'HEAD')}</span></div>
+        <div>${esc(brief.refinery.lastMessage || 'Idle — watching for accepted tasks.')}</div>
+      </div>
+    ` : '';
+
+    const wdHtml = wd.slice(0, 3).map((ev) => `
+      <div class="v4-wb-entry is-warn">
+        <div class="v4-wb-entry-tag"><span>WATCHDOG · ${esc(ev.type)}</span><span>${esc(String(ev.at || '').slice(11, 19))}</span></div>
+        <div>${esc(ev.summary)}</div>
+      </div>
+    `).join('');
+
+    const workerCards = cachedWorkers.filter((w) => w.pid || w.running || w.state === 'working' || w.enabled).slice(0, 6).map((w) => `
+      <div class="v4-wb-entry ${w.pid || w.state === 'working' ? 'is-ok' : ''}" style="cursor:pointer" data-wb-open="${esc(w.key || w.id)}">
+        <div class="v4-wb-entry-tag"><span>${esc(w.label || w.key || w.id)}</span><span>${esc(w.state || 'watching')}${w.runs ? ` · ${w.runs} runs` : ''}</span></div>
+        <div>${esc(String(w.lastLine || w.currentTaskTitle || 'Standing by on wl-mcp queue').slice(0, 140))}</div>
       </div>
     `).join('');
     const replHtml = wbReplEntries.map((e) => `
@@ -480,7 +552,7 @@
         <div>${esc(e.text)}</div>
       </div>
     `).join('');
-    body.innerHTML = (replHtml || '') + (workerCards || '<div class="v4-wb-entry">Type <strong>:help</strong>, <strong>:sol</strong>, <strong>:geek</strong>, or <strong>:audit</strong> below — or click any runner tab above.</div>');
+    body.innerHTML = (replHtml || '') + metricsHtml + refHtml + wdHtml + (workerCards || '<div class="v4-wb-entry">Type <strong>:help</strong>, <strong>:geek</strong>, or <strong>:audit</strong> below — or click any agent tab above.</div>');
     body.querySelectorAll('[data-wb-open]').forEach((el) => {
       el.onclick = () => { wbActiveWorker = el.dataset.wbOpen; renderWorkbenchTabs(); renderWorkbenchBody(); };
     });
@@ -524,6 +596,20 @@
     }
   }
 
+  async function refreshGeekHud() {
+    const el = document.getElementById('v4-geek-stats');
+    if (!el) return;
+    try {
+      const tel = await apiJson('/api/system/telemetry');
+      const h = tel.host || {};
+      const t = tel.proxy?.totals || {};
+      const d = tel.delivery || {};
+      const b = tel.baselines || {};
+      const cachePct = t.inTokensToday > 0 ? Math.round((t.cachedTokensToday / t.inTokensToday) * 100) : 0;
+      el.textContent = `wrkl v1.0 · MERGED=${d.mergedToday || 0} today (${d.mergedAll || 0} all) · BUILD_P50=${b.build?.p50Min || 0}m · CACHE=${cachePct}% · SPEND=$${Number(t.spentTodayUsd || 0).toFixed(2)} · RAM=${h.usedMemGb}/${h.totalMemGb}G · LOAD=${h.load1m} · WATCHDOG=${tel.watchdog?.incidentCount || 0} events`;
+    } catch {}
+  }
+
   function toggleGeekHud(force) {
     const hud = document.getElementById('v4-geek-hud');
     const btn = document.getElementById('v4-geek-toggle');
@@ -531,6 +617,7 @@
     const next = typeof force === 'boolean' ? force : hud.style.display === 'none';
     hud.style.display = next ? 'flex' : 'none';
     if (btn) btn.classList.toggle('on', next);
+    if (next) refreshGeekHud();
     try { localStorage.setItem('wrkl_geek_hud', next ? '1' : '0'); } catch {}
   }
 
@@ -602,22 +689,32 @@
             </div>
             <div class="v4-progress-track"><div class="v4-progress-fill" id="home-wave-progress-bar" style="width:24%"></div></div>
 
-            <div class="v4-ab-grid">
+            <div class="v4-ab-grid" style="grid-template-columns:repeat(4,minmax(0,1fr))">
               <div class="v4-ab-card is-sol">
-                <div class="v4-ab-kicker" style="color:var(--v2-good)">GPT-6.2 SOL · ACTIVE FLEET</div>
-                <div class="v4-ab-val" id="home-ab-sol-val">--</div>
-                <div class="v4-ab-sub" id="home-ab-sol-sub">3 A/B slots · ~78% cheaper / turn</div>
+                <div class="v4-ab-kicker" style="color:var(--v2-good)">DONE / MERGED</div>
+                <div class="v4-ab-val" id="home-del-done">--</div>
+                <div class="v4-ab-sub" id="home-del-done-sub">Merged to integration</div>
               </div>
               <div class="v4-ab-card is-astra">
-                <div class="v4-ab-kicker" style="color:var(--v2-accent)">GPT-6.3 ASTRA · FLAGSHIP</div>
-                <div class="v4-ab-val" id="home-ab-astra-val">--</div>
-                <div class="v4-ab-sub" id="home-ab-astra-sub">5 slots · 10M TPM headroom</div>
+                <div class="v4-ab-kicker" style="color:var(--v2-accent)">ACTIVE / REVIEW</div>
+                <div class="v4-ab-val" id="home-del-active">--</div>
+                <div class="v4-ab-sub" id="home-del-active-sub">In progress right now</div>
+              </div>
+              <div class="v4-ab-card">
+                <div class="v4-ab-kicker">PENDING QUEUE</div>
+                <div class="v4-ab-val" id="home-del-pending">--</div>
+                <div class="v4-ab-sub" id="home-del-pending-sub">Ready for pickup</div>
+              </div>
+              <div class="v4-ab-card">
+                <div class="v4-ab-kicker">SPEND TODAY · P50</div>
+                <div class="v4-ab-val" id="home-del-spend">--</div>
+                <div class="v4-ab-sub" id="home-del-spend-sub">Build &amp; review speed</div>
               </div>
             </div>
 
             <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-              <button class="btn-primary" id="home-open-eng-btn" type="button">Inspect Runners &amp; Queue</button>
-              <button class="btn-secondary" id="home-open-reports" type="button">All Builder Advisories →</button>
+              <button class="btn-primary" id="home-open-eng-btn" type="button">Inspect Agents &amp; Queue</button>
+              <button class="btn-secondary" id="home-open-reports" type="button">All Deep Audits →</button>
               <span class="mono muted" style="font-size:11.5px;margin-left:auto" id="home-stat-eng-sub">Loading wave…</span>
             </div>
           </div>
@@ -765,18 +862,42 @@
       });
     });
 
-    // 3. Wave Progress & Brief
+    // 3. Wave Progress, Delivery Counts & Spend Telemetry
     apiJson(`/api/brief${pq}`).catch(() => ({})).then((brief) => {
       const totalTasks = brief.counts?.total ?? brief.tasks?.length ?? 0;
-      const activeTasks = (brief.counts?.inProgress || 0) + (brief.counts?.inReview || brief.counts?.review || 0);
-      const mergedTasks = brief.counts?.merged || 0;
+      const inProg = brief.counts?.inProgress || 0;
+      const inRev = brief.counts?.inReview || brief.counts?.review || 0;
+      const activeTasks = inProg + inRev;
+      const mergedTasks = brief.counts?.merged || brief.counts?.closed || 0;
+      const pendingTasks = Math.max(0, totalTasks - mergedTasks - activeTasks);
       const pct = totalTasks ? Math.min(100, Math.round((mergedTasks / totalTasks) * 100)) : 0;
       const bar = document.getElementById('home-wave-progress-bar');
-      if (bar) bar.style.width = `${Math.max(8, pct)}%`;
+      if (bar) bar.style.width = `${Math.max(4, pct)}%`;
       const lbl = document.getElementById('home-wave-progress-lbl');
-      if (lbl) lbl.textContent = `${mergedTasks} of ${totalTasks} merged (${pct}%)`;
+      if (lbl) lbl.textContent = `${mergedTasks} of ${totalTasks} done (${pct}%)`;
+      const doneEl = document.getElementById('home-del-done');
+      if (doneEl) doneEl.textContent = String(mergedTasks);
+      const doneSub = document.getElementById('home-del-done-sub');
+      if (doneSub) doneSub.textContent = `of ${totalTasks} total (${pct}%)`;
+      const actEl = document.getElementById('home-del-active');
+      if (actEl) actEl.textContent = String(activeTasks);
+      const actSub = document.getElementById('home-del-active-sub');
+      if (actSub) actSub.textContent = `${inProg} building · ${inRev} in review`;
+      const penEl = document.getElementById('home-del-pending');
+      if (penEl) penEl.textContent = String(pendingTasks);
+      const penSub = document.getElementById('home-del-pending-sub');
+      if (penSub) penSub.textContent = (brief.counts?.blocked || brief.counts?.needsLead) ? `${brief.counts.blocked || brief.counts.needsLead} needs attention` : 'Ready in queue';
       const sub = document.getElementById('home-stat-eng-sub');
-      if (sub) sub.textContent = activeTasks ? `${activeTasks} active · ${mergedTasks} merged` : `${mergedTasks} merged · standing by`;
+      if (sub) sub.textContent = activeTasks ? `${activeTasks} active · ${pendingTasks} pending · ${mergedTasks} done` : `${mergedTasks} done · ${pendingTasks} pending`;
+    });
+    apiJson('/api/system/telemetry').catch(() => null).then((tel) => {
+      if (!tel) return;
+      const sp = document.getElementById('home-del-spend');
+      const spSub = document.getElementById('home-del-spend-sub');
+      if (sp) sp.textContent = `$${Number(tel.proxy?.totals?.spentTodayUsd || 0).toFixed(2)}`;
+      if (spSub) spSub.textContent = `Build P50 ${tel.baselines?.build?.p50Min || 0}m · Rev ${tel.baselines?.review?.p50Min || 0}m`;
+      const podSpend = document.getElementById('v4-pod-spend');
+      if (podSpend) podSpend.textContent = `$${Number(tel.proxy?.totals?.spentTodayUsd || 0).toFixed(0)} today`;
     });
 
     // 4. Live Workers & Sol vs Astra Telemetry (active/running workers sorted first + 0ms paint from cache!)
@@ -1501,6 +1622,17 @@
         chordTimer = setTimeout(() => { chordPrefix = ''; }, 900);
       }
     });
+
+    // 4. Morphing Sticky Dynamic Island Capsule on scroll
+    const topbar = document.getElementById('v4-topbar');
+    const capScopeChip = document.getElementById('v4-cap-scope-chip');
+    const onScrollMorph = () => {
+      const scrolled = window.scrollY > 44;
+      topbar?.classList.toggle('is-morphed', scrolled);
+      if (capScopeChip) capScopeChip.style.display = scrolled ? 'inline-flex' : 'none';
+    };
+    window.addEventListener('scroll', onScrollMorph, { passive: true });
+    onScrollMorph();
 
     const hashView = (location.hash || '').replace(/^#/, '').split('?')[0];
     if (hashView && document.getElementById(`view-${hashView}`)) switchView(hashView);

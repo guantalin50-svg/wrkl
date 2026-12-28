@@ -14,7 +14,6 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { createAiBrain } from './brain.mjs';
 import { createMeetBridge } from './meet-bridge.mjs';
-import { createCpoRunner } from './cpo-runner.mjs';
 import { createConsultancyEngine } from './consultancy.mjs';
 
 export const CXO_TOOLS = [
@@ -97,13 +96,13 @@ export const CXO_TOOLS = [
   },
   {
     name: 'wl_consult_promote',
-    description: 'Explicitly promote a private MBB Consulting Case recommendation into Active Team workflows (ONLY call after CEO approval!).',
+    description: 'Promote an approved Deep Audit into active engineering or visual design (ONLY call after owner approval): generate_artboard creates an interactive Design Artboard directly from the audit; fast_track_story queues build waves; lock_decision locks an evergreen rule.',
     inputSchema: {
       type: 'object',
       properties: {
         caseId: { type: 'string' },
-        target: { type: 'string', enum: ['cpo_full_flow', 'fast_track_story', 'lock_decision'] },
-        selectedOption: { type: 'string', description: 'Which strategic option the CEO approved (e.g. "Option A: Pragmatic 80/20").' },
+        target: { type: 'string', enum: ['generate_artboard', 'fast_track_story', 'lock_decision'] },
+        selectedOption: { type: 'string', description: 'Which strategic option was approved.' },
       },
       required: ['caseId', 'target'],
     },
@@ -132,42 +131,6 @@ export const CXO_TOOLS = [
         notes: { type: 'string' },
       },
       required: ['caseId'],
-    },
-  },
-  {
-    name: 'wl_cpo_start',
-    description: 'Launch the autonomous 4-pass CPO pipeline (Live Web Research -> CPO PRD -> Interactive UI Artboard -> Independent CTO Feasibility Gate).',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        goal: { type: 'string', description: 'Product/feature goal.' },
-        contextHint: { type: 'string' },
-        projectId: { type: 'string' },
-      },
-      required: ['goal'],
-    },
-  },
-  {
-    name: 'wl_cpo_status',
-    description: 'Check active or completed CPO pipeline runs, generated artifact IDs (RES/PRD/DES/FEAS), and clickable Artboard preview URLs.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        runId: { type: 'string', description: 'Optional specific CPO run ID (omit to list recent runs).' },
-      },
-    },
-  },
-  {
-    name: 'wl_cpo_reconcile',
-    description: 'Reconcile a CPO PRD with an independent CTO Feasibility Report and CEO guidance to produce a reconciled v2 PRD.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        prdId: { type: 'string' },
-        feasibilityId: { type: 'string' },
-        ceoNotes: { type: 'string' },
-      },
-      required: ['prdId', 'feasibilityId'],
     },
   },
   {
@@ -206,14 +169,13 @@ function getStudioBase() {
 
 function ensureServices(plane) {
   const aiBrain = plane._aiBrain || (plane._aiBrain = createAiBrain({ dataDir: plane.dataDir, mcpPlane: plane, repoDir: plane.repoDir }));
-  const cpoRunner = plane._cpoRunner || (plane._cpoRunner = createCpoRunner({ mcpPlane: plane, repoDir: plane.repoDir, artifactsDir: plane.artifactsDir }));
-  const meetBridge = plane._meetBridge || (plane._meetBridge = createMeetBridge({ mcpPlane: plane, dataDir: plane.dataDir, aiBrain, cpoRunner }));
-  const consultancy = plane._consultancy || (plane._consultancy = createConsultancyEngine({ mcpPlane: plane, dataDir: plane.dataDir, repoDir: plane.repoDir, aiBrain, cpoRunner }));
-  return { aiBrain, cpoRunner, meetBridge, consultancy };
+  const meetBridge = plane._meetBridge || (plane._meetBridge = createMeetBridge({ mcpPlane: plane, dataDir: plane.dataDir, aiBrain }));
+  const consultancy = plane._consultancy || (plane._consultancy = createConsultancyEngine({ mcpPlane: plane, dataDir: plane.dataDir, repoDir: plane.repoDir, aiBrain }));
+  return { aiBrain, meetBridge, consultancy };
 }
 
 export async function handleCxoToolCall({ name, args = {}, plane }) {
-  const { aiBrain, cpoRunner, meetBridge, consultancy } = ensureServices(plane);
+  const { aiBrain, meetBridge, consultancy } = ensureServices(plane);
   const base = getStudioBase();
 
   if (name === 'wl_projects_summary') {
@@ -372,42 +334,6 @@ export async function handleCxoToolCall({ name, args = {}, plane }) {
       pdfUrl: `${base}/api/consultancy/engagements/${encodeURIComponent(args.caseId)}/pdf`,
       deckUrl: out?.engagement?.deckUrl ? `${base}${out.engagement.deckUrl}` : null,
     };
-  }
-
-  if (name === 'wl_cpo_start') {
-    const out = typeof cpoRunner.startFullFlow === 'function'
-      ? cpoRunner.startFullFlow({
-        goal: args.goal,
-        contextHint: args.contextHint || '',
-        designBar: args.designBar || args.contextHint || '',
-        searchQueries: Array.isArray(args.searchQueries) ? args.searchQueries : [],
-        referenceUrls: Array.isArray(args.referenceUrls) ? args.referenceUrls : [],
-        projectId: args.projectId || null,
-      })
-      : { ok: true, run: cpoRunner.startRun({ goal: args.goal, designBar: args.designBar || args.contextHint || '', projectId: args.projectId || null }) };
-    return { ok: true, ...out, runId: out.runId || out.run?.id || null, studioUrl: `${base}/#departments` };
-  }
-
-  if (name === 'wl_cpo_status') {
-    if (args.runId) {
-      const run = cpoRunner.getRun(args.runId);
-      if (!run) throw new Error(`CPO run '${args.runId}' not found.`);
-      return {
-        ok: true,
-        run,
-        artboardPreviewUrl: run.artifacts?.design ? `${base}/api/artifacts/${run.artifacts.design}/preview` : null,
-        studioUrl: `${base}/#departments`,
-      };
-    }
-    return { ok: true, runs: cpoRunner.listRuns().slice(0, 10), studioUrl: `${base}/#departments` };
-  }
-
-  if (name === 'wl_cpo_reconcile') {
-    return cpoRunner.reconcileWithFeasibility({
-      prdId: args.prdId,
-      feasibilityId: args.feasibilityId,
-      ceoNotes: args.ceoNotes || '',
-    });
   }
 
   if (name === 'wl_call_create') {

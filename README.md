@@ -1,69 +1,63 @@
-# `wrkl` — The Anti-Slop Monorepo Software Factory
+# `wrkl` v1.0 — The Open-Source Multi-Agent Software Factory
 
-Built by **[Workloom](https://useworkloom.com)** · MIT Licensed · Zero Runtime Dependencies (Node 22+)
+Built by **[Workloom](https://useworkloom.com)** · MIT Licensed · Zero Runtime Dependencies (Node 22+) · Polyglot (JS/TS, Rust, Python, Go, Java, Swift, Ruby)
 
-`wrkl` is a deterministic, provider-agnostic **MCP control plane and multi-agent engineering harness** that turns parallel coding agents into a disciplined software factory — with exclusive file-path locks, a serialized merge train (**Refinery**), server-side diff integrity audits, active 3-layer memory, and a **Playwright Visual Polish Critic**.
+`wrkl` is a deterministic, provider-agnostic **MCP control plane + Linear-grade Studio** that turns coding agents (**Claude Code, Codex CLI, Cursor, Antigravity, Gemini CLI, OpenCode**) into a coordinated, self-verifying engineering team — running 100% locally on your laptop or scaled out on your own Linux VM.
+
+---
+
+## Real Production Proof (Audited Git & Ledger Data)
+Built to ship Workloom CRM — in **11.7 days** with **1 founder + 1 Linux VM**:
+- **311 merged PRs** (`foundry/integration`, peaking at **56 merged PRs/day**)
+- **216,501 pure-code LOC** shipped (**+174k prod + 41.5k tests** across 574 test files; lockfiles & generated files excluded)
+- **300 LOC median / 617 LOC mean per PR** across ~10 files — **97.8% task completion**
+- **15.9m median build**, **3.8m median peer review**, **2.7m median merge queue**, **97% prompt cache hit rate** through the built-in virtual-key budget proxy
 
 ---
 
 ## Quickstart (60 Seconds)
 
-### Try the Studio Control Room (Zero API Keys Required)
+### 1. Try Studio v1.0 Instantly (Zero API Keys Required)
 ```bash
 npx @useworkloom/wrkl demo
 ```
-Opens the **Obsidian Telemetry** dashboard at `http://127.0.0.1:4310` with a seeded wave, Before/After Visual PoW lightbox, Decision Ledger, owner-locked threaded Inbox, and `/mcp` endpoint.
+Opens Studio at `http://127.0.0.1:4310` with seeded agents, draggable Visual PoW comparisons, To-Dos & Project Health Pulses, Knowledge Finder, Lead Terminal, and `/mcp`.
 
-### Initialize in Your Repo
+### 2. Initialize in Any Git Repo (Polyglot)
 ```bash
 npx @useworkloom/wrkl init
 npx @useworkloom/wrkl up
 ```
-`wrkl init` verifies Git + Node 22+, auto-detects your monorepo verification command (Turborepo, Nx, pnpm, npm, Go, or pytest), and scaffolds `wrkl.config.json`, `.env.example`, and `.wrkl/registry/`.
+`wrkl init` auto-detects your language and verification command (**Turborepo, Nx, pnpm/npm, Rust `Cargo.toml`, Go `go.mod`, Python `pytest`, Java/Kotlin Maven/Gradle, Swift `Package.swift`, Ruby `rspec`**) and scaffolds `wrkl.config.json` + `.wrkl/registry/`.
 
-*(Python users can also install the CLI shim via `pip install wrkl`.)*
-
----
-
-## The 4 Core Differentiators
-
-1. **Deterministic Refinery Merge Train**
-   - Serialized `git merge --no-ff` onto your integration branch with pre-flight `git merge-tree` conflict detection before review even starts.
-   - Config-driven affected-only verification (`refinery.verifyCommand`), warm build cache, exact `preMergeSha` rollback on failure, and instant `WAVE_COMPLETE` push events.
-2. **Server-Side Diff Integrity Audit (`wl_task_submit_pow`)**
-   - Deterministically blocks empty `0`-file commits and newly introduced `.skip(`, `.only(`, `@ts-ignore`, `@ts-nocheck`, or `eslint-disable` shortcuts at the control plane before a reviewer ever wastes tokens.
-3. **Active 3-Layer Operational & Architectural Memory**
-   - **Decision Ledger (`decisions.json`):** Hard-capped at `<= 20` crisp rules (`<= 240` chars each), automatically injected into every worker's context pack so agents never reverse architectural rulings.
-   - **Auto-Distilled Pitfalls (`pitfalls.json`):** Every rejected review or Refinery rollback appends a path-scoped lesson; repeated mistakes increment `occurrences` and flag `promoteToGuardrail: true`.
-   - **Learned Timing Baselines (`baselines.json`):** Tracks rolling `p50` / `p90` durations per `(stage, scope)` so **Deacon** (the external watchdog) proactively detects stalled runs and memory throttling.
-4. **Playwright Visual Polish Critic & Before/After Visual PoW**
-   - UI tasks attach real Before/After PNG screenshots rendered in Studio's side-by-side lightbox (auto-pruned 48h after merge).
-   - Every UI wave can automatically spawn a bounded (`maxReviewRounds: 2`) **Visual Polish Critic** pass that drives real Playwright interactions (`click`, `Escape`, scroll, refresh, mobile + desktop viewports) before closing the wave.
+### 3. Access From Your Tablet or Phone (Optional)
+```bash
+npx @useworkloom/wrkl share
+```
+Helps expose your local MacBook/Linux Studio privately via **Tailscale Serve** or **Cloudflare Tunnel**.
 
 ---
 
-## Real Production Proof
+## What's Inside `wrkl` v1.0
 
-Proven internally at **[Workloom](https://useworkloom.com)** on a 100-package production TypeScript monorepo:
-- **51 merged tasks in ~12 hours** (`32/32` across 5 strictly-gated waves in **5h 44m** overnight, **487 files**, **+9,184 / -2,252 lines**)
-- **0 git merge conflicts** & **0 state clobbers**
-- **88% first-pass review acceptance** (`0.41` avg rework rounds/task)
-- **57/57 live Playwright E2E green** & **44/44 apps at 0 audit findings**
-- **96% prompt-cache hit rate** on Azure AI Foundry (`DeepSeek-V4.1-Flash-1017` via zero-key Entra ID Managed Identity)
-
----
-
-## ToS & Auth
-
-`wrkl` is strictly a **deterministic orchestration and governance layer** (file-path locks, Refinery merge queue, Diff Integrity Audit, 3-layer memory, Playwright Visual Polish Critic, and optional hard-USD spend circuit breakers).
-
-- **Cloud APIs are the primary parallel engine:** Configure Azure AI Foundry (via Entra ID/OIDC or API key), OpenAI API, Anthropic API, or Gemini API in `wrkl.config.json` with configurable soft/hard daily USD caps.
-- **Unmodified local CLIs only:** `wrkl` spawns the user's locally installed official binaries (`claude`, `codex`, `agy`, `opencode`) strictly via supported headless CLI / MCP interfaces, allowing **at most one local runner per provider**.
-- **Zero credential harvesting or account pooling:** `wrkl` never proxies OAuth tokens, never reads local CLI credential stores, never calls undocumented internal provider endpoints, and does **not** support multi-account consumer subscription pooling. When a local CLI hits a rate limit, work fails over strictly to a configured Cloud API or another provider.
+1. **Deterministic Merge Queue & Watchdog**
+   - Serialized `git merge --no-ff` onto your integration branch with config-driven verification (`refinery.verifyCommand`), exact `preMergeSha` auto-rollback on failure, and Watchdog recovery for rate limits, stalls, and OOMs.
+2. **Embedded Lead Terminal (Desktop + Tablet)**
+   - Live WebSocket PTY (`xterm.js` bundled locally — zero CDN) attached to your persisted `tmux` session or local shell, with tablet quick-keys (`Esc`, `Tab`, `Ctrl+C`, `/compact`) and a bottom chat composer.
+3. **Anti-Rot To-Dos, Notes & Project Health Pulses (`wl_todo_*`, `wl_project_pulse_*`)**
+   - 4 horizons (**Inbox / Triage**, **Now · Short-Lived**, **Later · Long-Lived**, **Personal & Notes**).
+   - Private notes stay **100% invisible** to AI agents; top 10 active `Now` items auto-inject into `wl_context_get` so nothing is forgotten across `/compact`, and linked tasks auto-close on Merge Queue integration.
+4. **Deep Audits → Interactive Artboards → Build Waves**
+   - Fact-checked codebase + web research + Red-Team brief rendered in **Docs & PDF Artboard**, 1-click **Interactive React Design Artboards**, and direct promotion into Build Waves.
+5. **Captures & QA (Chrome / Edge / Brave + Firefox Extension)**
+   - Download the `wrkl-capture` browser extension directly from **System → Integrations** (`GET /api/extensions/wrkl-capture.zip`) to drop visual bug pins, record 90s DOM replays, HAR/WebSocket traces, and AI-narrated walkthroughs.
+6. **System Telemetry, Hard/Soft Budgets & Full Harness Config**
+   - Track P50/P90 build & review speed, Watchdog incidents, cost per merged PR, per-model/per-agent spend, Project → Virtual Key mapping, live Hard & Soft daily USD caps, and turn any workflow module ON/OFF from Studio.
 
 ---
 
-## Built by Workloom
-
-`wrkl` was built to power **[Workloom](https://useworkloom.com)** — the AI-native CRM & workspace OS.
-Contributions, issues, and adapters are welcome under the [MIT License](./LICENSE).
+## Verify Locally
+```bash
+npm run verify
+```
+Runs `scripts/public-audit.sh` (ensuring zero secrets, internal hostnames, or `.skip` shortcuts) + the full integration test suite (`node --test`).

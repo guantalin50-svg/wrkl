@@ -19,6 +19,16 @@ export const ALLOWED_LIVE_PROVIDERS = new Set(['azure-foundry', 'openai-realtime
 export const ALLOWED_DESIGN_PROVIDERS = new Set(['artboards', 'stitch', 'figma', 'penpot', 'local-html']);
 export const ALLOWED_QA_PROVIDERS = new Set(['azure-foundry', 'openai', 'gemini', 'local-heuristic']);
 
+export function detectHasFrontend(repoDir) {
+  const markers = ['next.config.js', 'next.config.mjs', 'next.config.ts', 'vite.config.ts', 'vite.config.js', 'index.html', 'apps/web', 'src/App.tsx', 'src/App.jsx'];
+  if (markers.some((m) => existsSync(join(repoDir, m)))) return true;
+  try {
+    const pkg = JSON.parse(readFileSync(join(repoDir, 'package.json'), 'utf8'));
+    const deps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
+    return Boolean(deps.react || deps.next || deps.vue || deps.svelte || deps['@angular/core'] || deps.astro);
+  } catch { return false; }
+}
+
 export function detectVerifyCommand(repoDir) {
   if (existsSync(join(repoDir, 'turbo.json'))) {
     if (existsSync(join(repoDir, 'pnpm-lock.yaml'))) {
@@ -29,6 +39,13 @@ export function detectVerifyCommand(repoDir) {
   if (existsSync(join(repoDir, 'nx.json'))) {
     return 'npx nx affected -t typecheck --base={{preMergeSha}}';
   }
+  if (existsSync(join(repoDir, 'Cargo.toml'))) return 'cargo test';
+  if (existsSync(join(repoDir, 'go.mod'))) return 'go test ./...';
+  if (existsSync(join(repoDir, 'pyproject.toml')) || existsSync(join(repoDir, 'pytest.ini')) || existsSync(join(repoDir, 'requirements.txt'))) return 'pytest';
+  if (existsSync(join(repoDir, 'Package.swift'))) return 'swift test';
+  if (existsSync(join(repoDir, 'pom.xml'))) return 'mvn test';
+  if (existsSync(join(repoDir, 'build.gradle')) || existsSync(join(repoDir, 'build.gradle.kts'))) return './gradlew test';
+  if (existsSync(join(repoDir, 'Gemfile'))) return 'bundle exec rspec';
   if (existsSync(join(repoDir, 'package.json'))) {
     try {
       const pkg = JSON.parse(readFileSync(join(repoDir, 'package.json'), 'utf8'));
@@ -36,8 +53,6 @@ export function detectVerifyCommand(repoDir) {
       if (pkg.scripts?.test) return 'npm test';
     } catch { /* ignore */ }
   }
-  if (existsSync(join(repoDir, 'go.mod'))) return 'go test ./...';
-  if (existsSync(join(repoDir, 'pyproject.toml')) || existsSync(join(repoDir, 'pytest.ini'))) return 'pytest';
   return 'echo "Configure refinery.verifyCommand in wrkl.config.json"';
 }
 
@@ -58,6 +73,35 @@ export function buildDefaultConfig(repoDir) {
       registryDir: '.wrkl/registry',
       worktreesDir: '.wrkl/worktrees',
       artifactsDir: '.wrkl/artifacts',
+    },
+    modules: (() => {
+      const hasUi = detectHasFrontend(absRepo);
+      return {
+        deepAudits: true,
+        artboards: hasUi,
+        capturesQa: hasUi,
+        todosAndNotes: true,
+        leadTerminal: true,
+        visualPolishCritic: hasUi,
+        e2eGate: hasUi,
+      };
+    })(),
+    execution: {
+      mode: 'local', // 'local' (macOS/Linux laptop) | 'remote_vm' (SSH / Tailscale dedicated VM)
+      remoteHost: '',
+      remoteStudioUrl: '',
+      maxConcurrentAgents: 4,
+      fleetMode: 'focus', // 'focus' | 'parallel'
+      perProjectReviewLead: true,
+      maxReviewRounds: 2,
+    },
+    integrations: {
+      webhooks: {
+        slackUrl: '',
+        discordUrl: '',
+        customUrl: '',
+        events: ['wave_complete', 'soft_cap_hit', 'watchdog_alert'],
+      },
     },
     contracts: {
       productBiblePath: 'PRODUCT_BIBLE.md',

@@ -2,7 +2,7 @@
  * Shared HTTP Route Handler for All Multi-Department Endpoints (80/20 Core).
  * Mounted cleanly by BOTH open-source `wrkl` Studio and internal Workloom Studio.
  */
-import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, statSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { extname, join, resolve, dirname } from 'node:path';
 import { readRepoContracts, resolveArtifactsDir } from './artifacts.mjs';
@@ -133,6 +133,38 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
         try {
           const out = readOrgFile({ ref, mcpPlane, repoDir: effectiveRepoDir, skillsDirs: defaultSkillsDirs });
           return sendJson(res, 200, out);
+        } catch (err) {
+          return sendJson(res, 404, { error: err?.message || 'File not found' });
+        }
+      }
+
+      if (req.method === 'GET' && pathname === '/api/org/file-doc') {
+        const ref = url.searchParams.get('ref') || '';
+        const defaultSkillsDirs = [
+          ...skillsDirs,
+          join(effectiveRepoDir, 'skills'),
+          join(process.env.HOME || '/tmp', '.agents', 'skills'),
+        ];
+        try {
+          const out = readOrgFile({ ref, mcpPlane, repoDir: effectiveRepoDir, skillsDirs: defaultSkillsDirs });
+          const html = renderDocArtboardHtml({
+            id: ref,
+            title: out.title || ref,
+            subtitle: out.path || ref,
+            kind: 'doc',
+            badge: String(ref.split(':')[0] || 'DOCUMENT').toUpperCase(),
+            scope: 'KNOWLEDGE',
+            author: 'Workloom Studio',
+            updatedAt: new Date().toISOString().slice(0, 10),
+            markdown: out.content || out.markdown || '_Empty document._',
+          }, {
+            embed: url.searchParams.get('embed') === '1',
+            pdfPreview: url.searchParams.get('pdf') === '1',
+            autoPrint: url.searchParams.get('print') === '1',
+          });
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', ...CAPTURE_CORS });
+          res.end(html);
+          return true;
         } catch (err) {
           return sendJson(res, 404, { error: err?.message || 'File not found' });
         }
@@ -1276,10 +1308,177 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
         return sendJson(res, out.ok ? 200 : 400, out, CAPTURE_CORS);
       }
 
-      // ─── System Telemetry & Live Hard/Soft Virtual-Key Cap Management ───
+      // ─── System Telemetry, Watchdog, Project-to-Key Mapping, Harness Config & Extension Hub ───
       const vkeyPort = Number(process.env.WRKL_VKEY_PORT || 4311);
       const studioDataDir = dirname(mcpPlane.dataDir || join(process.env.HOME || '/tmp', '.wl', 'studio', 'mcp'));
       const getLocalVkeyProxy = () => (mcpPlane._localVkeyProxy || (mcpPlane._localVkeyProxy = createVirtualKeyProxy({ dataDir: studioDataDir })));
+      const projectVkeysFile = join(studioDataDir, 'project-vkeys.json');
+      const harnessCfgFile = join(studioDataDir, 'harness-config.json');
+      const extStatusRef = mcpPlane._extStatus || (mcpPlane._extStatus = { connectedAt: null, browser: null, version: null });
+
+      const readProjectVkeys = () => {
+        try {
+          if (existsSync(projectVkeysFile)) return JSON.parse(readFileSync(projectVkeysFile, 'utf8')) || {};
+        } catch {}
+        return {};
+      };
+      const writeProjectVkeys = (map) => {
+        mkdirSync(studioDataDir, { recursive: true });
+        const tmp = `${projectVkeysFile}.tmp`;
+        writeFileSync(tmp, JSON.stringify(map, null, 2) + '\n', 'utf8');
+        renameSync(tmp, projectVkeysFile);
+      };
+
+      const readHarnessConfig = () => {
+        const defaults = {
+          version: '1.0',
+          modules: {
+            deepAudits: true,
+            artboards: true,
+            capturesQa: true,
+            todosAndNotes: true,
+            leadTerminal: true,
+            visualPolishCritic: true,
+            e2eGate: true,
+          },
+          refinery: {
+            verifyCommand: config?.refinery?.verifyCommand || 'auto',
+            e2eGateCommand: config?.hooks?.e2eGateCommand || '',
+            requireWaveVisualPolish: true,
+            maxReviewRounds: 2,
+          },
+          execution: {
+            mode: existsSync('/mnt/wl-data') ? 'remote_vm' : 'local',
+            remoteHost: '',
+            remoteStudioUrl: process.env.WRKL_STUDIO_PUBLIC_URL || '',
+            maxConcurrentAgents: 6,
+            fleetMode: mcpPlane.load().fleet?.mode || 'focus',
+            perProjectReviewLead: true,
+          },
+          integrations: {
+            webhooks: { slackUrl: '', discordUrl: '', customUrl: '', events: ['wave_complete', 'soft_cap_hit', 'watchdog_alert'] },
+          },
+        };
+        try {
+          if (existsSync(harnessCfgFile)) {
+            const saved = JSON.parse(readFileSync(harnessCfgFile, 'utf8'));
+            return {
+              ...defaults,
+              ...saved,
+              modules: { ...defaults.modules, ...(saved.modules || {}) },
+              refinery: { ...defaults.refinery, ...(saved.refinery || {}) },
+              execution: { ...defaults.execution, ...(saved.execution || {}) },
+              integrations: {
+                ...defaults.integrations,
+                ...(saved.integrations || {}),
+                webhooks: { ...defaults.integrations.webhooks, ...(saved.integrations?.webhooks || {}) },
+              },
+            };
+          }
+        } catch {}
+        return defaults;
+      };
+
+      if (req.method === 'GET' && pathname === '/api/config') {
+        return sendJson(res, 200, { ok: true, config: readHarnessConfig() }, CAPTURE_CORS);
+      }
+      if ((req.method === 'PATCH' || req.method === 'POST') && pathname === '/api/config') {
+        const body = await readJsonBody(req, 65536);
+        const cur = readHarnessConfig();
+        const merged = {
+          ...cur,
+          ...(body || {}),
+          modules: { ...cur.modules, ...(body?.modules || {}) },
+          refinery: { ...cur.refinery, ...(body?.refinery || {}) },
+          execution: { ...cur.execution, ...(body?.execution || {}) },
+          integrations: {
+            ...cur.integrations,
+            ...(body?.integrations || {}),
+            webhooks: { ...cur.integrations.webhooks, ...(body?.integrations?.webhooks || {}) },
+          },
+          updatedAt: new Date().toISOString(),
+        };
+        mkdirSync(studioDataDir, { recursive: true });
+        const tmp = `${harnessCfgFile}.tmp`;
+        writeFileSync(tmp, JSON.stringify(merged, null, 2) + '\n', 'utf8');
+        renameSync(tmp, harnessCfgFile);
+        // Sync fleetMode / maxConcurrentAgents into control-plane if present
+        try {
+          if (body?.execution?.fleetMode || body?.execution?.maxConcurrentAgents) {
+            mcpPlane.callTool('wl_fleet_mode', {
+              action: 'set',
+              ...(body.execution.fleetMode ? { mode: body.execution.fleetMode } : {}),
+              ...(body.execution.maxConcurrentAgents ? { maxConcurrentWorkers: Number(body.execution.maxConcurrentAgents) } : {}),
+              updatedBy: 'owner',
+            });
+          }
+        } catch {}
+        return sendJson(res, 200, { ok: true, config: merged }, CAPTURE_CORS);
+      }
+
+      if (req.method === 'GET' && pathname === '/api/system/project-vkeys') {
+        const state = mcpPlane.load();
+        return sendJson(res, 200, {
+          ok: true,
+          mapping: readProjectVkeys(),
+          projects: (state.projects || []).map((p) => ({ id: p.id, name: p.name || p.id })),
+        }, CAPTURE_CORS);
+      }
+      if (req.method === 'POST' && pathname === '/api/system/project-vkeys') {
+        const body = await readJsonBody(req, 32768);
+        const pid = String(body?.projectId || '').trim();
+        const keyName = String(body?.keyName || '').trim();
+        if (!pid) return sendJson(res, 400, { ok: false, error: 'projectId is required' }, CAPTURE_CORS);
+        const cur = readProjectVkeys();
+        if (!keyName) delete cur[pid];
+        else cur[pid] = keyName;
+        writeProjectVkeys(cur);
+        return sendJson(res, 200, { ok: true, mapping: cur }, CAPTURE_CORS);
+      }
+
+      // Extension heartbeat + 1-click downloadable zip (Chrome / Edge / Brave + Firefox manifest)
+      if (req.method === 'POST' && pathname === '/api/extensions/ping') {
+        const body = await readJsonBody(req, 8192).catch(() => ({}));
+        extStatusRef.connectedAt = new Date().toISOString();
+        extStatusRef.browser = String(body?.browser || 'Chrome').slice(0, 40);
+        extStatusRef.version = String(body?.version || '1.0.0').slice(0, 24);
+        return sendJson(res, 200, { ok: true, ...extStatusRef }, CAPTURE_CORS);
+      }
+      if (req.method === 'GET' && pathname === '/api/extensions/status') {
+        const recent = extStatusRef.connectedAt && (Date.now() - Date.parse(extStatusRef.connectedAt)) < 24 * 3600_000;
+        const caps = captureStore.listCaptures({});
+        return sendJson(res, 200, {
+          ok: true,
+          connected: Boolean(recent || (caps.captures || []).length > 0),
+          lastPingAt: extStatusRef.connectedAt || caps.captures?.[0]?.createdAt || null,
+          browser: extStatusRef.browser || ((caps.captures || []).length ? 'Chrome / Browser' : null),
+          downloadUrl: '/api/extensions/wrkl-capture.zip',
+        }, CAPTURE_CORS);
+      }
+      if (req.method === 'GET' && pathname === '/api/extensions/wrkl-capture.zip') {
+        const extCandidates = [
+          resolve(dirname(new URL(import.meta.url).pathname), '../../wrkl-extension'),
+          resolve(effectiveRepoDir, 'wrkl-extension'),
+          join(process.env.HOME || '/tmp', 'wrkl-oss', 'wrkl-extension'),
+          join(process.env.HOME || '/tmp', 'wl-tasks', 'studio', 'wrkl-extension'),
+        ];
+        const extDir = extCandidates.find((d) => existsSync(join(d, 'manifest.json')));
+        if (!extDir) return sendJson(res, 404, { ok: false, error: 'wrkl-extension folder not found on host' }, CAPTURE_CORS);
+        try {
+          const pyZip = `import os,sys,zipfile,io\nd=sys.argv[1]\nbuf=io.BytesIO()\nwith zipfile.ZipFile(buf,'w',zipfile.ZIP_DEFLATED) as z:\n for r,_,fs in os.walk(d):\n  for f in fs:\n   p=os.path.join(r,f)\n   z.write(p,os.path.relpath(p,d))\nsys.stdout.buffer.write(buf.getvalue())`;
+          const zipBuf = execFileSync('python3', ['-c', pyZip, extDir], { maxBuffer: 20 * 1024 * 1024, timeout: 10000 });
+          res.writeHead(200, {
+            'Content-Type': 'application/zip',
+            'Content-Disposition': 'attachment; filename="wrkl-capture-extension-v1.zip"',
+            'Content-Length': zipBuf.length,
+            ...CAPTURE_CORS,
+          });
+          res.end(zipBuf);
+          return true;
+        } catch (err) {
+          return sendJson(res, 500, { ok: false, error: err?.message || 'Failed to package extension zip' }, CAPTURE_CORS);
+        }
+      }
 
       if (req.method === 'GET' && pathname === '/api/system/telemetry') {
         let proxyTelemetry = null;
@@ -1301,6 +1500,76 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
         } catch {}
         const totMemGb = Math.round((totalmem() / (1024 ** 3)) * 10) / 10;
         const freeMemGb = Math.round((freemem() / (1024 ** 3)) * 10) / 10;
+
+        // Aggregate timing baselines (build / review / merge queue P50, P90, total hours)
+        const stageStats = { build: { n: 0, p50Min: 0, p90Min: 0, totalHours: 0 }, review: { n: 0, p50Min: 0, p90Min: 0, totalHours: 0 }, refinery: { n: 0, p50Min: 0, p90Min: 0, totalHours: 0 } };
+        try {
+          const bFile = join(mcpPlane.dataDir, 'baselines.json');
+          if (existsSync(bFile)) {
+            const bJson = JSON.parse(readFileSync(bFile, 'utf8'));
+            const stages = { build: [], review: [], refinery: [] };
+            for (const [bk, bv] of Object.entries(bJson.buckets || {})) {
+              const st = bk.split(':')[0];
+              if (!stages[st]) continue;
+              for (const s of bv.samples || []) {
+                if (Number.isFinite(s.sec) && s.sec > 0 && s.sec < 14400) stages[st].push(s.sec);
+              }
+            }
+            for (const st of Object.keys(stages)) {
+              const arr = stages[st].sort((a, b) => a - b);
+              const sum = arr.reduce((a, b) => a + b, 0);
+              stageStats[st] = {
+                n: arr.length,
+                p50Min: arr.length ? Math.round((arr[Math.floor(arr.length * 0.5)] / 60) * 10) / 10 : 0,
+                p90Min: arr.length ? Math.round((arr[Math.floor(arr.length * 0.9)] / 60) * 10) / 10 : 0,
+                totalHours: Math.round((sum / 3600) * 10) / 10,
+              };
+            }
+          }
+        } catch {}
+
+        // Delivery & Watchdog summary from control-plane + refinery-state
+        const cpState = mcpPlane.load();
+        const tasks = cpState.tasks || [];
+        const todayStr = new Date().toISOString().slice(0, 10);
+        const mergedAll = tasks.filter((t) => t.mergeStatus === 'merged');
+        const mergedToday = mergedAll.filter((t) => String(t.mergedAt || t.updatedAt || '').startsWith(todayStr));
+        const closedAll = tasks.filter((t) => t.status === 'closed');
+        const rollbacks = (cpState.mail || []).filter((m) => m.type === 'MERGE_CONFLICT' || /rolled back|AFFECTED_GATE_FAIL/i.test(m.body || ''));
+        const watchdogEvents = (cpState.mail || [])
+          .filter((m) => ['DEACON_ALERT', 'MERGE_CONFLICT', 'INTEGRATION_FAIL', 'STALL_REAP', 'QUOTA_ALERT'].includes(m.type) || /deacon|watchdog|backoff|rate limit|429|stalled|rolled back/i.test(`${m.from || ''} ${m.subject || ''} ${m.body || ''}`))
+          .slice(-25)
+          .reverse()
+          .map((m) => ({
+            id: m.id,
+            at: m.at,
+            type: m.type || 'WATCHDOG',
+            from: m.from,
+            taskId: m.taskId || null,
+            projectId: m.projectId || 'default',
+            summary: String(m.subject || m.body || '').slice(0, 180),
+          }));
+
+        let agentsSnap = [];
+        try {
+          if (workerSupervisor?.snapshot) {
+            agentsSnap = (workerSupervisor.snapshot().workers || []).map((w) => ({
+              id: w.id,
+              label: w.label,
+              state: w.state,
+              enabled: Boolean(w.enabled),
+              runs: Number(w.runs || 0),
+              subKey: w.subKey || '',
+              startedAt: w.startedAt || null,
+              lastRunAt: w.lastRunAt || null,
+              lastExitCode: w.lastExitCode ?? null,
+              lastLine: String(w.lastLine || '').slice(0, 120),
+            }));
+          }
+        } catch {}
+
+        const spentToday = Number(proxyTelemetry?.totals?.spentTodayUsd || 0);
+        const spentTotal = Number(proxyTelemetry?.totals?.spentTotalUsd || 0);
         return sendJson(res, 200, {
           ok: true,
           host: {
@@ -1312,6 +1581,24 @@ export function createDepartmentRoutes({ config, mcpPlane, workerSupervisor = nu
             disk,
           },
           proxy: proxyTelemetry,
+          projectVkeys: readProjectVkeys(),
+          projects: (cpState.projects || []).map((p) => ({ id: p.id, name: p.name || p.id })),
+          baselines: stageStats,
+          delivery: {
+            totalTasks: tasks.length,
+            closedTasks: closedAll.length,
+            mergedAll: mergedAll.length,
+            mergedToday: mergedToday.length,
+            acceptancePct: tasks.length ? Math.round((closedAll.length / tasks.length) * 100) : 100,
+            rollbackCount: rollbacks.length,
+            costPerMergedTodayUsd: mergedToday.length > 0 ? Math.round((spentToday / mergedToday.length) * 100) / 100 : null,
+            avgCostPerTrackedTaskUsd: spentTotal > 0 && mergedAll.length > 0 ? Math.round((spentTotal / mergedAll.length) * 100) / 100 : null,
+          },
+          watchdog: {
+            incidentCount: watchdogEvents.length,
+            events: watchdogEvents,
+          },
+          agents: agentsSnap,
         }, CAPTURE_CORS);
       }
 

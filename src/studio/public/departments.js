@@ -238,36 +238,37 @@
           }).join('')}
         </div>
 
-        <div class="v2-section-card">
-          <div class="v2-section-card-head">
-            <h2>${esc(KIND_LABELS[activeFilter] || 'Artifacts')} (${arts.length})</h2>
-            <span class="muted" style="font-size:12px">Click any item to inspect full details &amp; interactive previews</span>
+        <div class="v2-section-card" style="background:transparent;border:0;box-shadow:none">
+          <div class="v2-section-card-head" style="padding:0 0 12px;border:0;background:transparent">
+            <h2 style="font-size:15px">${esc(KIND_LABELS[activeFilter] || 'Artboards & Specs')} (${arts.length})</h2>
+            <span class="muted" style="font-size:12px">Click any card to inspect interactive Design Artboards or Docs &amp; PDF</span>
           </div>
-          <div class="v2-list">
-            ${arts.length ? arts.map((a) => `
-              <div class="v2-list-row dept-art-row" data-id="${esc(a.id)}" role="button" tabindex="0">
-                <span class="v2-list-id">${esc(a.id)}</span>
-                <div class="v2-list-main">
-                  <div class="v2-list-title">${esc(a.title)}</div>
-                  <div class="v2-list-meta">
-                    ${esc(KIND_LABELS[a.kind] || a.kind)} · v${a.version || 1}
-                    ${a.citationsCount ? ` · ${a.citationsCount} citations` : ''}
-                    ${a.summary ? ` · ${esc(a.summary.slice(0, 90))}` : ''}
+          ${arts.length ? `
+            <div class="v5-art-grid">
+              ${arts.map((a) => `
+                <div class="v5-art-card dept-art-row" data-id="${esc(a.id)}" role="button" tabindex="0">
+                  <div class="v5-bento-top">
+                    <span class="mono muted" style="font-size:11px">${esc(a.id)} · v${a.version || 1}</span>
+                    ${statusPill(a.status)}
+                  </div>
+                  <div class="v5-bento-title">${esc(a.title)}</div>
+                  <p class="v5-art-summary">${esc((a.summary || 'Interactive specification and visual design artifact.').slice(0, 140))}</p>
+                  <div class="v5-art-foot">
+                    <div style="display:flex;gap:5px;flex-wrap:wrap">
+                      <span class="v5-pill ${a.kind === 'design_pack' ? 'is-accent' : ''}">${esc(KIND_LABELS[a.kind] || a.kind)}</span>
+                      ${a.hasHtmlPreview ? '<span class="v5-pill is-good">Interactive Artboard</span>' : '<span class="v5-pill">Docs &amp; PDF</span>'}
+                    </div>
+                    <span class="mono" style="font-size:11.5px;color:var(--v2-accent);font-weight:600">Open →</span>
                   </div>
                 </div>
-                <div class="v2-list-right">
-                  ${a.hasHtmlPreview ? `<span class="v2-tag">Preview</span>` : ''}
-                  ${statusPill(a.status)}
-                  <span class="muted">→</span>
-                </div>
-              </div>
-            `).join('') : (pid && totalAcrossAll > 0
-              ? `<div style="padding:24px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
-                  <div class="muted">No product planning artifacts scoped to <strong>${esc(projLabel)}</strong> yet — <strong>${totalAcrossAll}</strong> exist across all projects.</div>
-                  <button class="btn-secondary" id="dept-show-all-projects" type="button">Show All Projects (${totalAcrossAll})</button>
-                </div>`
-              : '<div style="padding:24px" class="muted">No items in this category yet.</div>')}
-          </div>
+              `).join('')}
+            </div>
+          ` : (pid && totalAcrossAll > 0
+            ? `<div class="v2-section-card" style="padding:24px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+                <div class="muted">No artboards or specs scoped to <strong>${esc(projLabel)}</strong> yet — <strong>${totalAcrossAll}</strong> exist across all projects.</div>
+                <button class="btn-primary" id="dept-show-all-projects" type="button">Show All Projects (${totalAcrossAll})</button>
+              </div>`
+            : '<div class="v2-section-card" style="padding:24px"><div class="muted">No items in this category yet.</div></div>')}
         </div>
       `;
 

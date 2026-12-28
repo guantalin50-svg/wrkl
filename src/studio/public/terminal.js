@@ -149,7 +149,7 @@
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
             <div>
               <div class="eyebrow">Embedded Live Shell</div>
-              <h1 style="margin:2px 0 0;font-size:19px;letter-spacing:-0.02em">CXO Terminal</h1>
+              <h1 style="margin:2px 0 0;font-size:19px;letter-spacing:-0.02em">Lead Terminal</h1>
             </div>
             <span id="term-conn-pill" class="term-conn-pill is-connecting"><i class="term-dot"></i><span>Starting…</span></span>
           </div>
@@ -179,8 +179,8 @@
           <div id="term-xterm-host" class="term-xterm-host"></div>
 
           <form id="term-composer-form" class="term-composer">
-            <input id="term-composer-input" class="term-composer-input" autocomplete="off" placeholder="Tablet / Quick Chat Composer — type a message to CXO and press Enter…" />
-            <button type="submit" class="btn-primary" style="font-size:12.5px;padding:7px 14px">Send to CXO ↵</button>
+            <input id="term-composer-input" class="term-composer-input" autocomplete="off" placeholder="Tablet / Quick Chat Composer — type a message to Lead Agent and press Enter…" />
+            <button type="submit" class="btn-primary" style="font-size:12.5px;padding:7px 14px">Send to Lead ↵</button>
           </form>
         </div>
       </div>

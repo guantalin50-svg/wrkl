@@ -1287,39 +1287,51 @@
           ).join('')}
         </div>
 
-        <div class="v2-section-card">
-          <div class="v2-section-card-head">
-            <h2>Captured Items (${filtered.length})</h2>
-            <span class="muted" style="font-size:12px">Click any row to inspect screenshot, video, 90s replay, HAR/WS &amp; pin thread</span>
+        <div class="v2-section-card" style="background:transparent;border:0;box-shadow:none">
+          <div class="v2-section-card-head" style="padding:0 0 12px;border:0;background:transparent">
+            <h2 style="font-size:15px">Captured Items (${filtered.length})</h2>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <a href="/api/extensions/wrkl-capture.zip" class="btn-secondary" style="text-decoration:none;font-size:11.5px;padding:4px 10px">Download Chrome/Firefox Extension (.zip)</a>
+              <span class="muted" style="font-size:12px">Click any card to inspect storyboard, video, 90s replay &amp; HAR</span>
+            </div>
           </div>
-          <div class="v2-list">
-            ${filtered.length ? filtered.map((c) => `
-              <button class="v2-list-row cap-row" data-id="${esc(c.id)}" type="button">
-                <span class="v2-list-id">#${c.seq} · ${esc(c.id)}</span>
-                <div class="v2-list-main">
-                  <div class="v2-list-title">${esc(c.title)}</div>
-                  <div class="v2-list-meta">
-                    <span>${esc(kindLabel(c.kind))}</span> ·
-                    ${c.sourceProduct && c.intent === 'reference' ? `<strong>${esc(c.sourceProduct)}</strong> · ` : ''}
-                    ${c.reactComponent ? `<span class="mono">&lt;${esc(c.reactComponent)}&gt;</span> · ` : ''}
-                    ${esc(c.pathname || c.url || 'page')}
-                    ${c.walkthroughFrameCount ? ` · ${c.walkthroughFrameCount} annotated frames` : ''}
-                    ${c.journeyStepCount ? ` · ${c.journeyStepCount} steps${c.journeyWaitMs ? ` (${Math.round(c.journeyWaitMs / 1000)}s wait)` : ''}` : ''}
-                    ${c.videoUrl ? ` · Video ${Math.max(1, Math.round((c.videoDurationMs || 0) / 1000))}s` : ''}
-                    ${c.replayUrl ? ` · ⏪ Replay` : ''}
-                    ${c.failedNetworkCount ? ` · <span style="color:var(--v2-bad)">${c.failedNetworkCount} failed API</span>` : ''}
-                    ${c.consoleErrorCount ? ` · <span style="color:var(--v2-bad)">${c.consoleErrorCount} console err</span>` : ''}
-                    ${c.commentCount ? ` · ${c.commentCount} replies` : ''}
-                  </div>
-                </div>
-                <div class="v2-list-right">
-                  ${c.intent === 'reference' ? `<span class="v2-status-pill is-info">INSPIRATION${c.sourceProduct ? ` · ${esc(c.sourceProduct.toUpperCase())}` : ''}</span>` : `<span class="v2-status-pill ${sevTone(c.severity)}">${esc(c.severity.toUpperCase())}</span>`}
-                  <span class="v2-status-pill ${stTone(c.status)}"><i class="v2-dot"></i>${esc(c.status.replace(/_/g, ' '))}</span>
-                  <span class="muted">→</span>
-                </div>
-              </button>
-            `).join('') : '<div style="padding:26px" class="muted">No captures yet. Load the <code>wrkl-extension/</code> Chrome extension (click <strong>Install Extension / Script</strong> above) and press <span class="v2-kbd">Alt+Shift+B</span> on any page to drop your first bug pin.</div>'}
-          </div>
+          ${filtered.length ? `
+            <div class="v5-bento-grid">
+              ${filtered.map((c) => {
+                const isFeatured = Boolean(c.walkthroughFrameCount || c.kind === 'walkthrough');
+                const thumb = c.screenshotUrl || c.posterUrl || null;
+                return `
+                  <button class="v5-bento-card cap-row ${isFeatured ? 'is-featured' : ''}" data-id="${esc(c.id)}" type="button">
+                    ${thumb ? `<div class="v5-bento-thumb"><img src="${esc(thumb)}" alt="" loading="lazy" /></div>` : ''}
+                    <div class="v5-bento-body">
+                      <div class="v5-bento-top">
+                        <span class="mono muted" style="font-size:11px">#${c.seq} · ${esc(c.id)}</span>
+                        <div style="display:flex;gap:5px;flex-wrap:wrap">
+                          ${c.intent === 'reference' ? `<span class="v2-status-pill is-info">${esc((c.sourceProduct || 'REFERENCE').toUpperCase())}</span>` : `<span class="v2-status-pill ${sevTone(c.severity)}">${esc(c.severity.toUpperCase())}</span>`}
+                          <span class="v2-status-pill ${stTone(c.status)}"><i class="v2-dot"></i>${esc(c.status.replace(/_/g, ' '))}</span>
+                        </div>
+                      </div>
+                      <div class="v5-bento-title">${esc(c.title)}</div>
+                      <div class="v5-bento-meta">
+                        <span>${esc(kindLabel(c.kind))}</span>
+                        ${c.reactComponent ? `<span class="mono">&lt;${esc(c.reactComponent)}&gt;</span>` : ''}
+                        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.pathname || c.url || 'page')}</span>
+                      </div>
+                      <div class="v5-bento-pills">
+                        ${c.walkthroughFrameCount ? `<span class="v5-pill is-accent">${c.walkthroughFrameCount} frames</span>` : ''}
+                        ${c.journeyStepCount ? `<span class="v5-pill">${c.journeyStepCount} steps</span>` : ''}
+                        ${c.videoUrl ? `<span class="v5-pill">Video ${Math.max(1, Math.round((c.videoDurationMs || 0) / 1000))}s</span>` : ''}
+                        ${c.replayUrl ? `<span class="v5-pill">90s Replay</span>` : ''}
+                        ${c.failedNetworkCount ? `<span class="v5-pill is-bad">${c.failedNetworkCount} failed API</span>` : ''}
+                        ${c.consoleErrorCount ? `<span class="v5-pill is-bad">${c.consoleErrorCount} console err</span>` : ''}
+                        ${c.commentCount ? `<span class="v5-pill">${c.commentCount} replies</span>` : ''}
+                      </div>
+                    </div>
+                  </button>
+                `;
+              }).join('')}
+            </div>
+          ` : '<div class="v2-section-card" style="padding:26px"><div class="muted">No captures yet. Download the <code>wrkl-capture</code> extension above and press <span class="v2-kbd">Alt+B</span> on any page to drop your first bug pin or record a walkthrough.</div></div>'}
         </div>
       `;
 

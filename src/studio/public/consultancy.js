@@ -497,21 +497,73 @@
         </div>
       </form>
 
-      <div style="display:grid;grid-template-columns:280px minmax(0,1fr);gap:18px;align-items:start" class="v2-case-layout">
-        <div id="case-list-pane">
-          ${renderCasesListHtml(engagements, selectedCase)}
+      <!-- Deep Audits Card Grid (Click any card to inspect full audit in Modal) -->
+      ${engagements.length ? `
+        <div class="v5-audit-grid" id="case-card-grid">
+          ${engagements.map((e) => {
+            const st = e.promotedTo ? 'Promoted' : e.status === 'approved' ? 'Approved' : e.status;
+            const tone = ['completed', 'approved', 'Promoted'].includes(st) ? 'is-good' : st === 'failed' ? 'is-bad' : 'is-warn';
+            const isGlobal = !e.projectId || e.projectId === 'default' || e.projectId === 'all';
+            return `
+              <div class="v5-art-card v5-audit-card" data-cid="${esc(e.id)}" role="button" tabindex="0">
+                <div class="v5-bento-top">
+                  <span class="mono muted" style="font-size:11px">${esc(e.id)} · v${e.version || 1}</span>
+                  <span class="v2-status-pill ${tone}"><i class="v2-dot"></i>${esc(st)}</span>
+                </div>
+                <div class="v5-bento-title">${esc(e.title)}</div>
+                <div class="v5-bento-pills" style="margin-top:4px">
+                  <span class="v5-pill ${isGlobal ? 'is-accent' : ''}">${isGlobal ? 'GLOBAL' : esc(e.projectId)}</span>
+                  <span class="v5-pill">${(e.codeFilesInspected || []).length} files audited</span>
+                  <span class="v5-pill">${(e.citations || []).length} citations</span>
+                </div>
+                <div class="v5-art-foot" style="margin-top:auto;padding-top:10px">
+                  <button type="button" class="btn-secondary v5-audit-pdf-btn" data-pdf-cid="${esc(e.id)}" style="font-size:11.5px;padding:4px 9px">Docs &amp; PDF ↗</button>
+                  <span class="mono" style="font-size:11.5px;color:var(--v2-accent);font-weight:600">Inspect Audit →</span>
+                </div>
+              </div>
+            `;
+          }).join('')}
         </div>
-
-        <div id="case-detail-pane">
-          ${selectedCase ? renderCaseDetailHtml(selectedCase, personas) : (pid && globalReportCount > 0
-            ? `<div class="panel" style="padding:26px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
-                <div class="muted">No reports scoped to <strong>${esc(projLabel)}</strong> yet — <strong>${globalReportCount}</strong> exist across all projects.</div>
-                <button class="btn-secondary" id="cases-show-all-projects" type="button">Show All Projects (${globalReportCount})</button>
-              </div>`
-            : '<div class="panel" style="padding:28px;text-align:center"><p class="muted">No reports available yet. Start an audit via MCP (<code>wl_consult_start</code>) to see formatted summaries, PDFs, and slide decks here.</p></div>')}
-        </div>
-      </div>
+      ` : (pid && globalReportCount > 0
+        ? `<div class="panel" style="padding:26px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+            <div class="muted">No deep audits scoped to <strong>${esc(projLabel)}</strong> yet — <strong>${globalReportCount}</strong> exist across all projects.</div>
+            <button class="btn-primary" id="cases-show-all-projects" type="button">Show All Projects (${globalReportCount})</button>
+          </div>`
+        : '<div class="panel" style="padding:28px;text-align:center"><p class="muted">No deep audits yet. Start one above or via MCP (<code>wl_consult_start</code>).</p></div>')}
+      <div id="case-list-pane" style="display:none"></div>
+      <div id="case-detail-pane" style="display:none"></div>
     `;
+
+    // Bind Audit Card Grid -> Open full Audit inside crisp Wide Modal Drawer!
+    const openAuditModal = (c) => {
+      if (!c) return;
+      activeCaseId = c.id;
+      if (window.wrklUI?.openDetailDrawer) {
+        window.wrklUI.openDetailDrawer({
+          eyebrow: `DEEP AUDIT · ${c.id} · v${c.version || 1}`,
+          title: c.title,
+          subtitle: `${(c.codeFilesInspected || []).length} codebase files audited · ${(c.citations || []).length} live web citations`,
+          bodyHtml: `<div id="v5-audit-modal-host">${renderCaseDetailHtml(c, personas)}</div>`,
+          onMount: () => {
+            const modalHost = document.getElementById('v5-audit-modal-host');
+            if (modalHost) bindCaseDetailEvents(modalHost, c, personas);
+          },
+        });
+      }
+    };
+    container.querySelectorAll('.v5-audit-pdf-btn').forEach((b) => {
+      b.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const c = engagements.find((x) => x.id === b.dataset.pdfCid);
+        if (c) window.wrklUI?.openDocArtboard?.({ title: `${c.id} · ${c.title}`, url: `/api/consultancy/engagements/${encodeURIComponent(c.id)}/doc` });
+      });
+    });
+    container.querySelectorAll('.v5-audit-card').forEach((card) => {
+      card.addEventListener('click', () => {
+        const c = engagements.find((x) => x.id === card.dataset.cid);
+        openAuditModal(c);
+      });
+    });
 
     document.getElementById('cases-show-all-projects')?.addEventListener('click', () => {
       if (projSel) {
@@ -646,11 +698,11 @@
             <button class="btn-secondary" id="case-rebake-btn" type="submit">Revise Report (v${(c.version || 1) + 1})</button>
           </form>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-            <button class="btn-primary case-promote-btn" data-target="cpo_full_flow" type="button">Promote to Product Planning →</button>
-            <button class="btn-secondary case-promote-btn" data-target="fast_track_story" type="button">Send to Fast-Track Build →</button>
+            <button class="btn-primary case-promote-btn" data-target="generate_artboard" type="button">Generate Interactive Artboard →</button>
+            <button class="btn-secondary case-promote-btn" data-target="fast_track_story" type="button">Send to Build Waves →</button>
             <button class="btn-secondary case-promote-btn" data-target="lock_decision" type="button">Lock as Decision</button>
             <button class="btn-secondary" id="case-steerco-btn" type="button">Follow-Up Live Session</button>
-            <button class="btn-secondary" id="case-del-btn" type="button" style="margin-left:auto;color:var(--v2-bad) !important">Delete Report</button>
+            <button class="btn-secondary" id="case-del-btn" type="button" style="margin-left:auto;color:var(--v2-bad) !important">Delete Audit</button>
           </div>
         </div>
       </div>

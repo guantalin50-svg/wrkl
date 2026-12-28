@@ -22,9 +22,10 @@ function printHelp() {
 
 Usage:
   wrkl init [--dir <path>]     Scaffold wrkl.config.json + .wrkl/registry/ + .env.example
-  wrkl demo [--port <4310>]    Launch Studio UI with seeded demo wave (zero API keys needed)
+  wrkl demo [--port <4310>]    Launch wrkl v1.0 Studio with seeded wave, To-Dos & Pulses (zero keys)
   wrkl up   [--dir <path>]     Start wrkl MCP control plane (/mcp) + Studio UI
-  wrkl status [--port <4310>]  Inspect running wrkl server health & 3-layer memory
+  wrkl share [--port <4310>]   Expose local Studio privately to tablets/phones (Tailscale or Cloudflare)
+  wrkl status [--port <4310>]  Inspect running wrkl server health & telemetry
 `);
 }
 
@@ -201,19 +202,61 @@ async function cmdDemo() {
       id: 'msg-demo-1',
       projectId: 'demo-app',
       threadId: 'thr-demo-welcome',
-      subject: 'Welcome to wrkl Studio (Interactive Demo)',
+      subject: 'Welcome to wrkl v1.0 Studio (Interactive Demo)',
       type: 'OWNER_NOTE',
-      from: 'cto',
+      from: 'antigravity',
       to: 'owner',
-      body: 'This is a zero-key interactive demo of wrkl. Explore Mission Control, the owner-locked Inbox, Stories & Crew (with Visual PoW filter), and /api/memory (Decision Ledger + Timing Baselines).',
+      body: 'Welcome to wrkl v1.0! Explore Agents & Queue (live logs + draggable Visual PoW), To-Dos & Notes, Lead Terminal, Deep Audits, Artboards & Specs, Knowledge Finder, and System Telemetry.',
       at: new Date().toISOString(),
       acked: false,
     });
   });
 
-  console.log(`\nwrkl Studio Demo running at ${running.url}`);
+  // Seed Project Health Pulse + To-Dos for instant v1.0 showcase
+  try {
+    await fetch(`${running.url}/api/project-pulses`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectId: 'demo-app', status: 'on_track', summary: 'Wave 1 checkout guard merged cleanly; mobile keyboard review in progress.', nextMilestone: 'v1.0 pilot rollout', author: 'Orchestrator' }),
+    });
+    await fetch(`${running.url}/api/todos`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Verify checkout retry idempotency on mobile Safari', bucket: 'now', priority: 'p1', projectId: 'demo-app', customer: 'Pilot · Acme', pinnedToContext: true, checklist: ['Double-tap Pay button', 'Verify single POST'] }),
+    });
+    await fetch(`${running.url}/api/todos`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Private founder launch notes (never shared with AI)', bucket: 'personal', body: 'This note stays invisible to all MCP tools unless you explicitly toggle visibility.' }),
+    });
+  } catch {}
+
+  console.log(`\nwrkl v1.0 Studio Demo running at ${running.url}`);
   console.log(`MCP endpoint: ${running.url}/mcp`);
   console.log(`Press Ctrl+C to stop.\n`);
+}
+
+async function cmdShare() {
+  const port = Number(getFlag('--port', '4310')) || 4310;
+  let hasTailscale = false;
+  let hasCloudflared = false;
+  try { execFileSync('which', ['tailscale'], { stdio: 'ignore' }); hasTailscale = true; } catch {}
+  try { execFileSync('which', ['cloudflared'], { stdio: 'ignore' }); hasCloudflared = true; } catch {}
+
+  console.log(`\nwrkl v1.0 Remote Access Helper (port ${port})\n`);
+  if (hasTailscale) {
+    console.log(`Recommended (Private Tailnet — zero public exposure):`);
+    console.log(`  tailscale serve --bg https / http://127.0.0.1:${port}\n`);
+  }
+  if (hasCloudflared) {
+    console.log(`Alternative (Cloudflare Quick Tunnel):`);
+    console.log(`  cloudflared tunnel --url http://127.0.0.1:${port}\n`);
+  }
+  if (!hasTailscale && !hasCloudflared) {
+    console.log(`Install Tailscale (recommended, private tailnet) or cloudflared to access your local wrkl Studio from a tablet or phone:`);
+    console.log(`  1. https://tailscale.com/download  ->  tailscale serve --bg https / http://127.0.0.1:${port}`);
+    console.log(`  2. https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/\n`);
+  }
 }
 
 async function cmdUp() {
@@ -245,5 +288,6 @@ async function cmdStatus() {
 if (cmd === 'init') await cmdInit();
 else if (cmd === 'demo') await cmdDemo();
 else if (cmd === 'up') await cmdUp();
+else if (cmd === 'share') await cmdShare();
 else if (cmd === 'status') await cmdStatus();
 else printHelp();

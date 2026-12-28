@@ -1523,15 +1523,39 @@ export function createConsultancyEngine({ mcpPlane, dataDir, repoDir, aiBrain = 
     return { ok: true, removed: all.length - next.length };
   }
 
-  async function promoteEngagement({ id, target = 'cpo_full_flow', selectedOption = '' } = {}) {
+  async function promoteEngagement({ id, target = 'generate_artboard', selectedOption = '' } = {}) {
     const eng = getEngagement(id);
-    if (!eng) return { ok: false, error: `Case '${id}' not found.` };
-    const optionNote = selectedOption ? `\nCEO Selected Option: ${selectedOption}\n` : '';
-    const brief = `${eng.title}${optionNote}\n--- Promoted from Private Consulting Case (${eng.id}) ---\n${(eng.boardMemoMarkdown || eng.problem).slice(0, 3200)}`;
+    if (!eng) return { ok: false, error: `Audit '${id}' not found.` };
+    const optionNote = selectedOption ? `\nSelected Direction: ${selectedOption}\n` : '';
+    const brief = `${eng.title}${optionNote}\n--- Promoted from Deep Audit (${eng.id}) ---\n${(eng.boardMemoMarkdown || eng.problem).slice(0, 3200)}`;
     let result = null;
 
-    if (target === 'cpo_full_flow' && cpoRunner?.startFullFlow) {
-      result = cpoRunner.startFullFlow({ goal: brief, contextHint: `Promoted from MBB Consulting Case ${eng.id}`, projectId: eng.projectId });
+    if ((target === 'generate_artboard' || target === 'cpo_full_flow') && mcpPlane) {
+      const resolvedPid = (eng.projectId && eng.projectId !== 'default') ? eng.projectId : undefined;
+      const branches = (eng.framing?.meceBranches || []).slice(0, 4);
+      const artboardDoc = {
+        title: `${eng.title} — Interactive Artboard`,
+        subtitle: `Generated from Deep Audit ${eng.id}`,
+        screens: [
+          {
+            id: 'overview',
+            name: 'Proposed Flow & Direction',
+            width: 1280,
+            height: 820,
+            code: `function Screen() {\n  const [tab, setTab] = React.useState(0);\n  const tracks = ${JSON.stringify(branches.length ? branches : [{ branch: 'Primary Direction', keyQuestion: selectedOption || eng.title }])};\n  return (\n    <div className="min-h-screen bg-[#F5F5F7] text-[#16181F] p-8 font-sans">\n      <div className="max-w-5xl mx-auto">\n        <div className="text-xs font-mono uppercase tracking-wider text-[#4450BE] font-semibold">Deep Audit ${eng.id} · Artboard Draft</div>\n        <h1 className="text-2xl font-bold tracking-tight mt-1">${String(eng.title || '').replace(/[`$\\]/g, '')}</h1>\n        <p className="text-sm text-[#5D6172] mt-1">Interactive starter artboard generated from audit findings — refine with your Lead Agent before building.</p>\n        <div className="flex gap-2 mt-5 flex-wrap">\n          {tracks.map((t, i) => (\n            <button key={i} onClick={() => setTab(i)} className={\`px-3.5 py-2 rounded-lg text-xs font-semibold border transition \${tab === i ? 'bg-[#4450BE] text-white border-[#4450BE]' : 'bg-white text-[#3C3F4B] border-black/10'}\`}>\n              {t.branch || 'Track ' + (i + 1)}\n            </button>\n          ))}\n        </div>\n        <div className="mt-4 bg-white rounded-2xl border border-black/10 p-6 shadow-sm">\n          <h2 className="text-base font-bold">{tracks[tab]?.branch || 'Recommendation'}</h2>\n          <p className="text-sm text-[#3C3F4B] mt-2 leading-relaxed">{tracks[tab]?.keyQuestion || ''}</p>\n        </div>\n      </div>\n    </div>\n  );\n}`,
+          },
+        ],
+      };
+      result = mcpPlane.callTool('wl_artifact_upsert', {
+        kind: 'design_pack',
+        title: `${eng.title} — Artboard`,
+        summary: `Interactive design artboard generated from Deep Audit ${eng.id}`,
+        markdown: eng.boardMemoMarkdown || brief,
+        artboardDoc,
+        projectId: resolvedPid,
+        author: 'deep-audit',
+      });
+      if (aiBrain) aiBrain.syncFromWorkspace();
     } else if (target === 'fast_track_story' && mcpPlane) {
       const state = mcpPlane.load?.() || {};
       const resolvedProjectId = (eng.projectId && eng.projectId !== 'default')
