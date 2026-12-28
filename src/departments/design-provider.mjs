@@ -250,7 +250,7 @@ function parseStitchMcpResult(rawResult) {
 }
 
 export function createDesignProvider({ config, repoDir, artifactsDir, dataDir } = {}) {
-  const dpCfg = config?.designProvider || { provider: 'stitch' };
+  const dpCfg = config?.designProvider || { provider: 'artboards' };
   const stitchCfg = dpCfg.stitch || { endpoint: 'https://stitch.googleapis.com/mcp', apiKeyEnv: 'STITCH_API_KEY', projectIdEnv: 'STITCH_PROJECT_ID' };
   const figmaCfg = dpCfg.figma || { endpoint: 'https://mcp.figma.com/mcp', apiKeyEnv: 'FIGMA_ACCESS_TOKEN' };
   const designMdPath = repoDir ? join(repoDir, config?.contracts?.designSystemPath || 'DESIGN.md') : null;

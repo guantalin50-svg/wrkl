@@ -112,7 +112,7 @@ export function buildDefaultConfig(repoDir) {
       defaultLane: 'human_choice', // Human chooses full_prd_design vs fast_track per initiative
       maxSkepticCycles: 2,
       product: { enabled: true, budgetCapUsd: 25, browserCapture: true },
-      design: { enabled: true, budgetCapUsd: 25, provider: 'stitch' },
+      design: { enabled: true, budgetCapUsd: 25, provider: 'artboards' },
       graphics: { enabled: true, budgetCapUsd: 20, svgSanitize: true },
       productQa: { enabled: true, budgetCapUsd: 25, autoFileP0P1: true, generateReleaseDocs: true },
     },
@@ -146,7 +146,7 @@ export function buildDefaultConfig(repoDir) {
       },
     },
     designProvider: {
-      provider: 'stitch', // v1: Google Stitch MCP; v2: figma; zero-key fallback: local-html
+      provider: 'artboards', // Default: zero-key wrkl Artboards v1; optional BYOK: stitch, figma, penpot
       stitch: {
         endpoint: 'https://stitch.googleapis.com/mcp',
         apiKeyEnv: 'STITCH_API_KEY',

@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { ControlPlane, handleJsonRpc, handleJsonRpcAsync } from '../mcp/server.mjs';
 import { createWorkerSupervisor } from './workers.mjs';
+import { createRefinery } from './refinery.mjs';
+import { createDeacon } from './deacon.mjs';
 import { createOwnerAlerter } from './owner-alert.mjs';
 import { createVirtualKeyProxy } from './vkey-proxy.mjs';
 import { createCommentaryEngine } from './commentary.mjs';
@@ -72,29 +74,70 @@ export function startStudioServer({ config, demoMode = false } = {}) {
   mcpPlane.onOwnerAlert = (payload) => alerter.sendOwnerAlert(payload);
 
   const workerSupervisor = createWorkerSupervisor({ mcpPlane, config });
+  mcpPlane.onWorkerControl = (args = {}) => {
+    const action = String(args.action || 'list').toLowerCase();
+    if (action === 'start' && args.workerId) {
+      const snap = workerSupervisor.start(String(args.workerId));
+      return { ok: true, action, workerId: args.workerId, workers: snap.workers };
+    }
+    if (action === 'stop' && args.workerId) {
+      const snap = workerSupervisor.stop(String(args.workerId));
+      return { ok: true, action, workerId: args.workerId, workers: snap.workers };
+    }
+    const snap = workerSupervisor.snapshot();
+    return { ok: true, action: 'list', workers: snap.workers };
+  };
+
   const vkeyProxy = createVirtualKeyProxy({ dataDir: config.dataDir });
-  const stubRefinery = {
-    status: () => ({
-      branch: config.project?.integrationBranch || 'wrkl/integration',
-      head: demoMode ? 'a1b2c3d' : 'HEAD',
-      running: false,
-      activeJob: null,
-      queue: [],
-      pending: 0,
-      merged: (mcpPlane.load().tasks || []).filter((t) => t.status === 'closed').length,
-      conflicts: 0,
-      lastMessage: demoMode ? 'Demo mode: 1 task merged green on wrkl/integration @ a1b2c3d.' : 'Idle — waiting for accepted tasks.',
-      history: [],
-    }),
-  };
-  const stubDeacon = {
-    status: () => ({ ok: true, alerts: [], lastCheckAt: new Date().toISOString() }),
-  };
+  const refinery = demoMode
+    ? {
+        tick: async () => {},
+        stop: () => {},
+        status: () => ({
+          branch: config.project?.integrationBranch || 'wrkl/integration',
+          head: 'a1b2c3d',
+          running: false,
+          activeJob: null,
+          queue: [],
+          pending: 0,
+          merged: (mcpPlane.load().tasks || []).filter((t) => t.status === 'closed').length,
+          conflicts: 0,
+          lastMessage: 'Demo mode: 1 task merged green on wrkl/integration @ a1b2c3d.',
+          history: [],
+        }),
+      }
+    : createRefinery({
+        mcpPlane,
+        config,
+        repoDir: config.repoDir,
+        worktreeDir: join(config.worktreesDir, 'refinery'),
+        dataDir: config.dataDir,
+        branchName: config.project?.integrationBranch || 'wrkl/integration',
+        verifyCommand: config.refinery?.verifyCommand ?? null,
+        rootPackagePatterns: config.refinery?.rootPackagePatterns,
+        roles: config.roles,
+      });
+
+  const deacon = demoMode
+    ? {
+        patrol: async () => {},
+        hygiene: async () => {},
+        stop: () => {},
+        status: () => ({ ok: true, active: false, alerts: [], recentEvents: [], totalHeals: 0, lastCheckAt: new Date().toISOString() }),
+      }
+    : createDeacon({
+        mcpPlane,
+        workerSupervisor,
+        config,
+        dataDir: config.dataDir,
+        worktreesDir: config.worktreesDir,
+      });
+
   const commentary = createCommentaryEngine({
     mcpPlane,
     workerSupervisor,
-    refinery: stubRefinery,
-    deacon: stubDeacon,
+    refinery,
+    deacon,
     dataDir: config.dataDir,
   });
 
@@ -334,7 +377,8 @@ export function startStudioServer({ config, demoMode = false } = {}) {
           mcp: { stories, tasks, mail },
           fleet: state.fleet || { mode: 'focus', maxConcurrentWorkers: 6, roles: config.roles || {} },
           workers: workerSupervisor.snapshot().workers,
-          refinery: stubRefinery.status(),
+          refinery: refinery.status(),
+          deacon: deacon.status(),
           quotas: [],
           backup: { ok: true, mode: demoMode ? 'demo' : 'local', lastSyncAt: new Date().toISOString() },
         });
@@ -345,11 +389,26 @@ export function startStudioServer({ config, demoMode = false } = {}) {
       }
 
       if (req.method === 'POST' && pathname === '/api/mail/ack') {
-        return sendJson(res, 200, { ok: true });
+        const body = await readJsonBody(req, 32768);
+        const ids = new Set(Array.isArray(body?.ids) ? body.ids : (body?.id ? [body.id] : []));
+        const threadId = body?.threadId ? String(body.threadId) : null;
+        let ackedCount = 0;
+        mcpPlane.mutate((fresh) => {
+          for (const m of fresh.mail || []) {
+            if (m.acked) continue;
+            if ((ids.size && ids.has(m.id)) || (threadId && m.threadId === threadId)) {
+              m.acked = true;
+              ackedCount++;
+            }
+          }
+        });
+        return sendJson(res, 200, { ok: true, ackedCount });
       }
 
       if (req.method === 'POST' && pathname === '/api/refinery/tick') {
-        return sendJson(res, 200, { ok: true, refinery: stubRefinery.status() });
+        const body = await readJsonBody(req, 8192).catch(() => ({}));
+        await refinery.tick({ forceVerify: Boolean(body?.forceVerify) });
+        return sendJson(res, 200, { ok: true, refinery: refinery.status() });
       }
 
       if (req.method === 'GET' && pathname === '/api/brief') {
@@ -403,9 +462,13 @@ export function startStudioServer({ config, demoMode = false } = {}) {
         server,
         mcpPlane,
         workerSupervisor,
+        refinery,
+        deacon,
         url: `http://${config.host}:${server.address()?.port || config.port}`,
         close: () => {
           clearInterval(pruneTimer);
+          refinery.stop?.();
+          deacon.stop?.();
           ctoNotifier.stop();
           workerSupervisor.stopAll();
           for (const c of sseClients) try { c.end(); } catch {}

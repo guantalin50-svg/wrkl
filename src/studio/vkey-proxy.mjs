@@ -20,6 +20,19 @@ import { randomBytes } from 'node:crypto';
 const IMDS_URL = 'http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https%3A%2F%2Fcognitiveservices.azure.com';
 
 export const VKEY_RATES = {
+  // Standard public API model rates (USD per 1M tokens)
+  'gpt-5.4':                  { in: 2.50, cacheRead: 0.25,  out: 10.00 },
+  'gpt-5.4-mini':             { in: 0.40, cacheRead: 0.04,  out: 1.60 },
+  'gpt-4.1':                  { in: 2.00, cacheRead: 0.50,  out: 8.00 },
+  'gpt-4.1-mini':             { in: 0.40, cacheRead: 0.10,  out: 1.60 },
+  'gpt-realtime':             { in: 4.00, cacheRead: 0.40,  out: 16.00 },
+  'claude-sonnet-4-5':        { in: 3.00, cacheRead: 0.30,  out: 15.00 },
+  'claude-opus-4-1':          { in: 15.0, cacheRead: 1.50,  out: 75.00 },
+  'gemini-2.5-pro':           { in: 1.25, cacheRead: 0.31,  out: 10.00 },
+  'gemini-2.5-flash':         { in: 0.15, cacheRead: 0.04,  out: 0.60 },
+  'deepseek-chat':            { in: 0.27, cacheRead: 0.07,  out: 1.10 },
+  'deepseek-reasoner':        { in: 0.55, cacheRead: 0.14,  out: 2.19 },
+  // Custom / Azure Foundry deployment aliases
   'deepseek-v4.1-flash-1017': { in: 0.30, cacheRead: 0.006, out: 1.20 },
   'deepseek-v4.1-flash':      { in: 0.30, cacheRead: 0.006, out: 1.20 },
   'deepseek-v4-pro':          { in: 1.35, cacheRead: 0.14,  out: 5.40 },

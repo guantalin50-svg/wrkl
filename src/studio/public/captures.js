@@ -1344,7 +1344,7 @@
           submitLabel: 'Save Capture',
           bodyHtml: `
             <label class="v2-field">What is broken or needs to change?<textarea name="note" required rows="3" class="v2-textarea"></textarea></label>
-            <label class="v2-field">Page URL (optional)<input name="url" class="v2-input" placeholder="https://app.useworkloom.com/..." /></label>
+            <label class="v2-field">Page URL (optional)<input name="url" class="v2-input" placeholder="http://localhost:3000/..." /></label>
             <label class="v2-field">Severity<select name="severity" class="v2-select"><option value="p0">P0 Blocker</option><option value="p1" selected>P1 Bug</option><option value="p2">P2 Polish</option><option value="ux">UX Improvement</option></select></label>
           `,
           onSubmit: async (fd) => {

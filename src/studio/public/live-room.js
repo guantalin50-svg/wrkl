@@ -391,12 +391,11 @@
 
         <div style="display:grid;gap:10px;margin-bottom:14px">
           <input id="live-goal" class="v2-input" value="${esc(preset?.goal || '')}" placeholder="Meeting agenda or problem statement (e.g. Simplify dashboard entry/exit & review CASE-29b996)" />
-          <input id="live-external-meet" class="v2-input" placeholder="Optional: paste an existing Workloom Meet URL/code (e.g. https://meet.useworkloom.com/kite-4827) to summon advisors into that call — or leave blank to open a new Meet room" />
+          <input id="live-external-meet" class="v2-input" placeholder="Optional: paste an existing external LiveKit / Meet room URL to summon advisors into that call — or leave blank to open a local Studio room" />
         </div>
 
         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
-          <button class="btn-primary" id="live-start-btn" type="button" style="padding:10px 18px;font-size:13.5px">${SVG.meet}Launch &amp; Open Workloom Meet${SVG.ext}</button>
-          <a class="btn-secondary" href="https://meet.useworkloom.com" target="_blank" rel="noopener" style="text-decoration:none;padding:9px 13px;font-size:12.5px">Open meet.useworkloom.com${SVG.ext}</a>
+          <button class="btn-primary" id="live-start-btn" type="button" style="padding:10px 18px;font-size:13.5px">${SVG.meet}Launch Live Room${SVG.ext}</button>
           <span id="live-control-status" class="muted" style="font-size:12px">Participants: ${esc(roles.map((r) => ROLE_META[r]?.short || r).join(' + '))}</span>
         </div>
       </div>

@@ -7,12 +7,13 @@
  *   wrkl up       Start wrkl MCP control plane + Studio UI for the current repo
  *   wrkl status   Check health and memory summary of a running wrkl server
  */
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { buildDefaultConfig, loadConfig } from '../src/config.mjs';
 import { startStudioServer } from '../src/studio/server.mjs';
+import { startStdioMcpServer } from '../src/mcp/server.mjs';
 
 const args = process.argv.slice(2);
 const cmd = args[0] || '--help';
@@ -21,9 +22,10 @@ function printHelp() {
   console.log(`wrkl — The Anti-Slop Monorepo Software Factory (https://useworkloom.com)
 
 Usage:
-  wrkl init [--dir <path>]     Scaffold wrkl.config.json + .wrkl/registry/ + .env.example
+  wrkl init [--dir <path>]     Scaffold wrkl.config.json + .wrkl/registry/ + .env.example + .gitignore
   wrkl demo [--port <4310>]    Launch wrkl v1.0 Studio with seeded wave, To-Dos & Pulses (zero keys)
   wrkl up   [--dir <path>]     Start wrkl MCP control plane (/mcp) + Studio UI
+  wrkl mcp  [--dir <path>]     Run stdio MCP server sharing the exact same .wrkl/data/mcp store as wrkl up
   wrkl share [--port <4310>]   Expose local Studio privately to tablets/phones (Tailscale or Cloudflare)
   wrkl status [--port <4310>]  Inspect running wrkl server health & telemetry
 `);
@@ -131,8 +133,22 @@ async function cmdInit() {
 
   scaffoldRegistry(join(dir, '.wrkl', 'registry'), cfg.project.name);
   console.log(`Initialized .wrkl/registry/ (product.json, decisions.json, pitfalls.json)`);
+
+  // Ensure runtime state & git worktrees are never accidentally staged/committed
+  const giPath = join(dir, '.gitignore');
+  const ignoreEntries = ['.wrkl/data/', '.wrkl/worktrees/', '.wrkl/artifacts/'];
+  const existingGi = existsSync(giPath) ? readFileSync(giPath, 'utf8') : '';
+  const missing = ignoreEntries.filter((e) => !existingGi.split(/\r?\n/).some((line) => line.trim() === e));
+  if (missing.length) {
+    const prefix = existingGi && !existingGi.endsWith('\n') ? '\n' : '';
+    const block = `${prefix}${existingGi ? '\n' : ''}# wrkl runtime state & worktrees (keep .wrkl/registry/ tracked)\n${missing.join('\n')}\n`;
+    writeFileSync(giPath, existingGi + block);
+    console.log(`Updated ${giPath} (${missing.join(', ')})`);
+  }
+
   console.log(`Detected verify command: ${cfg.refinery.verifyCommand}`);
   console.log(`\nNext step: run \`wrkl up\` (or \`wrkl demo\` to preview Studio immediately).`);
+  console.log(`Connect Claude Code: claude mcp add --transport http wrkl http://127.0.0.1:4310/mcp`);
 }
 
 async function cmdDemo() {
@@ -271,6 +287,18 @@ async function cmdUp() {
   console.log(`Repo: ${cfg.repoDir}`);
 }
 
+async function cmdMcp() {
+  const dir = resolve(getFlag('--dir', process.cwd()));
+  const cfg = loadConfig(dir);
+  scaffoldRegistry(cfg.registryDir, cfg.project?.name || 'workspace');
+  startStdioMcpServer({
+    dataDir: join(cfg.dataDir, 'mcp'),
+    regDir: cfg.registryDir,
+    repoDir: cfg.repoDir,
+    artifactsDir: cfg.artifactsDir,
+  });
+}
+
 async function cmdStatus() {
   const port = Number(getFlag('--port', '4310')) || 4310;
   try {
@@ -288,6 +316,7 @@ async function cmdStatus() {
 if (cmd === 'init') await cmdInit();
 else if (cmd === 'demo') await cmdDemo();
 else if (cmd === 'up') await cmdUp();
+else if (cmd === 'mcp') await cmdMcp();
 else if (cmd === 'share') await cmdShare();
 else if (cmd === 'status') await cmdStatus();
 else printHelp();

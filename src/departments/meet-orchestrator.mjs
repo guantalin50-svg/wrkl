@@ -304,7 +304,7 @@ export function createMeetingOrchestrator({ liveProvider, meetBridge, mcpPlane, 
 
     const sandbox = mode === 'consult' || cleanRoles.every((r) => isConsultantRole(r));
     const publicStudioBase = (process.env.WRKL_STUDIO_PUBLIC_URL || '').replace(/\/+$/, '');
-    const meetBase = (process.env.WL_MEET_BASE || 'https://meet.useworkloom.com').replace(/\/+$/, '');
+    const meetBase = (process.env.WL_MEET_BASE || '').replace(/\/+$/, '');
     const session = {
       roomCode: cleanCode,
       mode,
@@ -313,7 +313,7 @@ export function createMeetingOrchestrator({ liveProvider, meetBridge, mcpPlane, 
       caseId: caseId || null,
       projectId: projectId || null,
       startedAt: new Date().toISOString(),
-      externalMeetUrl: isExternalMeet ? String(meetUrl) : `${meetBase}/${cleanCode}`,
+      externalMeetUrl: isExternalMeet ? String(meetUrl) : (meetBase ? `${meetBase}/${cleanCode}` : `${publicStudioBase}/meet/${encodeURIComponent(cleanCode)}`),
       studioMeetUrl: `${publicStudioBase}/meet/${encodeURIComponent(cleanCode)}`,
       isExternalMeet,
       roles: cleanRoles,

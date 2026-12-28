@@ -319,13 +319,13 @@ test('Multi-Department HTTP Routes: DesignProvider (Stitch fallback + SVG saniti
     assert.equal(st.liveProvider.defaultProvider, 'openai-realtime');
     assert.equal(st.liveProvider.providers['openai-realtime'].model, 'gpt-live-1.2');
     assert.equal(st.liveProvider.providers['gemini-live'].model, 'gemini-live-duplex-1');
-    assert.equal(st.designProvider.activeProvider, 'stitch');
+    assert.equal(st.designProvider.activeProvider, 'artboards');
 
-    // 2. Artboard generation (falls back cleanly to DESIGN.md HTML when STITCH_API_KEY unset) + preview serves HTML
+    // 2. Artboard generation (falls back cleanly to DESIGN.md HTML when Stitch is requested without STITCH_API_KEY) + preview serves HTML
     const ab = await fetch(`${srv.url}/api/design/artboard`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: 'Onboarding Screen', prompt: 'Clean 2-step setup' }),
+      body: JSON.stringify({ title: 'Onboarding Screen', prompt: 'Clean 2-step setup', provider: 'stitch' }),
     }).then((r) => r.json());
     assert.equal(ab.ok, true);
     assert.ok(ab.artifact.htmlPreviewUrl);
@@ -1739,5 +1739,150 @@ test('17. wrkl v1.0 OSS Readiness: Polyglot detection, Harness Config, Project-K
   } finally {
     await srv.close();
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('18. CTO P0 Fixes: Real Refinery git merge + polyglot verifyCommand + rollback, Deacon patrol/etime, MCP schemas & gitignore', async () => {
+  const { createRefinery } = await import('../src/studio/refinery.mjs');
+  const { createDeacon, parsePosixEtime } = await import('../src/studio/deacon.mjs');
+  const { MCP_TOOLS, handleJsonRpc } = await import('../src/mcp/server.mjs');
+
+  // 1. POSIX etime parser works across macOS BSD & Linux GNU ps formats
+  assert.equal(parsePosixEtime('00:45'), 45);
+  assert.equal(parsePosixEtime('12:30'), 750);
+  assert.equal(parsePosixEtime('01:02:03'), 3723);
+  assert.equal(parsePosixEtime('2-03:04:05'), 2 * 86400 + 3 * 3600 + 4 * 60 + 5);
+
+  // 2. MCP tool schemas expose projectId/wave/lane/linkedArtifactIds/acceptanceCriteria on wl_story_create & threadId/subject on wl_mail_send
+  const storySchema = MCP_TOOLS.find((t) => t.name === 'wl_story_create');
+  assert.ok(storySchema.inputSchema.properties.projectId);
+  assert.ok(storySchema.inputSchema.properties.wave);
+  assert.ok(storySchema.inputSchema.properties.lane);
+  assert.ok(storySchema.inputSchema.properties.linkedArtifactIds);
+  assert.ok(storySchema.inputSchema.properties.tasks.items.properties.acceptanceCriteria);
+  const charterSchema = MCP_TOOLS.find((t) => t.name === 'wl_project_charter_update');
+  assert.equal(charterSchema.inputSchema.properties.artifacts.items.properties.lane, undefined);
+  const mailSchema = MCP_TOOLS.find((t) => t.name === 'wl_mail_send');
+  assert.ok(mailSchema.inputSchema.properties.threadId);
+  assert.ok(mailSchema.inputSchema.properties.subject);
+
+  // 3. initialize returns onboarding instructions
+  const initRes = handleJsonRpc(null, { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
+  assert.match(initRes.result.instructions, /wl_context_get/);
+  assert.match(initRes.result.instructions, /wl_task_submit_pow/);
+
+  // 4. wrkl init appends .wrkl runtime dirs to .gitignore
+  const repoTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wrkl-p0-git-'));
+  try {
+    const git = (...a) => execFileSync('git', a, { cwd: repoTmp, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    git('init', '-q');
+    git('config', 'user.email', 'test@example.com');
+    git('config', 'user.name', 'Test User');
+    fs.writeFileSync(path.join(repoTmp, 'README.md'), '# Sample Repo\n');
+    git('add', 'README.md');
+    git('commit', '-m', 'init', '-q');
+
+    execFileSync(process.execPath, [path.resolve('bin/wrkl.mjs'), 'init', '--dir', repoTmp], { encoding: 'utf8' });
+    const gi = fs.readFileSync(path.join(repoTmp, '.gitignore'), 'utf8');
+    assert.ok(gi.includes('.wrkl/data/'), '.gitignore must ignore .wrkl/data/');
+    assert.ok(gi.includes('.wrkl/worktrees/'), '.gitignore must ignore .wrkl/worktrees/');
+    assert.ok(gi.includes('.wrkl/artifacts/'), '.gitignore must ignore .wrkl/artifacts/');
+
+    // 5. Real wrkl up (demoMode=false) wires real Refinery, Deacon, wl_worker_control, and POST /api/mail/ack
+    const cfg = validateConfig({
+      ...buildDefaultConfig(repoTmp),
+      studio: { host: '127.0.0.1', port: 0, dataDir: '.wrkl/data', registryDir: '.wrkl/registry', artifactsDir: '.wrkl/artifacts' },
+      refinery: { verifyCommand: 'node -e "process.exit(0)"', timeoutMinutes: 5, rootPackageTimeoutMinutes: 5, rootPackagePatterns: [], requireWaveVisualPolish: false },
+    }, repoTmp);
+    const srv = await startStudioServer({ config: cfg, demoMode: false });
+    try {
+      // wl_worker_control is wired to real supervisor
+      const wc = srv.mcpPlane.callTool('wl_worker_control', { action: 'list' });
+      assert.equal(wc.ok, true);
+      assert.ok(Array.isArray(wc.workers) && wc.workers.length > 0);
+      assert.equal(wc.note, undefined);
+
+      // POST /api/mail/ack genuinely acks messages
+      const sent = await fetch(`${srv.url}/api/mail/send`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ to: 'cto', body: 'Check ack persistence' }),
+      }).then((r) => r.json());
+      const ackRes = await fetch(`${srv.url}/api/mail/ack`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: sent.message.id }),
+      }).then((r) => r.json());
+      assert.equal(ackRes.ok, true);
+      assert.equal(ackRes.ackedCount, 1);
+      const savedMail = srv.mcpPlane.load().mail.find((m) => m.id === sent.message.id);
+      assert.equal(savedMail.acked, true);
+
+      // Real Deacon patrol() runs with zero ReferenceErrors
+      await srv.deacon.patrol();
+      assert.ok(srv.deacon.status().lastPatrolAt);
+
+      // Real Refinery merges a feature branch commit using custom polyglot verifyCommand
+      const baseSha = git('rev-parse', 'HEAD');
+      git('checkout', '-b', 'feat/t1', '-q');
+      fs.writeFileSync(path.join(repoTmp, 'hello.txt'), 'hello wrkl\n');
+      git('add', 'hello.txt');
+      git('commit', '-m', 'feat: add hello', '-q');
+      const goodSha = git('rev-parse', 'HEAD');
+      git('checkout', '-', '-q');
+
+      const st = srv.mcpPlane.callTool('wl_story_create', {
+        title: 'Refinery real merge test',
+        why: 'Verify non-pnpm verifyCommand executes and merges',
+        tasks: [{ title: 'Add hello.txt', paths: ['hello.txt'] }],
+      });
+      const t1 = st.tasks[0].id;
+      srv.mcpPlane.callTool('wl_task_claim', { taskId: t1, agentId: 'builder-1' });
+      srv.mcpPlane.callTool('wl_task_submit_pow', { taskId: t1, agentId: 'builder-1', commitSha: goodSha, baseSha, checksSummary: 'node check passed' });
+      srv.mcpPlane.callTool('wl_task_review', { taskId: t1, reviewerAgentId: 'reviewer-1', verdict: 'accept', notes: 'Looks clean' });
+
+      const tickRes = await fetch(`${srv.url}/api/refinery/tick`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then((r) => r.json());
+      assert.equal(tickRes.ok, true);
+      const mergedTask = srv.mcpPlane.load().tasks.find((x) => x.id === t1);
+      assert.equal(mergedTask.mergeStatus, 'merged');
+      assert.ok(mergedTask.mergedSha);
+
+      // Real Refinery rolls back cleanly when verifyCommand fails
+      git('checkout', '-b', 'feat/t2-bad', '-q');
+      fs.writeFileSync(path.join(repoTmp, 'bad.txt'), 'broken\n');
+      git('add', 'bad.txt');
+      git('commit', '-m', 'feat: bad change', '-q');
+      const badSha = git('rev-parse', 'HEAD');
+      git('checkout', '-', '-q');
+
+      const failRefinery = createRefinery({
+        mcpPlane: srv.mcpPlane,
+        config: cfg,
+        repoDir: repoTmp,
+        worktreeDir: path.join(cfg.worktreesDir, 'refinery'),
+        dataDir: cfg.dataDir,
+        branchName: cfg.project.integrationBranch,
+        verifyCommand: 'node -e "console.error(\'intentional failure\'); process.exit(1)"',
+        startTimers: false,
+      });
+      const st2 = srv.mcpPlane.callTool('wl_story_create', {
+        title: 'Refinery rollback test',
+        why: 'Verify failing verifyCommand rolls back merge cleanly',
+        tasks: [{ title: 'Bad change', paths: ['bad.txt'] }],
+      });
+      const t2 = st2.tasks[0].id;
+      srv.mcpPlane.callTool('wl_task_claim', { taskId: t2, agentId: 'builder-1' });
+      srv.mcpPlane.callTool('wl_task_submit_pow', { taskId: t2, agentId: 'builder-1', commitSha: badSha, baseSha, checksSummary: 'node check passed' });
+      srv.mcpPlane.callTool('wl_task_review', { taskId: t2, reviewerAgentId: 'reviewer-1', verdict: 'accept', notes: 'Accepted to test gate' });
+      await failRefinery.tick();
+      const rolledTask = srv.mcpPlane.load().tasks.find((x) => x.id === t2);
+      assert.equal(rolledTask.mergeStatus, 'conflict');
+      assert.equal(rolledTask.status, 'needs_lead');
+      assert.equal(fs.existsSync(path.join(cfg.worktreesDir, 'refinery', 'bad.txt')), false, 'Failing verifyCommand must roll back merged files');
+    } finally {
+      await srv.close();
+    }
+  } finally {
+    fs.rmSync(repoTmp, { recursive: true, force: true });
   }
 });

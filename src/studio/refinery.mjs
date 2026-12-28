@@ -1,10 +1,11 @@
 /**
  * Refinery — deterministic serialized merge queue + Sprint-Complete Verification Gate.
- * 1. Merges accepted (`closed`) tasks with a PoW commitSha one at a time onto `wrkl/integration`.
- * 2. On merge conflict: aborts cleanly, routes task to `needs_lead` (waking `agy-vp`), and posts MERGE_CONFLICT mail.
- * 3. When all coding/review/triage work is done and conflicts === 0: automatically runs `corepack pnpm verify`
- *    on `wrkl/integration`. On GREEN -> posts `SPRINT_READY` mail to CTO. On FAIL -> opens
- *    one `open` integration-fix task per SHA and posts `INTEGRATION_FAIL` mail to `agy-vp`.
+ * 1. Merges accepted (`closed`) tasks with a PoW commitSha one at a time onto the integration branch.
+ * 2. Runs the repo's configured `refinery.verifyCommand` (polyglot: TS/JS, Rust, Go, Python, Java, Swift, Ruby)
+ *    and rolls back cleanly to `preMergeSha` on failure so trunk stays 100% green.
+ * 3. On merge conflict: aborts cleanly, routes task to `needs_lead`, and posts MERGE_CONFLICT mail.
+ * 4. When all coding/review/triage work is done and conflicts === 0: automatically runs the configured
+ *    verification gate on the integration branch and posts `SPRINT_READY` or `INTEGRATION_FAIL` mail.
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -60,13 +61,63 @@ function runGit(cwd, args, timeout = 45_000) {
   return runCmd('git', args, cwd, timeout);
 }
 
-export function createRefinery({ mcpPlane, home = process.env.HOME || '$HOME', verifyCommand = null, repoDir: customRepoDir = null, worktreeDir: customWorktreeDir = null, branchName: customBranchName = null } = {}) {
-  const repoDir = customRepoDir || process.cwd();
-  const worktreeDir = customWorktreeDir || join(home, 'wl-tasks', 'refinery');
-  const stateDir = join(home, '.wl', 'studio');
+export function createRefinery({
+  mcpPlane,
+  config = null,
+  home = process.env.HOME || '$HOME',
+  verifyCommand = null,
+  repoDir: customRepoDir = null,
+  worktreeDir: customWorktreeDir = null,
+  dataDir: customDataDir = null,
+  branchName: customBranchName = null,
+  rootPackagePatterns: customRootPatterns = null,
+  roles: customRoles = null,
+  startTimers = true,
+} = {}) {
+  const repoDir = customRepoDir || config?.repoDir || process.cwd();
+  const worktreeDir = customWorktreeDir || join(config?.worktreesDir || join(repoDir, '.wrkl', 'worktrees'), 'refinery');
+  const stateDir = customDataDir || config?.dataDir || join(repoDir, '.wrkl', 'data');
   const stateFile = join(stateDir, 'refinery-state.json');
-  const branchName = customBranchName || 'wrkl/integration';
-  const configuredVerifyCmd = verifyCommand || process.env.WRKL_VERIFY_COMMAND || null;
+  const branchName = customBranchName || config?.project?.integrationBranch || 'wrkl/integration';
+  const configuredVerifyCmd = verifyCommand !== null && verifyCommand !== undefined
+    ? verifyCommand
+    : (config?.refinery?.verifyCommand ?? process.env.WRKL_VERIFY_COMMAND ?? null);
+  const rootPackagePatterns = Array.isArray(customRootPatterns)
+    ? customRootPatterns
+    : (Array.isArray(config?.refinery?.rootPackagePatterns) ? config.refinery.rootPackagePatterns : ['packages/contracts/', 'packages/kernel/']);
+  const roles = {
+    ctoAgentId: customRoles?.ctoAgentId || config?.roles?.ctoAgentId || 'cto',
+    vpAgentId: customRoles?.vpAgentId || config?.roles?.vpAgentId || 'lead',
+    vpReviewerAgentId: customRoles?.vpReviewerAgentId || config?.roles?.vpReviewerAgentId || customRoles?.vpAgentId || config?.roles?.vpAgentId || 'lead',
+  };
+
+  function resolveVerifyCommand(template, { preMergeSha = '' } = {}) {
+    const raw = String(template || '').trim();
+    if (!raw) return null;
+    return raw
+      .replace(/\{\{preMergeSha\}\}/g, preMergeSha)
+      .replace(/\{\{branch\}\}/g, branchName);
+  }
+
+  function runVerifyShell(shellCmd, timeoutMs, extraEnv = {}, onLine = null) {
+    if (!shellCmd) {
+      return Promise.resolve({ ok: true, code: 0, stdout: 'No verifyCommand configured — skipped.', stderr: '' });
+    }
+    const useSystemd = process.platform === 'linux' && existsSync('/usr/bin/systemd-run') && Boolean(process.env.XDG_RUNTIME_DIR);
+    const hostGb = Math.floor(totalmem() / (1024 ** 3));
+    const refHigh = process.env.WRKL_REFINERY_MEM_HIGH || (hostGb >= 64 ? '28G' : hostGb >= 32 ? '16G' : '8G');
+    const refMax = process.env.WRKL_REFINERY_MEM_MAX || (hostGb >= 64 ? '36G' : hostGb >= 32 ? '20G' : '12G');
+    const refCpu = process.env.WRKL_REFINERY_CPU_QUOTA || (hostGb >= 64 ? '600%' : '350%');
+    const cmd = useSystemd ? 'systemd-run' : 'sh';
+    const args = useSystemd
+      ? ['--user', '--scope', '--quiet', '-p', `MemoryHigh=${refHigh}`, '-p', `MemoryMax=${refMax}`, '-p', 'MemorySwapMax=0', '-p', `CPUQuota=${refCpu}`, '--', 'sh', '-lc', shellCmd]
+      : ['-lc', shellCmd];
+    return runCmd(cmd, args, worktreeDir, timeoutMs, {
+      HOME: home,
+      PATH: `${join(home, '.local', 'bin')}:${process.env.PATH || '/usr/bin:/bin'}`,
+      ...extraEnv,
+    }, onLine);
+  }
 
   mkdirSync(stateDir, { recursive: true });
 
@@ -125,25 +176,15 @@ export function createRefinery({ mcpPlane, home = process.env.HOME || '$HOME', v
     if (!integrationHead || persisted.verifyStatus === 'running') return;
     persisted.verifyStatus = 'running';
     persisted.lastVerifyAt = new Date().toISOString();
-    persisted.lastVerifySummary = `Running full verify on ${branchName} @ ${integrationHead}…`;
+    const verifyShellCmd = resolveVerifyCommand(configuredVerifyCmd, { preMergeSha: persisted.verifiedHead || 'HEAD~1' });
+    persisted.lastVerifySummary = `Running verify (${verifyShellCmd || 'none'}) on ${branchName} @ ${integrationHead}…`;
     saveState();
     lastMessage = persisted.lastVerifySummary;
 
-    const hostGb = Math.floor(totalmem() / (1024 ** 3));
-    const refHigh = process.env.WRKL_REFINERY_MEM_HIGH || (hostGb >= 64 ? '28G' : hostGb >= 32 ? '16G' : '8G');
-    const refMax = process.env.WRKL_REFINERY_MEM_MAX || (hostGb >= 64 ? '36G' : hostGb >= 32 ? '20G' : '12G');
-    const refCpu = process.env.WRKL_REFINERY_CPU_QUOTA || (hostGb >= 64 ? '600%' : '350%');
     const sharedTurboCache = process.env.TURBO_CACHE_DIR || join(worktreeDir, '..', '.turbo-cache');
     mkdirSync(sharedTurboCache, { recursive: true });
 
-    const cmd = existsSync('/usr/bin/systemd-run') ? 'systemd-run' : 'nice';
-    const args = cmd === 'systemd-run'
-      ? ['--user', '--scope', '--quiet', '-p', `MemoryHigh=${refHigh}`, '-p', `MemoryMax=${refMax}`, '-p', 'MemorySwapMax=0', '-p', `CPUQuota=${refCpu}`, '--', 'nice', '-n', '10', 'corepack', 'pnpm', 'verify']
-      : ['-n', '10', 'corepack', 'pnpm', 'verify'];
-
-    const res = await runCmd(cmd, args, worktreeDir, 15 * 60_000, {
-      HOME: home,
-      PATH: `${join(home, '.local', 'bin')}:${process.env.PATH || '/usr/bin:/bin'}`,
+    const res = await runVerifyShell(verifyShellCmd, 15 * 60_000, {
       TURBO_CACHE_DIR: sharedTurboCache,
       VITEST_MAX_WORKERS: '2',
       UV_THREADPOOL_SIZE: '2',
@@ -153,12 +194,14 @@ export function createRefinery({ mcpPlane, home = process.env.HOME || '$HOME', v
     freshState.mail = freshState.mail || [];
     const now = new Date().toISOString();
     const mergedCount = (freshState.tasks || []).filter((t) => t.mergeStatus === 'merged').length;
+    const ctoTarget = freshState.fleet?.roles?.ctoAgentId || roles.ctoAgentId;
+    const vpTarget = freshState.fleet?.roles?.vpAgentId || roles.vpAgentId;
 
     if (res.ok) {
       persisted.verifyStatus = 'passed';
       persisted.verifiedHead = integrationHead;
       persisted.lastVerifyAt = now;
-      persisted.lastVerifySummary = `VERIFIED GREEN on ${branchName} @ ${integrationHead} (${mergedCount} merged tasks). Ready for CTO review & prod cutover.`;
+      persisted.lastVerifySummary = `VERIFIED GREEN on ${branchName} @ ${integrationHead} (${mergedCount} merged tasks). Ready for Lead review & release.`;
       saveState();
       lastMessage = persisted.lastVerifySummary;
 
@@ -166,9 +209,9 @@ export function createRefinery({ mcpPlane, home = process.env.HOME || '$HOME', v
         id: 'msg-' + randomBytes(4).toString('hex'),
         type: 'SPRINT_READY',
         from: 'refinery',
-        to: 'antigravity',
+        to: ctoTarget,
         taskId: null,
-        body: `[SPRINT_READY] All tasks merged and full 'pnpm verify' PASSED on ${branchName} @ ${integrationHead} (${mergedCount} merged tasks). Ready for CTO review, staging push, and owner prod cutover.`.slice(0, 2000),
+        body: `[SPRINT_READY] All tasks merged and verify (${verifyShellCmd || 'default'}) PASSED on ${branchName} @ ${integrationHead} (${mergedCount} merged tasks). Ready for Lead review and release.`.slice(0, 2000),
         at: now,
         acked: false,
       });
@@ -187,7 +230,7 @@ export function createRefinery({ mcpPlane, home = process.env.HOME || '$HOME', v
         saveState();
         let story = (freshState.stories || []).find((s) => s.id === 'S-refinery-gate');
         if (!story) {
-          story = { id: 'S-refinery-gate', title: 'Refinery Integration Verification Gate', why: 'Keep wrkl/integration 100% green before release.', taskIds: [], createdAt: now };
+          story = { id: 'S-refinery-gate', title: 'Refinery Integration Verification Gate', why: `Keep ${branchName} 100% green before release.`, taskIds: [], createdAt: now };
           freshState.stories = freshState.stories || [];
           freshState.stories.push(story);
         }
@@ -220,9 +263,9 @@ export function createRefinery({ mcpPlane, home = process.env.HOME || '$HOME', v
           id: 'msg-' + randomBytes(4).toString('hex'),
           type: 'INTEGRATION_FAIL',
           from: 'refinery',
-          to: 'agy-vp',
+          to: vpTarget,
           taskId,
-          body: `[INTEGRATION_FAIL] pnpm verify failed on ${branchName} @ ${integrationHead}. Opened ${taskId}. Tail:\n${tail.slice(0, 1200)}`.slice(0, 2000),
+          body: `[INTEGRATION_FAIL] verify (${verifyShellCmd || 'default'}) failed on ${branchName} @ ${integrationHead}. Opened ${taskId}. Tail:\n${tail.slice(0, 1200)}`.slice(0, 2000),
           at: now,
           acked: false,
         });
@@ -304,29 +347,27 @@ export function createRefinery({ mcpPlane, home = process.env.HOME || '$HOME', v
           const latestTask = (mcpPlane.load().tasks || []).find((x) => x.id === taskId);
           const changedRes = await runGit(worktreeDir, ['diff', '--name-only', `${preMergeSha}..HEAD`]);
           const changedFiles = (changedRes.stdout || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-          const rootTouched = changedFiles.some((f) => /^packages\/(contracts|kernel|ui|blocks)\//.test(f));
+          const rootTouched = changedFiles.some((f) => rootPackagePatterns.some((pat) => f.startsWith(pat)));
           const isFastMerged = Boolean(latestTask?.fastMergeVerified?.sha && latestTask.fastMergeVerified.sha === sha);
           const tcTimeoutMs = rootTouched ? 25 * 60_000 : 18 * 60_000;
-          const tcConcurrency = rootTouched ? '10' : '8';
+          const perMergeCmd = resolveVerifyCommand(configuredVerifyCmd, { preMergeSha });
           let aff;
           if (isFastMerged) {
             activeJob = { ...activeJob, phase: 'fast_merge', lastOutputLine: `Fast-merge pre-verified by ${latestTask.fastMergeVerified.verifiedBy}` };
             aff = { ok: true, stdout: '', stderr: '' };
-          } else {
-            activeJob = { ...activeJob, phase: 'typechecking', lastOutputLine: `Running affected turbo typecheck (--concurrency=${tcConcurrency}, timeout=${Math.round(tcTimeoutMs / 60000)}m)…` };
-            aff = await runCmd(
-              'nice',
-              ['-n', '5', 'corepack', 'pnpm', 'exec', 'turbo', 'run', 'typecheck', `--filter=...[${preMergeSha}]`, `--concurrency=${tcConcurrency}`, '--output-logs=errors-only'],
-              worktreeDir,
+          } else if (perMergeCmd) {
+            activeJob = { ...activeJob, phase: 'verifying', lastOutputLine: `Running per-merge verify: ${perMergeCmd.slice(0, 110)}` };
+            aff = await runVerifyShell(
+              perMergeCmd,
               tcTimeoutMs,
               {
-                HOME: home,
-                PATH: `${join(home, '.local', 'bin')}:${process.env.PATH || '/usr/bin:/bin'}`,
                 NODE_OPTIONS: '--max-old-space-size=8192',
                 TURBO_CACHE_DIR: process.env.TURBO_CACHE_DIR || join(worktreeDir, '..', '.turbo-cache'),
               },
               (line) => { if (activeJob) activeJob.lastOutputLine = line; },
             );
+          } else {
+            aff = { ok: true, stdout: '', stderr: '' };
           }
 
           if (!aff.ok) {
@@ -336,7 +377,7 @@ export function createRefinery({ mcpPlane, home = process.env.HOME || '$HOME', v
               const t = (fresh.tasks || []).find((x) => x.id === taskId);
               if (!t) return false;
               const now = new Date().toISOString();
-              const vpTarget = fresh.fleet?.mode === 'focus' && (fresh.fleet?.vpCount || 1) >= 2 ? 'agy-vp-2' : 'agy-vp';
+              const vpTarget = fresh.fleet?.roles?.vpReviewerAgentId || fresh.fleet?.roles?.vpAgentId || roles.vpReviewerAgentId;
               t.mergeStatus = 'conflict';
               t.status = (t.leadInterventions || 0) >= 2 ? 'needs_cto' : 'needs_lead';
               t.owner = null;
@@ -345,8 +386,8 @@ export function createRefinery({ mcpPlane, home = process.env.HOME || '$HOME', v
                 fromAgent: 'refinery',
                 commitSha: sha,
                 branch: t.branch,
-                reason: 'affected_typecheck_failed',
-                nextStep: `Affected-only per-merge typecheck failed on ${branchName}; merge rolled back so trunk stays green. Fix:\n${errTail.slice(-1400)}`,
+                reason: 'per_merge_verify_failed',
+                nextStep: `Per-merge verify (${perMergeCmd}) failed on ${branchName}; merge rolled back so trunk stays green. Fix:\n${errTail.slice(-1400)}`,
                 at: now,
               };
               t.updatedAt = now;
@@ -358,18 +399,18 @@ export function createRefinery({ mcpPlane, home = process.env.HOME || '$HOME', v
                 id: 'msg-' + randomBytes(4).toString('hex'),
                 projectId: t.projectId || 'default',
                 threadId: `task-${t.id}`,
-                subject: `${t.id} · Per-Merge Affected Typecheck Failed`,
+                subject: `${t.id} · Per-Merge Verify Failed`,
                 type: 'MERGE_CONFLICT',
                 from: 'refinery',
                 to: t.pow?.author || vpTarget,
                 taskId: t.id,
-                body: `[AFFECTED_GATE_FAIL] ${t.id} merged cleanly in git but failed affected-only typecheck on ${branchName} (rolled back to keep trunk green). Errors:\n${errTail.slice(-1400)}`.slice(0, 2000),
+                body: `[VERIFY_GATE_FAIL] ${t.id} merged cleanly in git but failed verify (${perMergeCmd}) on ${branchName} (rolled back to keep trunk green). Errors:\n${errTail.slice(-1400)}`.slice(0, 2000),
                 at: now,
                 acked: false,
               });
             });
-            lastMessage = `Rolled back ${taskId}: failed affected-only per-merge typecheck (trunk stays green).`;
-            recordHistory({ taskId, title: taskTitle, sha: sha.slice(0, 8), outcome: 'rolled_back', durationSec: Math.round((Date.now() - jobStart) / 1000), summary: 'Affected typecheck failed (rolled back)' });
+            lastMessage = `Rolled back ${taskId}: failed per-merge verify (trunk stays green).`;
+            recordHistory({ taskId, title: taskTitle, sha: sha.slice(0, 8), outcome: 'rolled_back', durationSec: Math.round((Date.now() - jobStart) / 1000), summary: 'Per-merge verify failed (rolled back)' });
           } else {
             const head = await runGit(worktreeDir, ['rev-parse', '--short', 'HEAD']);
             const mergedSha = head.stdout || sha.slice(0, 8);
@@ -387,17 +428,14 @@ export function createRefinery({ mcpPlane, home = process.env.HOME || '$HOME', v
               const ts = mcpPlane._todoStore || (mcpPlane._todoStore = createTodoStore({ dataDir: mcpPlane.dataDir, mcpPlane }));
               ts.autoCloseByTask(taskId, { commitSha: mergedSha });
             } catch {}
-            lastMessage = `Integrated ${taskId} (affected typecheck passed) → ${branchName} @ ${integrationHead}.`;
+            lastMessage = `Integrated ${taskId} (verify passed) → ${branchName} @ ${integrationHead}.`;
             const mergeDurSec = Math.round((Date.now() - jobStart) / 1000);
-            recordHistory({ taskId, title: taskTitle, sha: integrationHead, outcome: 'merged', durationSec: mergeDurSec, summary: isFastMerged ? 'Fast-merged (VP pre-verified)' : 'Merged & affected typecheck passed' });
+            recordHistory({ taskId, title: taskTitle, sha: integrationHead, outcome: 'merged', durationSec: mergeDurSec, summary: isFastMerged ? 'Fast-merged (Lead pre-verified)' : 'Merged & verify passed' });
             if (typeof mcpPlane.recordTimingBaseline === 'function') {
-              const scopeKey = rootTouched ? 'root-packages' : ((changedFiles[0] || '').match(/^((?:apps|packages|app-packages|capabilities)\/[^/]+)/)?.[1] || 'general');
+              const scopeKey = rootTouched ? 'root-packages' : ((changedFiles[0] || '').match(/^((?:apps|packages|src|crates|cmd)\/[^/]+)/)?.[1] || 'general');
               mcpPlane.recordTimingBaseline({ stage: 'refinery', scope: scopeKey, durationSec: mergeDurSec, taskId });
             }
-            try {
-              await runCmd('/bin/bash', ['-lc', `if [ -x ./engineering/agents/team ]; then ./engineering/agents/team clear "${taskId}" >/dev/null 2>&1 || true; fi`], worktreeDir, 5000);
-            } catch { /* ignore */ }
-            // Item 11: Instant WAVE_COMPLETE push event the moment activeWave reaches 100% closed & merged
+            // Instant WAVE_COMPLETE push event the moment activeWave reaches 100% closed & merged
             mcpPlane.mutate((fresh) => {
               const t = (fresh.tasks || []).find((x) => x.id === taskId);
               if (!t || t.wave == null) return false;
@@ -410,7 +448,7 @@ export function createRefinery({ mcpPlane, home = process.env.HOME || '$HOME', v
               const allDone = waveTasks.length > 0 && waveTasks.every((x) => x.status === 'closed' && ['merged', 'skipped_duplicate', 'skipped_split'].includes(x.mergeStatus || ''));
               if (!allDone) return false;
 
-              const activeCtoId = fresh.fleet?.roles?.ctoAgentId || 'antigravity';
+              const activeCtoId = fresh.fleet?.roles?.ctoAgentId || roles.ctoAgentId;
               const requirePolish = fresh.fleet?.roles?.requireWaveVisualPolish !== false;
               const isUiPath = (p) => /^(apps\/web|packages\/ui|packages\/frame|app-packages\/)/.test(String(p || ''));
               const uiWaveTasks = waveTasks.filter((x) => x.taskType !== 'visual_polish_critic' && (x.paths || []).some(isUiPath));
@@ -516,7 +554,7 @@ export function createRefinery({ mcpPlane, home = process.env.HOME || '$HOME', v
             const t = (fresh.tasks || []).find((x) => x.id === taskId);
             if (!t) return false;
             const now = new Date().toISOString();
-            const vpTarget = fresh.fleet?.mode === 'focus' && (fresh.fleet?.vpCount || 1) >= 2 ? 'agy-vp-2' : 'agy-vp';
+            const vpTarget = fresh.fleet?.roles?.vpReviewerAgentId || fresh.fleet?.roles?.vpAgentId || roles.vpReviewerAgentId;
             t.mergeStatus = 'conflict';
             t.mergeConflictFiles = conflictFiles;
             t.status = (t.leadInterventions || 0) >= 2 ? 'needs_cto' : 'needs_lead';
@@ -572,9 +610,21 @@ export function createRefinery({ mcpPlane, home = process.env.HOME || '$HOME', v
     }
   }
 
-  const timer = setInterval(() => { tick().catch(() => {}); }, 45_000);
-  timer.unref?.();
-  setTimeout(() => { tick().catch(() => {}); }, 5_000).unref?.();
+  let timer = null;
+  let initTimer = null;
+  if (startTimers) {
+    timer = setInterval(() => { tick().catch(() => {}); }, 45_000);
+    timer.unref?.();
+    initTimer = setTimeout(() => { tick().catch(() => {}); }, 5_000);
+    initTimer.unref?.();
+  }
+
+  function stop() {
+    if (timer) clearInterval(timer);
+    if (initTimer) clearTimeout(initTimer);
+    timer = null;
+    initTimer = null;
+  }
 
   function status() {
     const state = mcpPlane.load();
@@ -605,5 +655,5 @@ export function createRefinery({ mcpPlane, home = process.env.HOME || '$HOME', v
     };
   }
 
-  return { tick, status };
+  return { tick, status, stop };
 }

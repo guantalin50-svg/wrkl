@@ -87,8 +87,6 @@ export const MCP_TOOLS = [
               title: { type: 'string' },
               path: { type: 'string' },
               summary: { type: 'string' },
-        lane: { type: 'string', enum: ['full_prd_design', 'fast_track'], description: 'Human-selected routing lane: full_prd_design (PRD + Design Pack) or fast_track (direct to Engineering, even for small/pre-planned features).' },
-        linkedArtifactIds: { type: 'array', items: { type: 'string' }, description: 'Optional approved PRD / Design Pack artifact IDs linked to this story.' },
             },
           },
         },
@@ -97,13 +95,17 @@ export const MCP_TOOLS = [
   },
   {
     name: 'wl_story_create',
-    description: 'Create a Story and its dependency-ordered Beads tasks with scoped file paths (used by any Dynamic Session Planner).',
+    description: 'Create a Story and its dependency-ordered tasks with scoped file paths, wave number, acceptance criteria, and projectId.',
     inputSchema: {
       type: 'object',
       required: ['title', 'why', 'tasks'],
       properties: {
+        projectId: { type: 'string', description: 'Project ID (defaults to "default"). Always pass the active project ID when working in multi-project repos.' },
         title: { type: 'string' },
-        why: { type: 'string' },
+        why: { type: 'string', description: 'Customer problem / business outcome this story delivers.' },
+        wave: { type: 'number', description: 'Optional wave number (e.g. 1, 2) for staged wave rollouts.' },
+        lane: { type: 'string', enum: ['full_prd_design', 'fast_track'], description: 'Human-selected routing lane: full_prd_design (PRD + Design Pack) or fast_track (direct to Engineering).' },
+        linkedArtifactIds: { type: 'array', items: { type: 'string' }, description: 'Optional approved PRD / Design Pack artifact IDs linked to this story.' },
         tasks: {
           type: 'array',
           items: {
@@ -111,8 +113,12 @@ export const MCP_TOOLS = [
             required: ['title'],
             properties: {
               title: { type: 'string' },
-              paths: { type: 'array', items: { type: 'string' } },
-              dependsOn: { type: 'array', items: { type: 'string' } },
+              description: { type: 'string', description: 'Concrete implementation details and edge cases to handle.' },
+              acceptanceCriteria: { type: 'array', items: { type: 'string' }, description: 'Measurable done criteria verified by tests.' },
+              paths: { type: 'array', items: { type: 'string' }, description: 'Allowed file/directory path prefixes this task may modify.' },
+              dependsOn: { type: 'array', items: { type: 'string' }, description: 'Task IDs or relative refs (e.g. "T1") that must close first.' },
+              wave: { type: 'number', description: 'Optional per-task wave override.' },
+              taskType: { type: 'string', enum: ['engineering', 'e2e_gate', 'visual_polish_critic'], description: 'Optional task type (defaults to engineering).' },
             },
           },
         },
@@ -171,7 +177,7 @@ export const MCP_TOOLS = [
         commitSha: { type: 'string' },
         baseSha: { type: 'string' },
         checksSummary: { type: 'string' },
-        preferredReviewer: { type: 'string', description: 'Optional: pin a specific reviewer (e.g. agy-vp-2) for 5 minutes.' },
+        preferredReviewer: { type: 'string', description: 'Optional: pin a specific reviewer (e.g. reviewer-vp) for 5 minutes.' },
         allowShortcutWaiver: { type: 'boolean', description: 'VP-only waiver if a diff legitimately needs .skip/@ts-ignore.' },
         polishAuditPassedNoCodeChanges: { type: 'boolean', description: 'Visual Polish Critic only: set true if the wave UI passed 10/10 with zero code fixes needed.' },
         beforeAfter: {
@@ -238,6 +244,10 @@ export const MCP_TOOLS = [
       properties: {
         from: { type: 'string' },
         to: { type: 'string' },
+        projectId: { type: 'string', description: 'Optional project scope for the thread.' },
+        threadId: { type: 'string', description: 'Optional thread ID to group related messages.' },
+        subject: { type: 'string', description: 'Optional concise subject line.' },
+        type: { type: 'string', description: 'Optional message category (e.g. HANDOFF, COACH_NOTE, QUESTION, STATUS).' },
         taskId: { type: 'string' },
         body: { type: 'string' },
       },
@@ -2050,6 +2060,16 @@ export function handleJsonRpc(plane, msg) {
         protocolVersion: '2024-11-05',
         capabilities: { tools: {} },
         serverInfo: { name: 'wl-mcp', version: '1.0.0' },
+        instructions: [
+          'wrkl MCP Control Plane — deterministic multi-agent software factory.',
+          'Standard 5-step agent loop:',
+          '1. Call wl_context_get(agentId) + wl_mail_inbox(agentId, ack=true) first to load repo architecture, active decisions, recurring pitfalls, and pinned Now To-Dos.',
+          '2. Plan or pick work: call wl_story_create(projectId, title, why, tasks) to plan a feature, OR wl_task_next(agentId) to see reviewCandidates / nextTask.',
+          '3. Claim & build: call wl_task_claim(taskId, agentId) -> work on a feature branch -> run targeted tests (never add .skip/.only/@ts-ignore) -> commit cleanly.',
+          '4. Submit Proof-of-Work: call wl_task_submit_pow(taskId, agentId, commitSha, baseSha, checksSummary) with exact passing test output.',
+          '5. Independent review & merge: a non-author reviewer calls wl_task_review(taskId, reviewerAgentId, verdict="accept"|"rework", notes). Accepted tasks are automatically merged and verified by Refinery.',
+          'Memory tools: wl_decision_add (lock architectural decisions), wl_pitfall_add (record bugs/gotchas), wl_todo_add / wl_todo_list (anti-rot task & scratchpad memory).',
+        ].join('\n'),
       },
     };
   }
@@ -2076,10 +2096,17 @@ export function handleJsonRpc(plane, msg) {
   return { jsonrpc: '2.0', id, error: { code: -32601, message: `Method not found: ${method}` } };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+export function startStdioMcpServer({ dataDir, regDir, repoDir = process.cwd(), artifactsDir = null } = {}) {
+  const resolvedRepo = repoDir || process.cwd();
+  const repoLocalMcp = join(resolvedRepo, '.wrkl', 'data', 'mcp');
+  const repoLocalReg = join(resolvedRepo, '.wrkl', 'registry');
+  const effectiveDataDir = dataDir || process.env.WL_MCP_DATA_DIR || (existsSync(join(resolvedRepo, 'wrkl.config.json')) || existsSync(join(resolvedRepo, '.wrkl')) ? repoLocalMcp : join(process.env.HOME || '/tmp', '.wl', 'mcp'));
+  const effectiveRegDir = regDir || process.env.WL_MCP_REG_DIR || (existsSync(repoLocalReg) ? repoLocalReg : DEFAULT_REG_DIR);
   const plane = new ControlPlane({
-    dataDir: process.env.WL_MCP_DATA_DIR || join(process.env.HOME || '/tmp', '.wl', 'mcp'),
-    regDir: process.env.WL_MCP_REG_DIR || DEFAULT_REG_DIR,
+    dataDir: effectiveDataDir,
+    regDir: effectiveRegDir,
+    repoDir: resolvedRepo,
+    artifactsDir: artifactsDir || join(resolvedRepo, '.wrkl', 'artifacts'),
   });
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   rl.on('line', (line) => {
@@ -2096,4 +2123,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: err.message } }) + '\n');
     }
   });
+  return { plane, rl };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  startStdioMcpServer({ repoDir: process.cwd() });
 }

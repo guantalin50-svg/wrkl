@@ -43,7 +43,31 @@ npx @useworkloom/wrkl up
 ```
 `wrkl init` auto-detects your language and verification command (**Turborepo, Nx, pnpm/npm, Rust `Cargo.toml`, Go `go.mod`, Python `pytest`, Java/Kotlin Maven/Gradle, Swift `Package.swift`, Ruby `rspec`**) and scaffolds `wrkl.config.json` + `.wrkl/registry/`.
 
-### 3. Access From Your Tablet or Phone (Optional)
+### 3. Connect Your Coding Agent to `wrkl` MCP (Zero-Friction)
+`wrkl` supports **both** live HTTP MCP (`/mcp` while `wrkl up` is running) **and** standalone stdio MCP (`wrkl mcp`, sharing the exact same `.wrkl/data/mcp` store):
+
+- **Claude Code:**
+  ```bash
+  # Live Studio + HTTP MCP (recommended)
+  claude mcp add --transport http wrkl http://127.0.0.1:4310/mcp
+  # Or standalone stdio MCP (no background server required)
+  claude mcp add wrkl -- npx -y @useworkloom/wrkl mcp --dir .
+  ```
+- **Codex CLI (`~/.codex/config.toml`):**
+  ```toml
+  [mcp_servers.wrkl]
+  url = "http://127.0.0.1:4310/mcp"
+  ```
+- **Cursor / Antigravity / OpenCode (`mcp.json`):**
+  ```json
+  {
+    "mcpServers": {
+      "wrkl": { "url": "http://127.0.0.1:4310/mcp" }
+    }
+  }
+  ```
+
+### 4. Access From Your Tablet or Phone (Optional)
 ```bash
 npx @useworkloom/wrkl share
 ```
