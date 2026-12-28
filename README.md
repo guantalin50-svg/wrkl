@@ -32,14 +32,16 @@ Built to ship Workloom CRM — in **11.7 days** with **1 founder + 1 Linux VM**:
 
 ### 1. Try Studio v1.0 Instantly (Zero API Keys Required)
 ```bash
-npx @useworkloom/wrkl demo
+npx github:useworkloom/wrkl demo
 ```
+*(Or `npx @useworkloom/wrkl demo` once published to npm.)*
+
 Opens Studio at `http://127.0.0.1:4310` with seeded agents, draggable Visual PoW comparisons, To-Dos & Project Health Pulses, Knowledge Finder, Lead Terminal, and `/mcp`.
 
 ### 2. Initialize in Any Git Repo (Polyglot)
 ```bash
-npx @useworkloom/wrkl init
-npx @useworkloom/wrkl up
+npx github:useworkloom/wrkl init
+npx github:useworkloom/wrkl up
 ```
 `wrkl init` auto-detects your language and verification command (**Turborepo, Nx, pnpm/npm, Rust `Cargo.toml`, Go `go.mod`, Python `pytest`, Java/Kotlin Maven/Gradle, Swift `Package.swift`, Ruby `rspec`**) and scaffolds `wrkl.config.json`, `.env.example`, `.wrkl/registry/`, and `.gitignore` rules (keeping `.wrkl/data/`, `.wrkl/worktrees/`, and `.wrkl/artifacts/` untracked). When `wrkl up` runs, Refinery manages an isolated git worktree at `.wrkl/worktrees/refinery` on `wrkl/integration`.
 
@@ -51,7 +53,7 @@ npx @useworkloom/wrkl up
   # Live Studio + HTTP MCP (recommended)
   claude mcp add --transport http wrkl http://127.0.0.1:4310/mcp
   # Or standalone stdio MCP (no background server required)
-  claude mcp add wrkl -- npx -y @useworkloom/wrkl mcp --dir .
+  claude mcp add wrkl -- npx -y github:useworkloom/wrkl mcp --dir .
   ```
 - **Codex CLI (`~/.codex/config.toml`):**
   ```toml
@@ -69,7 +71,7 @@ npx @useworkloom/wrkl up
 
 ### 4. Access From Your Tablet or Phone (Optional)
 ```bash
-npx @useworkloom/wrkl share
+npx github:useworkloom/wrkl share
 ```
 Helps expose your local MacBook/Linux Studio privately via **Tailscale Serve** or **Cloudflare Tunnel**.
 
