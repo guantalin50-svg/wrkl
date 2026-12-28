@@ -6,10 +6,10 @@
 
 ---
 
-## Real Production Proof (Audited 109-Hour Snapshot)
-Measured directly from git history and virtual-key proxy logs (lockfiles & generated files excluded):
+## Real Production Benchmark (An Unfiltered 11-Day Slice)
+`wrkl` took **months of research, trial-and-error, and five internal iterations** to reach v1.0. Rather than cherry-picking a 24/7 sprint, here is an ordinary, unfiltered 11-day window measured directly from git history and virtual-key proxy logs (some heavy days, some quiet days away from the keyboard — lockfiles & generated files excluded):
 - **332 merged PRs** (`374/374` tasks closed across 82 stories, peaking at **56 merged PRs/day**)
-- **109 active coding hours** (`144.2` agent-hours · **3.0 merged PRs/active hour**)
+- **109 active agent coding hours** with only **~20–24 hours of human involvement** (`144.2` agent-hours · **3.0 merged PRs/active hour**)
 - **225,285 pure-code lines added** (**+179,534 prod + 45,751 tests** across 644 test files)
 - **16.0m P50 build**, **3.9m P50 non-author review**, **2.7m P50 merge queue**, **97.4% prompt cache hit rate** across 8,505 proxied requests
 

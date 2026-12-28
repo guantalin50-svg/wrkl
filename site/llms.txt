@@ -32,9 +32,12 @@ claude mcp add --transport http wrkl http://127.0.0.1:4310/mcp
 3. **Auto-compact wipes out decisions:** Architectural decisions, known gotchas, and open to-dos live in your repository outside the chat so every fresh session starts with full context.
 4. **Parallel branches break main:** Each agent codes in an isolated branch; wrkl merges changes one at a time, runs your real test suite, and rolls back automatically on failure.
 
-## 11-Day Real-World Benchmark (109 Active Coding Hours)
+## Unfiltered 11-Day Benchmark (After Months of R&D)
+
+wrkl took months of real production trial-and-error, research, and five internal iterations before open-sourcing. Rather than cherry-picking a sprint, here is an unfiltered 11-day slice of ordinary days (some busy, some light/away) measured directly from git history and proxy logs:
 
 - 332 merged PRs (374 of 374 tasks closed, 3.0 PRs/active hour)
 - 225,285 lines of code added (179,534 product code + 45,751 tests across 644 test files, excluding lockfiles)
+- 109 active agent coding hours with only ~20-24 hours of human involvement
 - 97.4% prompt cache hit rate across 8,505 API requests
 - Model cost routing: Flagship Mix ($6.12/PR measured on GPT-6.3 Astra / Claude Opus 5.5 / Gemini 4 Neon), Balanced Mix (~$2.40/PR on GPT-6.2 Sol / Claude Sonnet 5.5 / Gemini 4 Helium), Fast Economy (~$0.65/PR on DeepSeek v4.1 Flash / Kimi K3.1 Pro).
