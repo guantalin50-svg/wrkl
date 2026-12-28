@@ -1135,6 +1135,7 @@ body.v4-hybrid .v2-left-rail {
 body.v4-hybrid .v2-rail-brand {
   display: flex; align-items: center; gap: 7px; padding: 2px 6px 10px;
 }
+.v4-brand-mark { width: 24px; height: 19px; display: block; flex-shrink: 0; }
 .v4-brand-w { font-size: 18px; font-weight: 800; color: var(--v2-accent); letter-spacing: -0.04em; }
 .v4-brand-word { font-size: 15px; font-weight: 800; color: var(--v2-ink); letter-spacing: -0.02em; }
 .v4-ver-pill {

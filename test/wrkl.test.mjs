@@ -1823,13 +1823,13 @@ test('18. CTO P0 Fixes: Real Refinery git merge + polyglot verifyCommand + rollb
       assert.ok(srv.deacon.status().lastPatrolAt);
 
       // Real Refinery merges a feature branch commit using custom polyglot verifyCommand
+      // Even when the feature branch is currently checked out, wrkl/integration must branch from main/master (not HEAD)
       const baseSha = git('rev-parse', 'HEAD');
       git('checkout', '-b', 'feat/t1', '-q');
       fs.writeFileSync(path.join(repoTmp, 'hello.txt'), 'hello wrkl\n');
       git('add', 'hello.txt');
       git('commit', '-m', 'feat: add hello', '-q');
       const goodSha = git('rev-parse', 'HEAD');
-      git('checkout', '-', '-q');
 
       const st = srv.mcpPlane.callTool('wl_story_create', {
         title: 'Refinery real merge test',
@@ -1837,6 +1837,7 @@ test('18. CTO P0 Fixes: Real Refinery git merge + polyglot verifyCommand + rollb
         tasks: [{ title: 'Add hello.txt', paths: ['hello.txt'] }],
       });
       const t1 = st.tasks[0].id;
+      assert.equal(st.tasks[0].taskType, 'engineering');
       srv.mcpPlane.callTool('wl_task_claim', { taskId: t1, agentId: 'builder-1' });
       srv.mcpPlane.callTool('wl_task_submit_pow', { taskId: t1, agentId: 'builder-1', commitSha: goodSha, baseSha, checksSummary: 'node check passed' });
       srv.mcpPlane.callTool('wl_task_review', { taskId: t1, reviewerAgentId: 'reviewer-1', verdict: 'accept', notes: 'Looks clean' });
@@ -1846,6 +1847,19 @@ test('18. CTO P0 Fixes: Real Refinery git merge + polyglot verifyCommand + rollb
       const mergedTask = srv.mcpPlane.load().tasks.find((x) => x.id === t1);
       assert.equal(mergedTask.mergeStatus, 'merged');
       assert.ok(mergedTask.mergedSha);
+      // Confirm real --no-ff merge commit was created (not "Already on trunk")
+      const mergeParents = git('rev-list', '--parents', '-n', '1', cfg.project.integrationBranch).split(' ');
+      assert.equal(mergeParents.length, 3, 'Refinery must create a real 2-parent --no-ff merge commit even when feature branch was checked out');
+
+      // Idle tick after queue drains must NEVER throw `tasks is not defined` — must run Sprint-Complete Auto-Verify Gate & emit SPRINT_READY
+      const idleTick = await fetch(`${srv.url}/api/refinery/tick`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      assert.equal(idleTick.status, 200);
+      const idleData = await idleTick.json();
+      assert.equal(idleData.ok, true);
+      assert.equal(idleData.refinery.verifyStatus, 'passed');
+      assert.ok((srv.mcpPlane.load().mail || []).some((m) => m.type === 'SPRINT_READY'), 'Idle verify gate must post SPRINT_READY mail');
+
+      git('checkout', '-', '-q');
 
       // Real Refinery rolls back cleanly when verifyCommand fails
       git('checkout', '-b', 'feat/t2-bad', '-q');

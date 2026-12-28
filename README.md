@@ -41,7 +41,7 @@ Opens Studio at `http://127.0.0.1:4310` with seeded agents, draggable Visual PoW
 npx @useworkloom/wrkl init
 npx @useworkloom/wrkl up
 ```
-`wrkl init` auto-detects your language and verification command (**Turborepo, Nx, pnpm/npm, Rust `Cargo.toml`, Go `go.mod`, Python `pytest`, Java/Kotlin Maven/Gradle, Swift `Package.swift`, Ruby `rspec`**) and scaffolds `wrkl.config.json` + `.wrkl/registry/`.
+`wrkl init` auto-detects your language and verification command (**Turborepo, Nx, pnpm/npm, Rust `Cargo.toml`, Go `go.mod`, Python `pytest`, Java/Kotlin Maven/Gradle, Swift `Package.swift`, Ruby `rspec`**) and scaffolds `wrkl.config.json`, `.env.example`, `.wrkl/registry/`, and `.gitignore` rules (keeping `.wrkl/data/`, `.wrkl/worktrees/`, and `.wrkl/artifacts/` untracked). When `wrkl up` runs, Refinery manages an isolated git worktree at `.wrkl/worktrees/refinery` on `wrkl/integration`.
 
 ### 3. Connect Your Coding Agent to `wrkl` MCP (Zero-Friction)
 `wrkl` supports **both** live HTTP MCP (`/mcp` while `wrkl up` is running) **and** standalone stdio MCP (`wrkl mcp`, sharing the exact same `.wrkl/data/mcp` store):

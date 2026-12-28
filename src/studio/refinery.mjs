@@ -156,11 +156,26 @@ export function createRefinery({
   let lastMessage = 'Idle — watching for accepted tasks to integrate.';
   let integrationHead = null;
 
+  async function resolveDefaultBaseRef() {
+    const sym = await runGit(repoDir, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD']);
+    if (sym.ok && sym.stdout) {
+      const candidate = sym.stdout.replace(/^origin\//, '');
+      const check = await runGit(repoDir, ['rev-parse', '--verify', candidate]);
+      if (check.ok) return candidate;
+    }
+    for (const candidate of ['main', 'master']) {
+      const check = await runGit(repoDir, ['rev-parse', '--verify', `refs/heads/${candidate}`]);
+      if (check.ok) return candidate;
+    }
+    return 'HEAD';
+  }
+
   async function ensureWorktree() {
     if (!existsSync(repoDir)) return false;
     const hasBranch = await runGit(repoDir, ['rev-parse', '--verify', branchName]);
     if (!hasBranch.ok) {
-      const mk = await runGit(repoDir, ['branch', branchName, 'HEAD']);
+      const baseRef = await resolveDefaultBaseRef();
+      const mk = await runGit(repoDir, ['branch', branchName, baseRef]);
       if (!mk.ok) return false;
     }
     if (!existsSync(join(worktreeDir, '.git'))) {
@@ -590,6 +605,7 @@ export function createRefinery({
       }
 
       // Sprint-Complete Auto-Verify Gate: when no active coding/review/triage work or conflicts remain
+      const tasks = snap.tasks || [];
       const activeWork = tasks.filter((t) => ['open', 'in_progress', 'awaiting_review', 'handed_off', 'needs_lead'].includes(t.status));
       const unresolvedConflicts = tasks.filter((t) => t.mergeStatus === 'conflict');
       const shouldVerify =
@@ -601,7 +617,7 @@ export function createRefinery({
           persisted.fixTaskCreatedForHead !== integrationHead);
 
       if (shouldVerify) {
-        await runIntegrationVerify(state);
+        await runIntegrationVerify(snap);
       }
       lastRunAt = new Date().toISOString();
     } finally {
