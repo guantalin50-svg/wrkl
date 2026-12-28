@@ -134,8 +134,8 @@
           <a href="#story">Problems</a>
           <a href="#workflow">How it works</a>
           <a href="#refinery">Merge queue</a>
-          <a href="#studio">Workspace</a>
-          <a href="#benchmarks">Benchmark</a>
+          <a href="#studio">Studio</a>
+          <a href="#extension">Extension</a>
           <a href="./docs.html">Docs</a>
         </nav>
         <div class="header-actions">
@@ -351,6 +351,72 @@ npx github:useworkloom/wrkl up
           <div class="thumb-meta"><span>System &amp; Budgets</span><span>View</span></div>
         </button>
       </div>
+
+      <div class="studio-map" data-ui="true">
+        <div class="studio-map-head">
+          <strong>How to navigate Studio once it opens on 127.0.0.1:4310</strong>
+          <a href="./docs.html#studio-guide">Full Studio guide →</a>
+        </div>
+        <div class="studio-map-rows">
+          <div class="smap-row"><strong>Top Bar &amp; Project Switcher</strong><span>Switch between 1 to 100+ local repos instantly, monitor active batch completion, and press <code>⌘K</code> to jump anywhere.</span></div>
+          <div class="smap-row"><strong>Overview</strong><span>Live wave progress, median build and review speed, daily spend vs cap, and project health status at a glance.</span></div>
+          <div class="smap-row"><strong>Agents &amp; Queue</strong><span>See every running agent, open live streaming logs straight from any task, inspect before/after visual diffs, and approve or pause the merge queue.</span></div>
+          <div class="smap-row"><strong>Lead Terminal</strong><span>Built-in browser terminal attached to your lead <code>tmux</code> session with tablet quick-keys (<code>Esc</code>, <code>Tab</code>, <code>Ctrl+C</code>, <code>/compact</code>) for steering over Tailscale.</span></div>
+          <div class="smap-row"><strong>To-Dos &amp; Notes</strong><span>Four lists (Inbox, Now, Later, Private Notes). Active Now items sync into every fresh agent session; linked items auto-close on merge; Private Notes stay hidden from AI.</span></div>
+          <div class="smap-row"><strong>Audits &amp; Artboards</strong><span>Read-only codebase Deep Audits in a clean Docs/PDF viewer plus interactive multi-screen UI Artboards to review before coding starts.</span></div>
+          <div class="smap-row"><strong>Captures &amp; System</strong><span>Inspect browser bug pins and 90s replays from the Chrome/Firefox extension, tune test gates, set hard USD caps, and toggle modules live.</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 6B: BROWSER CAPTURE EXTENSION (CHROME & FIREFOX) -->
+  <section class="wrap band" id="extension">
+    <div class="section-head reveal">
+      <h2>Pin UI bugs straight to your coding agent.</h2>
+      <p class="section-sub">Install the open-source Chrome, Edge, Brave, or Firefox extension locally (Load Unpacked while Chrome Web Store review is pending) to send annotated screenshots, DOM selectors, and 90-second replays straight into Studio and MCP.</p>
+    </div>
+
+    <div class="story-grid reveal">
+      <div class="story-prose">
+        <p>Describing a UI bug in text wastes turns. With <strong>wrkl Capture</strong>, you hover over any broken component, freeze hover states without losing focus, click to pin the exact DOM and React element, and attach a 90-second instant replay with redacted console errors, network payloads, and WebSocket traces.</p>
+        <p>Need to show a multi-page flow or competitor reference? Start an AI-narrated walkthrough with your browser mic (or optional ElevenLabs key) to auto-capture annotated frames. Every capture streams to your local Studio at <code>127.0.0.1:4310</code>, where Claude Code, Codex, or Cursor reads the exact selector and failing request via MCP, fixes the code, and marks the pin resolved.</p>
+        <div class="hero-actions">
+          <a class="fold-btn" href="https://github.com/useworkloom/wrkl/releases/download/v1.0.0/wrkl-capture-chrome-v1.0.0.zip">Download Chrome (.zip)</a>
+          <a class="fold-btn fold-btn-surface" href="./docs.html#extension">Firefox &amp; Install Steps</a>
+        </div>
+      </div>
+
+      <ol class="version-timeline">
+        <li class="ver-row">
+          <span class="ver-tag">Install</span>
+          <div>
+            <div class="ver-title">Load Unpacked in 30 seconds</div>
+            <div class="ver-desc">Download the <code>.zip</code> above (or grab it inside Studio → System → Integrations), unzip, open <code>chrome://extensions</code>, enable Developer Mode, and click <strong>Load unpacked</strong>.</div>
+          </div>
+        </li>
+        <li class="ver-row">
+          <span class="ver-tag">Capture</span>
+          <div>
+            <div class="ver-title">Hover-safe element pins &amp; Dynamic Island HUD</div>
+            <div class="ver-desc">Press <code>Alt+Shift+B</code> on any tab to pin an element or area without breaking hover states. Drag the compact Dynamic Island anywhere so it never covers your UI.</div>
+          </div>
+        </li>
+        <li class="ver-row">
+          <span class="ver-tag">Replay</span>
+          <div>
+            <div class="ver-title">90s Instant Replay, HAR/GraphQL &amp; narrated journeys</div>
+            <div class="ver-desc">Captures rolling DOM snapshots, console errors, failed fetch/XHR/GraphQL/WebSocket calls (auto-redacting passwords, JWTs, and tokens), plus <code>Alt+Shift+W</code> voice walkthroughs.</div>
+          </div>
+        </li>
+        <li class="ver-row ver-now">
+          <span class="ver-tag">MCP Loop</span>
+          <div>
+            <div class="ver-title">Connected straight to Studio &amp; coding agents</div>
+            <div class="ver-desc">Point the extension popup at <code>http://127.0.0.1:4310</code> (or your Tailscale URL). Captures appear in Studio → Captures &amp; QA and dispatch directly to your agents with 2-way resolve.</div>
+          </div>
+        </li>
+      </ol>
     </div>
   </section>
 
@@ -509,10 +575,10 @@ npx github:useworkloom/wrkl up
         <span><span class="fold-bullet"></span>wrkl v1.0.0 · MIT · Built by <a href="https://useworkloom.com" target="_blank" rel="noopener" style="color:var(--ink);font-weight:700">Workloom</a></span>
         <div class="footer-links">
           <a href="./docs.html">Docs</a>
-          <a href="./docs.html#push-on-mail">Push-on-Mail</a>
+          <a href="./docs.html#studio-guide">Studio Guide</a>
+          <a href="./docs.html#extension">Chrome Extension</a>
           <a href="./docs.html#mcp-reference">MCP Tools</a>
           <a href="https://github.com/useworkloom/wrkl" target="_blank" rel="noopener">GitHub</a>
-          <a href="https://github.com/useworkloom/wrkl/blob/main/SECURITY.md" target="_blank" rel="noopener">Security</a>
           <a href="https://useworkloom.com" target="_blank" rel="noopener">useworkloom.com ↗</a>
         </div>
       </div>

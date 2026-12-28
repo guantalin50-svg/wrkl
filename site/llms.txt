@@ -32,6 +32,11 @@ claude mcp add --transport http wrkl http://127.0.0.1:4310/mcp
 3. **Auto-compact wipes out decisions:** Architectural decisions, known gotchas, and open to-dos live in your repository outside the chat so every fresh session starts with full context.
 4. **Parallel branches break main:** Each agent codes in an isolated branch; wrkl merges changes one at a time, runs your real test suite, and rolls back automatically on failure.
 
+## Local Studio & Browser Capture Extension
+
+- **Studio (`http://127.0.0.1:4310`):** Zero-account local cockpit with instant multi-repo switcher, Overview, Agents & Merge Queue (live logs + Before/After visual diffs), Embedded Lead Terminal (`tmux` PTY with tablet quick-keys), To-Dos & Private Notes (auto-sync across `/compact`, Private Notes hidden from AI), Deep Audits & Interactive Artboards, Captures & QA, and System & Hard USD Budget Caps.
+- **Chrome & Firefox Capture Extension (`wrkl Capture`):** Download unpacked from GitHub Releases (`wrkl-capture-chrome-v1.0.0.zip` / `wrkl-capture-firefox-v1.0.0.zip`) or Studio → System → Integrations. Press `Alt+Shift+B` for hover-safe DOM/React element pins or `Alt+Shift+W` for AI-narrated walkthroughs; captures 90-second rolling DOM replays and redacted console/HAR/GraphQL/WebSocket telemetry straight into Studio and MCP.
+
 ## Unfiltered 11-Day Benchmark (After Months of R&D)
 
 wrkl took months of real production trial-and-error, research, and five internal iterations before open-sourcing. Rather than cherry-picking a sprint, here is an unfiltered 11-day slice of ordinary days (some busy, some light/away) measured directly from git history and proxy logs:

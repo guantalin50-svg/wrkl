@@ -143,6 +143,8 @@
         <ul class="docs-toc">
           <li><a href="#quickstart">Quickstart &amp; CLI</a></li>
           <li><a href="#workflow">The 3-Step Production Workflow</a></li>
+          <li><a href="#studio-guide">Navigating wrkl Studio</a></li>
+          <li><a href="#extension">Chrome &amp; Firefox Extension</a></li>
           <li><a href="#push-on-mail">Zero-Token Push-on-Mail</a></li>
           <li><a href="#code-review">Independent Code Review &amp; Diff Audit</a></li>
           <li><a href="#mcp-reference">Complete MCP Tool Reference</a></li>
@@ -150,7 +152,6 @@
           <li><a href="#vm-tips">VM &amp; Parallel Fleet Pro Tips</a></li>
           <li><a href="#economics">Model Routing &amp; Cost Per PR</a></li>
           <li><a href="#config">Polyglot Configuration</a></li>
-          <li><a href="#extension">Browser QA Extension &amp; Security</a></li>
         </ul>
       </aside>
 
@@ -198,6 +199,31 @@ npx github:useworkloom/wrkl mcp --dir .</code></pre>
 
           <h3>Step 3: Decompose Into Scoped Waves, Build, Review &amp; Merge</h3>
           <p>Promote the locked plan into non-overlapping, path-scoped tasks via <code>wl_story_create</code>. Parallel builder agents claim tasks in isolated git worktrees, run ONLY targeted tests for touched packages, and submit Proof-of-Work. Independent non-author reviewers verify diffs and tests; Refinery merges accepted commits one by one onto <code>wrkl/integration</code> and rolls back automatically on failure.</p>
+        </section>
+
+        <section class="doc-sec" id="studio-guide">
+          <h2>Navigating wrkl Studio</h2>
+          <p>When you run <code>npx github:useworkloom/wrkl up</code> (or <code>demo</code>), Studio opens locally at <code>http://127.0.0.1:4310</code>. Everything runs on your machine with zero cloud accounts, zero telemetry, and instant 0ms switching across repositories.</p>
+
+          <h3>What lives in every Studio tab</h3>
+          <table>
+            <thead><tr><th>View</th><th>What you see &amp; what you can do</th></tr></thead>
+            <tbody>
+              <tr><td><strong>Top Bar &amp; Project Switcher</strong></td><td>Switch instantaneously across 1 to 100+ local repos (searchable dropdown, never a cramped scrolling bar), watch the live wave completion strip, and press <code>⌘K</code> / <code>Ctrl+K</code> to jump anywhere.</td></tr>
+              <tr><td><strong>Overview</strong></td><td>Your home cockpit: current active batch (Done, Active/Review, Queued), P50 build and review latency, daily spend vs cap, and Project Health Pulses (On Track / At Risk / Blocked).</td></tr>
+              <tr><td><strong>Agents &amp; Queue</strong></td><td>Inspect every running coding agent, click any task to open its live streaming log immediately, view Before/After Visual Proof-of-Work diffs (with draggable slider and full-screen lightbox), read the split Team Inbox, and trigger or pause the Merge Queue. Every write action asks for confirmation first.</td></tr>
+              <tr><td><strong>Lead Terminal</strong></td><td>An embedded WebSocket PTY (<code>xterm.js</code> bundled locally, zero CDN) attached directly to your lead <code>tmux</code> session. Includes tablet quick-keys (<code>Esc</code>, <code>Tab</code>, <code>Ctrl+C</code>, <code>/compact</code>) and a bottom message composer so you can steer your lead agent from a laptop or tablet over Tailscale.</td></tr>
+              <tr><td><strong>To-Dos &amp; Notes</strong></td><td>Four simple horizons: <strong>Inbox / Triage</strong>, <strong>Now</strong>, <strong>Later</strong>, and <strong>Private Notes</strong>. The top 10 active <strong>Now</strong> items automatically inject into fresh agent sessions across <code>/compact</code>, linked items auto-close when code merges, and <strong>Private Notes</strong> stay 100% invisible to AI tools.</td></tr>
+              <tr><td><strong>Deep Audits, Specs &amp; Artboards</strong></td><td>Run read-only codebase Deep Audits rendered inside the built-in Docs &amp; PDF viewer, and preview interactive multi-screen React UI Artboards (Desktop/Mobile toggle, live JSX preview) across 2–3 passes before any code gets written.</td></tr>
+              <tr><td><strong>Captures &amp; QA</strong></td><td>Browse visual bug pins, 90-second DOM replays, HAR/network failures, and AI-narrated journeys received from the Chrome/Firefox extension. Click any capture to dispatch it straight into a coding task with full DOM + console context.</td></tr>
+              <tr><td><strong>System &amp; Budgets</strong></td><td>Monitor P50/P90 speed telemetry, Watchdog auto-recovery logs, per-model and per-project spend, edit hard/soft daily USD caps live, edit polyglot <code>verifyCommand</code> settings, toggle individual workflow modules ON/OFF, and download the Chrome/Firefox extension <code>.zip</code> in one click.</td></tr>
+            </tbody>
+          </table>
+
+          <div class="callout">
+            <strong>Using Studio from your iPad or phone</strong>
+            <p>Run <code>npx github:useworkloom/wrkl share</code> to expose <code>127.0.0.1:4310</code> privately over your own Tailscale tailnet (or Cloudflare Tunnel). You can inspect diffs, approve Artboards, check agent logs, and type into the Lead Terminal from any tablet without SSHing from a separate app.</p>
+          </div>
         </section>
 
         <section class="doc-sec" id="push-on-mail">
@@ -316,9 +342,35 @@ curl -s http://127.0.0.1:4310/api/health | jq .pushNotifier</code></pre>
         </section>
 
         <section class="doc-sec" id="extension">
-          <h2>Browser QA Extension &amp; Security</h2>
-          <p>Download <code>wrkl-capture.zip</code> (Chrome, Edge, Brave, Firefox) directly from Studio → System → Integrations. Pin DOM elements, record 90-second rolling DOM replays, capture redacted HAR/WebSocket traces, and send visual bug bundles directly into MCP.</p>
-          <p>All runtime services bind strictly to <code>127.0.0.1</code> by default, personal notes stay invisible to AI tools, and bearer tokens/JWTs/passwords are scrubbed automatically before storage.</p>
+          <h2>Chrome &amp; Firefox Capture Extension (wrkl Capture)</h2>
+          <p><strong>wrkl Capture</strong> is the companion Manifest V3 browser extension included in <code>wrkl-extension/</code>. While Chrome Web Store verification is in progress, you can download the ready-to-load <code>.zip</code> directly from GitHub Releases (or from Studio → System → Integrations) and load it unpacked in 30 seconds.</p>
+
+          <h3>Direct Downloads (v1.0.0)</h3>
+          <ul>
+            <li><strong>Chrome / Edge / Brave:</strong> <a href="https://github.com/useworkloom/wrkl/releases/download/v1.0.0/wrkl-capture-chrome-v1.0.0.zip" style="color:var(--fold-text);font-weight:700">wrkl-capture-chrome-v1.0.0.zip</a></li>
+            <li><strong>Firefox:</strong> <a href="https://github.com/useworkloom/wrkl/releases/download/v1.0.0/wrkl-capture-firefox-v1.0.0.zip" style="color:var(--fold-text);font-weight:700">wrkl-capture-firefox-v1.0.0.zip</a></li>
+            <li><strong>Or from running Studio:</strong> <code>GET http://127.0.0.1:4310/api/extensions/wrkl-capture.zip</code> (System → Integrations)</li>
+          </ul>
+
+          <h3>Install Unpacked in 30 Seconds</h3>
+          <ol>
+            <li>Unzip <code>wrkl-capture-chrome-v1.0.0.zip</code> to a local folder (or clone the repo and point directly at <code>wrkl-extension/</code>).</li>
+            <li>Open <code>chrome://extensions</code> (or <code>edge://extensions</code> / <code>brave://extensions</code>) and switch on <strong>Developer mode</strong> in the top right.</li>
+            <li>Click <strong>Load unpacked</strong> and select the unzipped folder. (On Firefox, open <code>about:debugging#/runtime/this-firefox</code> → <strong>Load Temporary Add-on</strong> and pick <code>manifest.json</code> from the Firefox zip.)</li>
+            <li>Click the <strong>wrkl Capture</strong> toolbar icon and set your Studio URL to <code>http://127.0.0.1:4310</code> (or your private Tailscale URL).</li>
+          </ol>
+
+          <h3>How It Works &amp; Connects to Studio + MCP</h3>
+          <ul>
+            <li><strong>Hover-safe DOM &amp; React element pins (<code>Alt+Shift+B</code>):</strong> Freeze animations and hover menus without losing focus, click any broken element or drag an area, and annotate directly on the Retina screenshot. Captures CSS selector, React Fiber component path, viewport, and bounding box.</li>
+            <li><strong>90-second Instant Replay &amp; redacted telemetry:</strong> A lightweight MAIN-world hook keeps a rolling 90-second DOM replay alongside console errors, uncaught exceptions, failed <code>fetch</code>/XHR calls (HAR 1.2 + GraphQL operation names), and WebSocket frames. Passwords, cookies, JWTs, bearer headers, and API keys are scrubbed automatically before leaving the tab.</li>
+            <li><strong>Multi-step journeys &amp; AI-narrated walkthroughs (<code>Alt+Shift+W</code>):</strong> Walk through a multi-page bug or competitor flow while speaking (native browser speech/mic or optional ElevenLabs BYOK key) to generate annotated step-by-step frames you can edit before sending.</li>
+            <li><strong>Morphing Dynamic Island HUD:</strong> Stays tucked neatly at the edge and drags anywhere on screen so it never blocks the component you are inspecting.</li>
+            <li><strong>2-Way Studio &amp; MCP loop:</strong> Every capture posts straight into local Studio (<strong>Captures &amp; QA</strong>) and exposes structured context to Claude Code, Codex, and Cursor over MCP. Agents read the exact selector, failing network payload, and screenshot, ship the fix through the merge queue, and mark the pin resolved.</li>
+          </ul>
+
+          <h3>Security Model</h3>
+          <p>All runtime services bind strictly to <code>127.0.0.1</code> by default, personal notes stay invisible to AI tools, and bearer tokens, JWTs, cookies, and passwords are redacted automatically inside the browser extension before anything hits local disk.</p>
         </section>
       </main>
     </div>

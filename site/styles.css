@@ -574,6 +574,40 @@ pre.code-out {
   grid-template-columns: repeat(4, 1fr);
   gap: 16px;
 }
+.studio-map {
+  margin-top: 24px;
+  background: var(--bg);
+  padding: 22px 24px;
+}
+.studio-map-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+  font-size: var(--fs-body);
+}
+.studio-map-head a {
+  color: var(--fold-text);
+  font-weight: 700;
+  font-size: var(--fs-sm);
+}
+.studio-map-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.smap-row {
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  gap: 16px;
+  padding: 12px 16px;
+  background: var(--surface);
+  font-size: var(--fs-sm);
+  color: var(--ink-soft);
+}
+.smap-row strong { color: var(--ink); font-weight: 700; }
 .thumb-btn {
   padding: 0;
   border: 0;
@@ -1292,6 +1326,7 @@ pre.code-out {
   .econ-table th, .econ-table td { padding: 10px 6px; font-size: 13px; word-break: break-word; }
   .stepped-stats { grid-template-columns: 1fr; }
   .studio-thumbs { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .smap-row { grid-template-columns: 1fr; gap: 4px; }
   .kinetic-stage { height: 185px; }
   .epic-footer { margin-top: 84px; padding-top: 52px; }
   .solari-footer { margin-top: 84px; padding: 52px 0 32px; }

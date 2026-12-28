@@ -118,7 +118,16 @@ Read the complete handbook at **[wrkl.dev/docs](https://wrkl.dev/docs)** (full M
 
 ---
 
-## Local Workspace Preview (`http://127.0.0.1:4310`)
+## Local Workspace Preview & Navigation (`http://127.0.0.1:4310`)
+
+Once `wrkl up` (or `wrkl demo`) starts, Studio opens locally with zero accounts and instant 0ms switching across 1 to 100+ repos:
+
+- **Overview** — Active delivery wave progress, P50 build/review latency, daily spend vs cap, and Project Health Pulses.
+- **Agents & Queue** — Live running agents, inline streaming task logs, Before/After visual diffs (draggable slider + full-screen lightbox), Team Inbox, and Merge Queue controls.
+- **Lead Terminal** — Embedded WebSocket PTY (`xterm.js`, zero CDN) attached to your persisted `tmux` session with tablet quick-keys (`Esc`, `Tab`, `Ctrl+C`, `/compact`).
+- **To-Dos & Notes** — Inbox, Now, Later, and Private Notes (top 10 Now items auto-inject across `/compact`; linked tasks auto-close on merge; Private Notes stay invisible to AI).
+- **Deep Audits & Artboards** — Read-only codebase audits in the Docs/PDF viewer + interactive multi-screen UI Artboards to review before coding.
+- **Captures & QA / System & Budgets** — Browser bug pins and 90s replays from `wrkl Capture`, Watchdog recovery logs, hard daily USD caps, and live module toggles.
 
 ### Project Overview · Live Progress, Speed & Daily Spend
 ![wrkl Workspace Overview](docs/assets/studio-overview.png)
@@ -130,6 +139,19 @@ Read the complete handbook at **[wrkl.dev/docs](https://wrkl.dev/docs)** (full M
 ![wrkl System Telemetry and Budget Caps](docs/assets/studio-system.png)
 
 *(Access privately from your tablet or phone with `npx github:useworkloom/wrkl share` over Tailscale Serve or Cloudflare Tunnel.)*
+
+---
+
+## Chrome & Firefox Capture Extension (`wrkl Capture`)
+
+Pin broken UI elements (even inside hover states), capture 90-second rolling DOM replays + redacted console/HAR/GraphQL/WebSocket telemetry, and record AI-narrated multi-step walkthroughs — connected directly to your local `wrkl` Studio and MCP agents.
+
+**Download ready-to-load `.zip` (until Chrome Web Store review completes):**
+- **Chrome / Edge / Brave:** [`wrkl-capture-chrome-v1.0.0.zip`](https://github.com/useworkloom/wrkl/releases/download/v1.0.0/wrkl-capture-chrome-v1.0.0.zip)
+- **Firefox:** [`wrkl-capture-firefox-v1.0.0.zip`](https://github.com/useworkloom/wrkl/releases/download/v1.0.0/wrkl-capture-firefox-v1.0.0.zip)
+- *(Or download directly from running Studio → **System → Integrations**.)*
+
+**Install unpacked in 30 seconds:** unzip → open `chrome://extensions` → enable **Developer mode** → **Load unpacked** → point the extension popup at `http://127.0.0.1:4310` → press **`Alt+Shift+B`** to pin any element or **`Alt+Shift+W`** for a narrated walkthrough. See [wrkl-extension/README.md](wrkl-extension/README.md) and [wrkl.dev/docs#extension](https://wrkl.dev/docs#extension).
 
 ---
 
